@@ -196,6 +196,17 @@ body > .container-fluid > .row:has(
 #native_results_ui .control-label { color: var(--cs-ink); font-size: 13px; letter-spacing: normal; text-transform: none; }
 #native_results_ui .form-control { font-size: 14px; min-height: 36px; }
 
+/* Allow a full line of text inside single-line fields, including when an
+   embedded explorer sets its own font size. List boxes keep their row count. */
+:is(#native_results_ui, .web-sidebar, .web-main, .modal) :is(.shiny-input-container, .explorer-view-picker)
+  :is(select.form-control:not([multiple]):where(:not([size]), [size="1"]), input.form-control:not([type="file"])) {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 2.75em;
+  line-height: 1.5;
+  padding-block: .4em;
+}
+
 /* Pipeline settings, status and sample review */
 .web-main .resource-card, .web-main .cutrun-chart-card, .web-main .status-card,
 .web-main .sample-matrix-wrap, .web-main .tool-panel {
