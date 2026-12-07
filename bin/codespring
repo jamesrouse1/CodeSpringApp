@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Laptop entry point. Analysis software and data stay on the cluster.
+set -eu
+
+fail() { printf 'CodeSpring: %s\n' "$*" >&2; exit 1; }
+config_dir="$HOME/.codespring"
+config_file="$config_dir/config"
+umask 077
+mkdir -p "$config_dir"
+
+# Read the username format written by earlier launchers as plain text.
+username=${CSHL_USER:-}
+if [[ -z "$username" && -f "$config_file" ]]; then
+    username=$(sed -n 's/^CSHL_USER="\([a-zA-Z0-9._-]*\)"$/\1/p' "$config_file")
+fi
+if [[ -z "$username" ]]; then
+    read -r -p 'CSHL username: ' username || fail 'Enter your CSHL username in Terminal.'
+    [[ "$username" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'Invalid username.'
+    printf 'CSHL_USER="%s"\n' "$username" > "$config_file"
+fi
+[[ "$username" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'Invalid username.'
+
+ssh_opts=(-o ConnectTimeout=8 -o ServerAliveInterval=60 -o ServerAliveCountMax=3)
+case "$OSTYPE" in
+    msys*|mingw*|cygwin*)
+        windows=true
+        # Use the OpenSSH shipped with Git Bash; native ssh.exe has different options.
+        ssh_version=$(ssh -V 2>&1) || fail 'Install Git for Windows with its bundled OpenSSH client.'
+        [[ "$ssh_version" != *OpenSSH_for_Windows* ]] || fail 'Use Git Bash with the bundled OpenSSH client.'
+        ssh_opts+=(-S none)
+        ;;
+    *)
+        windows=false
+        ssh_opts+=(-o ControlMaster=auto -o ControlPersist=10m -o "ControlPath=$config_dir/ssh-%C")
+        ;;
+esac
+
+start_on_cluster() {
+    ssh "${ssh_opts[@]}" "$1" bash -s <<'REMOTE'
+set -eu
+for repo in CodeSpringApp CodeSpringLab; do
+    dir="$HOME/$repo"
+    if [[ ! -e "$dir" ]]; then
+        git clone "https://github.com/jamesrouse1/$repo.git" "$dir"
+    elif [[ ! -e "$dir/.git" ]]; then
+        echo "Expected a Git checkout at $dir." >&2
+        exit 1
+    else
+        branch=$(git -C "$dir" branch --show-current)
+        if [[ "$branch" == main || "$branch" == master ]]; then
+            changes=$(git -C "$dir" status --porcelain)
+            if [[ -z "$changes" ]]; then
+                git -C "$dir" pull --ff-only || echo "Using the installed $repo after update failed." >&2
+            else
+                echo "Using $repo with its local changes."
+            fi
+        fi
+    fi
+done >&2
+cd "$HOME/CodeSpringApp"
+exec ./run_codespringweb.sh
+REMOTE
+}
+
+remote=''
+for host in bamdev1 bamdev2 bamdev3; do
+    printf 'Connecting to %s and starting CodeSpring...\n' "$host"
+    if output=$(start_on_cluster "$username@$host"); then
+        remote="$username@$host"
+        break
+    else
+        result=$?
+        printf '%s\n' "$output" >&2
+        [[ "$result" == 255 ]] || fail 'The server launcher failed.'
+    fi
+done
+[[ -n "$remote" ]] || fail 'Could not connect. Check your CSHL network or VPN connection and SSH access to bamdev.'
+
+url_pattern='http://localhost:([0-9]{1,5})/\?token=([0-9a-f]{64})'
+[[ "$output" =~ $url_pattern ]] || fail 'The server launcher did not return a private CodeSpring URL.'
+remote_port=${BASH_REMATCH[1]}
+token=${BASH_REMATCH[2]}
+local_port=$remote_port
+
+# Have SSH reserve the port itself. Try another if a local listener is using it.
+for attempt in 1 2 3 4 5; do
+    forward="127.0.0.1:$local_port:127.0.0.1:$remote_port"
+    url="http://127.0.0.1:$local_port/?token=$token"
+    if "$windows"; then
+        # Open the browser only after SSH has authenticated and bound the port.
+        # Keep SSH in the foreground so closing the session also closes the tunnel.
+        if [[ "$attempt" == 1 ]]; then
+            printf 'Opening the tunnel. Complete any SSH prompt and keep this window open while using CodeSpring.\n'
+            tunnel_log=$(mktemp "$config_dir/tunnel.XXXXXXXX")
+            trap 'rm -f "$tunnel_log"' EXIT
+        fi
+        : > "$tunnel_log"
+        if CODESPRING_LOCAL_URL="$url" LC_ALL=C ssh "${ssh_opts[@]}" -E "$tunnel_log" \
+                -o ExitOnForwardFailure=yes -o PermitLocalCommand=yes \
+                -o 'LocalCommand=rundll32.exe url.dll,FileProtocolHandler "$CODESPRING_LOCAL_URL" || echo "Open in your browser: $CODESPRING_LOCAL_URL"' \
+                -N -L "$forward" "$remote"; then
+            exit 0
+        fi
+        cat "$tunnel_log" >&2
+        grep -Eq 'Address already in use|cannot listen to port' "$tunnel_log" || fail 'The SSH tunnel closed.'
+    elif ssh "${ssh_opts[@]}" -o ExitOnForwardFailure=yes -O forward -L "$forward" "$remote"; then
+        if [[ "$OSTYPE" == darwin* ]] && open "$url"; then
+            printf 'CodeSpring opened in your browser.\n'
+        elif [[ "$OSTYPE" != darwin* ]] && command -v xdg-open >/dev/null && xdg-open "$url"; then
+            printf 'CodeSpring opened in your browser.\n'
+        else
+            printf 'Open this private URL in your browser: %s\n' "$url"
+        fi
+        exit 0
+    fi
+    local_port=$((49152 + RANDOM % 16384))
+done
+fail 'Could not open the local SSH tunnel.'

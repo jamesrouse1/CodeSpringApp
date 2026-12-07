@@ -1,12 +1,24 @@
 # CodeSpringApp
 
+## Quick start for CSHL users on macOS and Windows
+
+Use [CodeSpringLauncher](https://github.com/jamesrouse1/CodeSpringLauncher) for the laptop installation. Connect to the CSHL network or VPN and run this command in **Terminal** on macOS or **Git Bash** on Windows:
+
+```bash
+git clone https://github.com/jamesrouse1/CodeSpringLauncher.git ~/CodeSpringLauncher && bash ~/CodeSpringLauncher/bin/codespring
+```
+
+Enter your own CSHL username. The launcher uses or installs CodeSpringApp and CodeSpringLab in your cluster home and opens the app in your laptop browser. For subsequent sessions, double-click the Mac or Windows launcher in the cloned folder.
+
+## About CodeSpringApp
+
 CodeSpringApp is a Shiny-based control center for fetching public sequencing data and for running, monitoring, and reviewing CodeSpringLab RNA-seq, ATAC-seq, CUT&RUN, and ChIP-seq projects from one server port. It replaces notebook prompts with a button-driven interface for FetchNGS, project setup, design-matrix editing, SLURM submission, progress tracking, logs, methods, and assay-specific Results Explorers.
 
 It is designed for shared HPC environments where analyses should continue running after the browser or app is closed.
 
-## Required Companion Repository
+## Manual server installation
 
-CodeSpringApp runs the web interface, but it depends on CodeSpringLab for the analysis scripts, example data, reference settings, and RNA-seq Results Explorer. Install both repositories in your home directory on the server:
+CodeSpringApp runs the web interface, but it depends on [CodeSpringLab](https://github.com/jamesrouse1/CodeSpringLab) for the analysis scripts, example data, reference settings, and RNA-seq Results Explorer. Install both repositories in your home directory on the server:
 
 ```bash
 cd ~
