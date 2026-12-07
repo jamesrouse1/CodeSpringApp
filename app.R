@@ -11795,6 +11795,42 @@ requested_sample_subset <- function(project, available, samples = NULL, step = "
   intersect(available, requested)
 }
 
+# Keep the text response used by Hub callers and attach per-sample outcomes
+# before the individual scheduler responses are joined for display.
+sample_submission_message <- function(step, samples, messages, plan) {
+  ids <- vapply(messages, function(msg) {
+    if (startsWith(msg, "Submitted ")) parse_sbatch_job_id(msg) else ""
+  }, character(1), USE.NAMES = FALSE)
+  jobs <- data.frame(sample = as.character(samples), job_id = ids, message = as.character(messages))
+  text <- paste(append_plan_message(messages, plan), collapse = "\n")
+  structure(text, receipt = list(step = step, jobs = jobs, note = plan$message))
+}
+
+sample_submission_ui <- function(receipt) {
+  jobs <- receipt$jobs
+  submitted <- nzchar(jobs$job_id)
+  n <- sum(submitted)
+  failed <- sum(!submitted)
+  title <- if (n) {
+    sprintf("%s submitted for %d %s", receipt$step, n, if (n == 1L) "sample" else "samples")
+  } else paste("No", receipt$step, "jobs submitted")
+  if (failed) title <- sprintf("%s · %d failed to submit", title, failed)
+  div(class = paste("run-message-alert submission-receipt", if (failed) "error" else if (n) "success"),
+    div(class = "submission-heading", tags$strong(role = "status", title),
+        tags$button(type = "button", class = "btn btn-default btn-sm",
+          onclick = "Shiny.setInputValue('view_submission_logs', true, {priority:'event'})", "View logs")),
+    if (NROW(jobs)) tags$details(open = if (failed) TRUE else NULL,
+      tags$summary(if (failed) "Sample jobs and errors" else "Sample job IDs"),
+      tags$table(class = "submission-jobs",
+        tags$thead(tags$tr(tags$th(scope = "col", "Sample"), tags$th(scope = "col", "Job ID"),
+                           if (failed) tags$th(scope = "col", "Submission status"))),
+        tags$tbody(lapply(seq_len(NROW(jobs)), function(i) {
+          tags$tr(tags$th(scope = "row", jobs$sample[i]), tags$td(if (submitted[i]) jobs$job_id[i] else "—"),
+                  if (failed) tags$td(if (submitted[i]) "Submitted" else jobs$message[i]))
+        })))),
+    if (nzchar(receipt$note)) div(class = "submission-note", receipt$note))
+}
+
 submit_fastqc_jobs <- function(project, trimmed = FALSE, samples = NULL) {
   outdir <- file.path(project$data_dir, if (trimmed) "fastqc_cutadapt" else "fastqc")
   dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
@@ -11811,7 +11847,7 @@ submit_fastqc_jobs <- function(project, trimmed = FALSE, samples = NULL) {
     fastqc_expected_targets(reads, outdir)
   })
   plan <- sample_submission_plan(project, "FastQC", target_list)
-  if (!length(plan$samples)) return(plan$message)
+  if (!length(plan$samples)) return(sample_submission_message("FastQC", character(), character(), plan))
   pairs <- pairs[pairs$sample %in% plan$samples, , drop = FALSE]
   script <- file.path(SCRIPTS_DIR, "FastQC", "qsub_fastqc.sh")
   runner <- file.path(SCRIPTS_DIR, "FastQC", "fastqc.sh")
@@ -11825,7 +11861,7 @@ submit_fastqc_jobs <- function(project, trimmed = FALSE, samples = NULL) {
     target <- file.path(outdir, sub(fastq_suffix_regex, "_fastqc.html", basename(reads[[1]]), ignore.case = TRUE))
     submit_sbatch(project, "FastQC", script, c(paste(reads, collapse = ","), outdir, project$name, runner), "fastQC", input_mode, sample = pairs$sample[i], target = target)
   }, character(1))
-  paste(append_plan_message(commands, plan), collapse = "\n")
+  sample_submission_message("FastQC", pairs$sample, commands, plan)
 }
 
 submit_cutadapt_jobs <- function(project, adapter1, adapter2, min_length, samples = NULL) {
@@ -11842,7 +11878,7 @@ submit_cutadapt_jobs <- function(project, adapter1, adapter2, min_length, sample
     unique(c(row$trimmed_r1[1], if (project$paired_end) row$trimmed_r2[1] else character(0)))
   })
   plan <- sample_submission_plan(project, "Cutadapt", target_list)
-  if (!length(plan$samples)) return(plan$message)
+  if (!length(plan$samples)) return(sample_submission_message("Cutadapt", character(), character(), plan))
   pairs <- pairs[pairs$sample %in% plan$samples, , drop = FALSE]
   script <- file.path(SCRIPTS_DIR, if (project$paired_end) "cutadapt_PE/qsub_cutadapt_PE.sh" else "cutadapt_SE/qsub_cutadapt_SE.sh")
   runner <- file.path(SCRIPTS_DIR, if (project$paired_end) "cutadapt_PE/cutadapt_PE.sh" else "cutadapt_SE/cutadapt_SE.sh")
@@ -11857,7 +11893,7 @@ submit_cutadapt_jobs <- function(project, adapter1, adapter2, min_length, sample
     args <- c(min_length, adapter1, adapter2, trimmed1, trimmed2, row[["r1"]], read2, project$name, runner)
     submit_sbatch(project, "Cutadapt", script, args, "cutadapt", input_mode, sample = row[["sample"]], target = trimmed1)
   })
-  paste(append_plan_message(messages, plan), collapse = "\n")
+  sample_submission_message("Cutadapt", pairs$sample, messages, plan)
 }
 
 cutrun_inferred_result_design <- function(project) {
@@ -14614,7 +14650,7 @@ submit_star_jobs <- function(project, trimmed = FALSE, samples = NULL) {
     file.path(outdir, sample, paste0(sample, "Aligned.sortedByCoord.out.bam"))
   })
   plan <- sample_submission_plan(project, "STAR", target_list)
-  if (!length(plan$samples)) return(plan$message)
+  if (!length(plan$samples)) return(sample_submission_message("STAR", character(), character(), plan))
   pairs <- pairs[pairs$sample %in% plan$samples, , drop = FALSE]
   script <- file.path(SCRIPTS_DIR, "STAR", if (project$paired_end) "qsub_star_PE.sh" else "qsub_star_SE.sh")
   runner <- file.path(SCRIPTS_DIR, "STAR", if (project$paired_end) "star_PE.sh" else "star_SE.sh")
@@ -14633,7 +14669,7 @@ submit_star_jobs <- function(project, trimmed = FALSE, samples = NULL) {
     star_args <- c(star_args, project$name, runner)
     submit_sbatch(project, "STAR", script, star_args, "star", input_mode, sample = row[["sample"]], target = target, reference = res$label)
   })
-  paste(append_plan_message(messages, plan), collapse = "\n")
+  sample_submission_message("STAR", pairs$sample, messages, plan)
 }
 
 submit_kallisto_jobs <- function(project, trimmed = FALSE, samples = NULL) {
@@ -17974,12 +18010,14 @@ server <- function(input, output, session) {
 
   set_tool_message <- function(step, msg) {
     msgs <- tool_messages()
-    msgs[[canonical_job_step(step)]] <- trimws(msg %||% "")
+    msgs[[canonical_job_step(step)]] <- msg
     tool_messages(msgs)
   }
 
   tool_message_ui <- function(step) {
     msg <- tool_messages()[[canonical_job_step(step)]] %||% ""
+    receipt <- attr(msg, "receipt", exact = TRUE)
+    if (!is.null(receipt)) return(sample_submission_ui(receipt))
     msg <- trimws(msg)
     if (!nzchar(msg)) return(NULL)
     failed <- startsWith(msg, "ERROR") || upstream_blocking_message(msg)
@@ -18019,9 +18057,17 @@ server <- function(input, output, session) {
     set_tool_message(step, "")
     progress_refresh(Sys.time())
     msg <- tryCatch(force(expr), error = function(e) paste("ERROR submitting", label, ":", conditionMessage(e)))
-    run_message(msg)
-    set_tool_message(step, if (startsWith(msg, "ERROR") || upstream_blocking_message(msg)) msg else msg)
-    if (!startsWith(msg, "ERROR")) {
+    receipt <- attr(msg, "receipt", exact = TRUE)
+    run_message(if (is.null(receipt)) msg else "")
+    set_tool_message(step, msg)
+    if (!is.null(receipt)) {
+      samples <- receipt$jobs$sample[nzchar(receipt$jobs$job_id)]
+      if (!length(samples)) {
+        finish_submit_refresh()
+        return(invisible(NULL))
+      }
+    }
+    if (!is.null(receipt) || !startsWith(msg, "ERROR")) {
       tryCatch(
         {
           mark_submission_active(label, input_mode, samples)
@@ -18030,9 +18076,11 @@ server <- function(input, output, session) {
           progress_refresh(Sys.time())
         },
         error = function(e) {
-          combined <- paste(msg, "\nProgress display update failed:", conditionMessage(e))
-          run_message(combined)
-          set_tool_message(step, "")
+          warning_text <- paste("Progress display update failed:", conditionMessage(e))
+          if (is.null(receipt)) {
+            run_message(paste(msg, warning_text, sep = "\n"))
+            set_tool_message(step, "")
+          } else run_message(warning_text)
         }
       )
       finish_submit_refresh()
@@ -18040,6 +18088,10 @@ server <- function(input, output, session) {
       progress_refresh(Sys.time())
     }
   }
+
+  observeEvent(input$view_submission_logs, {
+    updateTabsetPanel(session, "web_main_tabs", selected = "Logs")
+  }, ignoreInit = TRUE)
 
   open_server_browser <- function(target, mode = "dir", current = "", input_type = "text", append = FALSE) {
     original_value <- path.expand(trimws(first_scalar_string(current, "")))
@@ -19702,6 +19754,8 @@ server <- function(input, output, session) {
     sample_progress_state(data.frame())
     project_status_state(data.frame())
     submission_holds(list())
+    tool_messages(list())
+    run_message("")
     genome_browser_mode_state("")
     p <- current_project()
     run_cards_refresh(Sys.time())

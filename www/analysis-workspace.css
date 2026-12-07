@@ -339,3 +339,15 @@ body > .container-fluid > .row:has(
   #native_results_ui :is(.metric-grid, .cutrun-metric-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   #native_results_ui :is(.metric-card, .cutrun-metric-card) { padding: 12px; }
 }
+
+.web-main .submission-receipt { white-space: normal; }
+.submission-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
+.submission-heading strong { margin: 0; }
+.submission-receipt details, .submission-note { margin-top: 8px; }
+.submission-receipt summary { cursor: pointer; font-weight: 600; }
+.submission-jobs { width: 100%; margin-top: 8px; border-collapse: collapse; }
+.submission-jobs :is(th, td) { padding: 6px 10px; border-top: 1px solid currentColor; border-color: rgb(50 85 76 / 18%); text-align: left; vertical-align: top; }
+.submission-jobs tbody th { font-weight: 500; }
+.submission-jobs td:nth-child(2) { font-family: ui-monospace, Menlo, monospace; }
+.submission-jobs td:last-child, .submission-note { white-space: pre-line; }
+#run_output:empty { display: none; }
