@@ -24,6 +24,48 @@
 }
 
 /* Embedded RNA and the four native assay explorers use the same hierarchy. */
+#explorer_context_toggle { display: none; }
+
+/* Match the visible outer pane as well as Sarek's nested results section.
+   The same Shiny inputs stay mounted when the workspace changes shape. */
+body > .container-fluid > .row:has(
+  .tab-pane.active > #native_results_ui,
+  .tab-pane.active[data-value="Sarek Manifest"] .sarek-section-tabs > .tabbable > .nav-tabs > li.active > [data-value="explorer"]
+) {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 8px;
+
+  & .web-sidebar { padding: 0; margin: 0; border: 1px solid var(--cs-rule); }
+  & #explorer_context_toggle {
+    display: flex;
+    width: 100%;
+    min-height: 42px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    color: var(--cs-ink);
+    background: transparent;
+    border: 0;
+    border-radius: inherit;
+    text-align: left;
+  }
+  & #explorer_context_toggle:hover { background: #f3f7f6; }
+  & .explorer-context-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
+  & .explorer-context-label i, & #explorer_context_toggle > i { color: var(--cs-accent); }
+  & #explorer_context_name { min-width: 0; overflow-wrap: anywhere; color: var(--cs-muted); }
+  & #explorer_context_toggle > i { margin-left: auto; }
+  & #explorer_context_toggle[aria-expanded="true"] > i { transform: rotate(180deg); }
+  & #explorer_context_toggle[aria-expanded="false"] + #workspace_project_controls { display: none; }
+  & #workspace_project_controls { padding: 15px 16px; border-top: 1px solid var(--cs-rule); }
+  & .workspace-project-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: 0 16px;
+    max-width: 780px;
+  }
+  & .workspace-project-fields .form-group { width: 100%; }
+}
+
 #native_results_ui .app-shell {
   background: transparent;
   border: 0;

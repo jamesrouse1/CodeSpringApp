@@ -1719,7 +1719,7 @@ sarek_manifest_server <- function(
       input$history_root
       selected <- sarek_text(input$explorer_run)
       catalog <- shiny::isolate(run_catalog())
-      shiny::req(NROW(catalog))
+      shiny::req(NROW(catalog) > 0L)
       if (!selected %in% catalog$run_id) selected <- catalog$run_id[[1]]
       as.list(catalog[catalog$run_id == selected, , drop = FALSE][1, , drop = FALSE])
     })

@@ -17448,30 +17448,38 @@ ui <- fluidPage(
     sidebarPanel(
       class = "web-sidebar",
       width = 2,
-      selectInput("analysis", "Analysis type", choices = analysis_choices(), selected = read_last_analysis(), selectize = FALSE),
-      conditionalPanel(
-        "input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
-        uiOutput("project_ui"),
-        tags$p(class = "muted small-note", "Saved projects are private to the Unix account running this app."),
-        uiOutput("project_manage_ui"),
-        conditionalPanel("input.project_id && input.project_id != '__new__' && input.web_main_tabs != 'Setup'",
-          tags$hr(), uiOutput("project_card"))
-      ),
-      conditionalPanel(
-        "input.analysis == 'FetchNGS'",
-        tags$hr(),
-        div(class = "project-card",
-            div(class = "eyebrow", "Data retrieval"),
-            h3("FetchNGS"),
-            tags$p(class = "muted small-note", "Fetch public sequencing data."))
-      ),
-      conditionalPanel(
-        "input.analysis == 'Sarek WGS'",
-        tags$hr(),
-        div(class = "project-card",
-            div(class = "eyebrow", "Whole-genome analysis"),
-            h3("Sarek WGS"),
-            tags$p(class = "muted small-note", "Prepare and submit a Sarek analysis, follow its progress, browse output files, and explore QC, variants, and plots."))
+      tags$button(type = "button", id = "explorer_context_toggle",
+        `aria-expanded` = "false", `aria-controls` = "workspace_project_controls",
+        span(class = "explorer-context-label", icon("folder-open", `aria-hidden` = "true"), "Project controls"),
+        textOutput("explorer_context_name", inline = TRUE),
+        icon("chevron-down", `aria-hidden` = "true")),
+      div(id = "workspace_project_controls",
+        div(class = "workspace-project-fields",
+          selectInput("analysis", "Analysis type", choices = analysis_choices(), selected = read_last_analysis(), selectize = FALSE),
+          conditionalPanel("input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'", uiOutput("project_ui"))),
+        conditionalPanel(
+          "input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
+          tags$p(class = "muted small-note", "Saved projects are private to the Unix account running this app."),
+          uiOutput("project_manage_ui"),
+          conditionalPanel("input.project_id && input.project_id != '__new__' && input.web_main_tabs != 'Setup'",
+            tags$hr(), uiOutput("project_card"))
+        ),
+        conditionalPanel(
+          "input.analysis == 'FetchNGS'",
+          tags$hr(),
+          div(class = "project-card",
+              div(class = "eyebrow", "Data retrieval"),
+              h3("FetchNGS"),
+              tags$p(class = "muted small-note", "Fetch public sequencing data."))
+        ),
+        conditionalPanel(
+          "input.analysis == 'Sarek WGS'",
+          tags$hr(),
+          div(class = "project-card",
+              div(class = "eyebrow", "Whole-genome analysis"),
+              h3("Sarek WGS"),
+              tags$p(class = "muted small-note", "Prepare and submit a Sarek analysis, follow its progress, browse output files, and explore QC, variants, and plots."))
+        )
       )
     ),
     mainPanel(
@@ -19115,6 +19123,15 @@ server <- function(input, output, session) {
     p[vapply(p, function(x) identical(x$analysis, analysis), logical(1))]
   })
 
+  output$explorer_context_name <- renderText({
+    analysis <- req(input$analysis)
+    if (is_standalone_analysis(analysis)) return(analysis)
+    id <- input$project_id %||% ""
+    project <- filtered_projects()[[id]]
+    if (is.null(project)) return(analysis)
+    paste(analysis, project$label, sep = " · ")
+  })
+
   output$project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
     p <- filtered_projects()
@@ -19128,6 +19145,8 @@ server <- function(input, output, session) {
     }
     selectInput("project_id", "Project Name", choices = choices, selected = selected, selectize = FALSE)
   })
+  # Deep links still need a selected project while its controls are collapsed.
+  outputOptions(output, "project_ui", suspendWhenHidden = FALSE)
 
   output$new_project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)

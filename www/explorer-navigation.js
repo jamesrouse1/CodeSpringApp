@@ -32,6 +32,11 @@
   }
 
   $(function () {
+    var contextToggle = document.getElementById("explorer_context_toggle");
+    contextToggle.addEventListener("click", function () {
+      var expanded = contextToggle.getAttribute("aria-expanded") === "true";
+      contextToggle.setAttribute("aria-expanded", String(!expanded));
+    });
     document.querySelectorAll(tablists).forEach(addPicker);
     // Some standalone viewers have an unnamed tabset. Watch only the root
     // where Shiny replaces the viewer, including when changing projects.
