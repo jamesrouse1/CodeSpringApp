@@ -187,7 +187,7 @@ install_r_package_if_missing() {
     return 0
   fi
 
-  printf '\033[33mInstalling required R package %s into your user library...\033[0m\n' "$pkg"
+  printf '\033[33mInstalling required R package %s into your user library...\033[0m\n' "$pkg" >&2
   R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e 'pkg <- commandArgs(TRUE)[1]; lib <- Sys.getenv("R_LIBS_USER"); if (!nzchar(lib)) lib <- file.path(path.expand("~"), "R", paste0(R.version$platform, "-library"), paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")); lib <- path.expand(lib); dir.create(lib, recursive = TRUE, showWarnings = FALSE); .libPaths(c(lib, .libPaths())); install.packages(pkg, lib = lib, repos = "https://cloud.r-project.org"); if (!requireNamespace(pkg, quietly = TRUE)) stop("Could not install required R package: ", pkg)' "$pkg"
 }
 
@@ -200,12 +200,13 @@ install_optional_r_package_if_missing() {
   if R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e "quit(status = if (requireNamespace('$pkg', quietly = TRUE)) 0 else 1)" >/dev/null 2>&1; then
     return 0
   fi
-  printf '\033[33mOptional R package %s is not installed; attempting a user-library install...\033[0m\n' "$pkg"
+  printf '\033[33mOptional R package %s is not installed; attempting a user-library install...\033[0m\n' "$pkg" >&2
   if ! R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e 'pkg <- commandArgs(TRUE)[1]; lib <- Sys.getenv("R_LIBS_USER"); if (!nzchar(lib)) lib <- file.path(path.expand("~"), "R", paste0(R.version$platform, "-library"), paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")); lib <- path.expand(lib); dir.create(lib, recursive = TRUE, showWarnings = FALSE); .libPaths(c(lib, .libPaths())); install.packages(pkg, lib = lib, repos = "https://cloud.r-project.org"); if (!requireNamespace(pkg, quietly = TRUE)) stop("Could not install optional R package: ", pkg)' "$pkg"; then
     printf '\033[33mContinuing without optional package %s. The app will use its static scRNA UMAP view.\033[0m\n' "$pkg"
   fi
 }
 
+printf 'Checking server R packages...\n' >&2
 install_r_package_if_missing "DT"
 install_r_package_if_missing "base64enc"
 install_r_package_if_missing "ggplot2"
@@ -222,13 +223,6 @@ pid_user() {
 
 pid_command() {
   ps -o command= -p "$1" 2>/dev/null || true
-}
-
-listener_pids_for_port() {
-  local port="$1"
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true
-  fi
 }
 
 looks_like_codespring_app() {
@@ -248,7 +242,7 @@ stop_pid_if_ours() {
   me="$(current_user)"
   owner="$(pid_user "$pid")"
   cmd="$(pid_command "$pid")"
-  if [[ -n "$owner" && -n "$me" && "$owner" != "$me" ]]; then
+  if [[ -z "$owner" || -z "$me" || "$owner" != "$me" ]]; then
     return 1
   fi
   if ! looks_like_codespring_app "$cmd"; then
@@ -266,7 +260,6 @@ stop_pid_if_ours() {
 cleanup_previous_codespring_app_ports() {
   local pid
   local pf
-  local candidate
 
   shopt -s nullglob
   for pf in "$LOG_DIR"/codespringweb_*.pid "$LOG_DIR"/codespringapp_*.pid; do
@@ -276,13 +269,14 @@ cleanup_previous_codespring_app_ports() {
   done
   shopt -u nullglob
 
-  for candidate in $(seq "$START_PORT" "$MAX_PORT"); do
-    for pid in $(listener_pids_for_port "$candidate"); do
-      stop_pid_if_ours "$pid" "port $candidate" || true
-    done
-  done
+  if command -v lsof >/dev/null 2>&1; then
+    while IFS= read -r pid; do
+      stop_pid_if_ours "$pid" "port range $START_PORT-$MAX_PORT" || true
+    done < <(lsof -nP -a -u "$(id -u)" -iTCP:"$START_PORT-$MAX_PORT" -sTCP:LISTEN -t 2>/dev/null || true)
+  fi
 }
 
+printf 'Checking for a previous CodeSpring session...\n' >&2
 cleanup_previous_codespring_app_ports
 
 port_is_busy() {
@@ -337,6 +331,7 @@ for candidate in $(seq "$PORT" "$MAX_PORT"); do
   mkdir -p "$APP_TMPDIR"
   chmod 700 "$APP_TMPDIR"
 
+  printf 'Starting Shiny on %s port %s...\n' "$NODE_HOST" "$PORT" >&2
   nohup env HOME="$USER_HOME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
     TMPDIR="$APP_TMPDIR" \
     CSL_CODESPRINGLAB_ROOT="$CSL_ROOT" CSL_WEB_HOME="$LOG_DIR" CSL_WEB_APP_ROOT="$APP_DIR" \
