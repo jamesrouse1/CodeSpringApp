@@ -1,11 +1,12 @@
+/* Shared workspace shell. Plot surfaces keep their own themes. */
 :root {
-  --cs-ink: #182a38;
-  --cs-muted: #4e6471;
-  --cs-rule: #d9e1e3;
-  --cs-accent: #00665f;
-  --cs-canvas: #f4f5f3;
-  --cs-margin: clamp(16px, 3vw, 56px);
-  --cs-shadow: 0 2px 5px rgb(27 44 50 / 5%);
+  --cs-ink: #152f3a;
+  --cs-muted: #506571;
+  --cs-rule: #d4dfe1;
+  --cs-accent: #00685e;
+  --cs-canvas: #eef3f3;
+  --cs-margin: clamp(16px, 3vw, 52px);
+  --cs-shadow: 0 2px 5px rgb(20 53 61 / 4%), 0 12px 32px -20px rgb(20 53 61 / 24%);
 }
 
 body {
@@ -16,9 +17,22 @@ body {
 }
 body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
 .workspace-masthead {
-  background: #0b1221;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   color: white;
-  border-bottom: 3px solid #2faeaa;
+  background: linear-gradient(107deg, #0b1221 5%, #102437 63%, #104b50);
+  border-bottom: 3px solid #51c7b7;
+}
+/* Contour lines sit behind the identity at the far edge of the masthead. */
+.workspace-masthead::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0 0 0 36%;
+  z-index: -1;
+  background: repeating-radial-gradient(ellipse 66% 250% at 105% 160%, transparent 0 14px, rgb(131 230 215 / 17%) 15px, transparent 16px 25px);
+  mask-image: linear-gradient(to right, transparent, #000 62%);
 }
 .masthead-inner {
   max-width: 1760px;
@@ -26,44 +40,27 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   display: grid;
   grid-template: "logo title bsr" auto "logo credits bsr" auto / auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0 clamp(18px, 2vw, 36px);
-  padding: 12px var(--cs-margin);
+  column-gap: clamp(16px, 2vw, 30px);
+  padding: 24px var(--cs-margin);
 }
-.product-logo { grid-area: logo; width: 144px; height: 144px; object-fit: contain; }
-.bsr-logo {
-  grid-area: bsr;
-  width: 166px;
-  height: 100px;
-  object-fit: cover;
-  object-position: center;
-  border-radius: 8px;
-  background: white;
+.brand-mark {
+  grid-area: logo;
+  position: relative;
+  overflow: hidden;
+  width: 78px;
+  aspect-ratio: 1;
+  background: #0b1221;
+  border: 1px solid #35465a;
+  border-radius: 20px;
 }
+/* Use the helix detail from the supplied CodeSpringLab lockup. */
+.brand-mark .product-logo { position: absolute; width: 220%; max-width: none; height: auto; left: -60%; top: -36%; }
+.bsr-logo { grid-area: bsr; width: 124px; height: 72px; object-fit: cover; border-radius: 9px; background: white; }
 .masthead-title { grid-area: title; align-self: end; }
-.brand-resource {
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: #b6d7da;
-}
-.masthead-title h1 {
-  margin: 4px 0 0;
-  color: white;
-  font-size: clamp(32px, 3.2vw, 48px);
-  line-height: 1.05;
-  letter-spacing: -.045em;
-  font-weight: 700;
-}
-.masthead-title h1 span { color: #6dd6cd; font-weight: 500; }
-.masthead-credit {
-  grid-area: credits;
-  align-self: start;
-  color: #d0dbe3;
-  margin: 9px 0 0;
-  font-size: 14px;
-  line-height: 1.5;
-}
+.brand-resource { font-size: 10px; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; color: #aed1d6; }
+.masthead-title h1 { margin: 4px 0 0; color: white; font-size: clamp(30px, 3vw, 44px); line-height: 1; letter-spacing: -.052em; font-weight: 700; }
+.masthead-title h1 span { color: #7ae4cc; font-weight: 450; }
+.masthead-credit { grid-area: credits; align-self: start; color: #c5d4de; margin: 7px 0 0; font-size: 13px; }
 
 body > .container-fluid > .row {
   display: grid;
@@ -85,13 +82,25 @@ body > .container-fluid > .row > [class*="col-sm-"] {
 .web-sidebar, #web_main_tabs + .tab-content {
   background: white;
   border: 1px solid var(--cs-rule);
-  border-radius: 12px;
+  border-radius: 15px;
   box-shadow: var(--cs-shadow);
 }
 .web-sidebar {
-  padding: clamp(16px, 1.6vw, 24px);
-  border-top: 3px solid #37726c;
+  --project-pad: clamp(16px, 1.6vw, 23px);
+  padding: 0 var(--project-pad) var(--project-pad);
 }
+.project-controls-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 calc(-1 * var(--project-pad)) 18px;
+  padding: 15px var(--project-pad);
+  border-radius: 14px 14px 0 0;
+  background: #193745;
+  color: white;
+  font-weight: 650;
+}
+.project-controls-heading i { color: #8fdfcd; }
 .web-sidebar .control-label, .workspace-setup .control-label { font-weight: 650; color: var(--cs-ink); }
 .web-sidebar .muted, .workspace-setup .muted { color: var(--cs-muted); }
 .web-sidebar .form-control, .workspace-setup .form-control {
@@ -104,39 +113,36 @@ body > .container-fluid > .row > [class*="col-sm-"] {
 #web_main_tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 4px;
-  margin: 0;
-  padding: 6px 10px 0;
-  background: #fff;
-  border: 1px solid var(--cs-rule);
-  border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 5px;
+  background: #dfe8e8;
+  border: 1px solid #cddadb;
+  border-radius: 12px;
 }
+#web_main_tabs::before, #web_main_tabs::after { display: none; }
 #web_main_tabs > li { margin: 0; }
 #web_main_tabs > li > a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   margin: 0;
-  padding: 10px 12px 12px;
-  color: var(--cs-muted) !important;
+  padding: 9px 11px;
+  color: #3b5561 !important;
   border: 0 !important;
-  border-bottom: 3px solid transparent !important;
-  border-radius: 0 !important;
+  border-radius: 8px !important;
   background: transparent;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 650;
+  line-height: 1.4;
   box-shadow: none;
 }
-#web_main_tabs > li > a:hover { color: var(--cs-accent) !important; background: #eff6f4; }
-#web_main_tabs > li.active > a {
-  background: transparent !important;
-  color: var(--cs-accent) !important;
-  border-bottom-color: var(--cs-accent) !important;
-}
-#web_main_tabs + .tab-content {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-  min-height: min(420px, 55vh);
-  padding: clamp(16px, 2.4vw, 36px);
-}
+#web_main_tabs > li > a > i { margin: 0; font-size: 12px; }
+#web_main_tabs > li > a:hover { color: var(--cs-ink) !important; background: #f3f7f7; }
+#web_main_tabs > li.active > a { background: #193e48 !important; color: white !important; box-shadow: 0 1px 3px rgb(15 48 55 / 22%); }
+#web_main_tabs > li.active > a > i { color: #94edcf; }
+#web_main_tabs + .tab-content { min-height: min(420px, 55vh); padding: clamp(18px, 2.4vw, 36px); }
 .workspace-setup h2 {
   color: var(--cs-ink);
   font-size: clamp(25px, 2.2vw, 34px);
@@ -157,15 +163,17 @@ body > .container-fluid > .row > [class*="col-sm-"] {
 .workspace-setup details summary { cursor: pointer; font-weight: 650; }
 .workspace-setup details[open] summary { margin-bottom: 10px; }
 .setup-facts {
-  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
-  gap: 18px;
-  padding: 18px 20px;
-  background: #f0f5f3;
-  border: 1px solid #d4e2de;
-  border-radius: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
 }
-.setup-facts dt { font-size: 12px; color: var(--cs-muted); }
-.setup-facts dd { margin: 4px 0 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.setup-facts > div {
+  padding: 15px 18px;
+  background: #f1f7f5;
+  border: 1px solid #d2e4de;
+  border-radius: 10px;
+}
+.setup-facts dt { font-size: 12px; color: #49645f; }
+.setup-facts dd { margin: 5px 0 0; font-size: 20px; line-height: 1.25; font-weight: 650; color: #164d46; overflow-wrap: anywhere; }
 .setup-properties { margin-bottom: 0; }
 .setup-properties > div {
   display: grid;
@@ -189,26 +197,48 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   outline: 3px solid #247db9 !important;
   outline-offset: 2px;
 }
+/* Make project source and read layout scannable while retaining native radios. */
+#new_project_ui :is(#new_project_mode, #new_paired_end) .shiny-options-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#new_project_ui :is(#new_project_mode, #new_paired_end) .radio { margin: 0; }
+#new_project_ui :is(#new_project_mode, #new_paired_end) .radio label {
+  gap: 8px;
+  align-items: baseline;
+  padding: 9px 12px;
+  background: white;
+  border: 1px solid #b9cbcc;
+  border-radius: 8px;
+}
+#new_project_ui :is(#new_project_mode, #new_paired_end) .radio label:has(input:checked) {
+  color: #07564b;
+  background: #e7f5ef;
+  border-color: #449280;
+}
+:is(.web-sidebar, .web-main) :is([type="radio"], [type="checkbox"]) { accent-color: var(--cs-accent); }
+:is(.web-sidebar, .workspace-setup) .form-control {
+  border-color: #b5c6ca;
+  border-radius: 7px;
+  box-shadow: none;
+}
+:is(.web-sidebar, .workspace-setup) .form-control:focus { border-color: var(--cs-accent); }
 @media (max-width: 900px) {
   body > .container-fluid > .row { grid-template-columns: minmax(0, 1fr); padding-top: 16px; }
   .web-sidebar { margin-bottom: 0; }
-  .masthead-inner { gap: 0 16px; }
-  .product-logo { width: 112px; height: 112px; }
-  .bsr-logo { width: 130px; height: 82px; }
+  .workspace-project-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 0 16px; }
+  .workspace-project-fields .shiny-input-container { width: 100%; }
 }
 @media (max-width: 600px) {
-  .masthead-inner {
-    grid-template: "logo title bsr" auto "credits credits credits" auto / auto minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 10px 12px 12px;
-  }
-  .product-logo { width: clamp(62px, 17vw, 86px); height: auto; }
-  .bsr-logo { width: clamp(70px, 20vw, 96px); height: auto; aspect-ratio: 1.55; }
+  .masthead-inner { grid-template: "logo title bsr" auto "credits credits credits" auto / auto minmax(0, 1fr) auto; gap: 12px; padding: 16px; }
+  .brand-mark { width: 50px; border-radius: 13px; }
+  .bsr-logo { width: clamp(62px, 15vw, 83px); height: auto; aspect-ratio: 1.55; }
   .masthead-title { align-self: center; }
-  .brand-resource { font-size: 10px; line-height: 1.4; letter-spacing: .035em; }
-  .masthead-title h1 { font-size: clamp(23px, 6.5vw, 32px); }
-  .masthead-credit { border-top: 1px solid #394350; margin: 0; padding: 9px 3px 0; font-size: 13px; }
-  #web_main_tabs { padding-inline: 5px; }
+  .brand-resource { font-size: 9px; line-height: 1.4; letter-spacing: .06em; }
+  .masthead-title h1 { font-size: clamp(22px, 6vw, 32px); }
+  .masthead-credit { margin: 0; font-size: 12px; }
+  #web_main_tabs { gap: 3px; }
   #web_main_tabs > li > a { padding: 8px; }
   .setup-fields { grid-template-columns: minmax(0, 1fr); }
   .setup-properties > div { grid-template-columns: 1fr; gap: 3px; }

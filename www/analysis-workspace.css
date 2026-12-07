@@ -1,7 +1,7 @@
 /* Shared analysis surfaces. Selectors stay inside the workspace so a
    standalone report or embedded widget can keep its own plotting styles. */
 .web-main {
-  --cs-soft: #f3f6f5;
+  --cs-soft: #f2f6f5;
   --cs-line: #d5dfdd;
   --cs-teal-soft: #e6f1ee;
 }
@@ -36,6 +36,7 @@ body > .container-fluid > .row:has(
   row-gap: 8px;
 
   & .web-sidebar { padding: 0; margin: 0; border: 1px solid var(--cs-rule); }
+  & .project-controls-heading { display: none; }
   & #explorer_context_toggle {
     display: flex;
     width: 100%;
@@ -85,12 +86,13 @@ body > .container-fluid > .row:has(
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  background: var(--cs-teal-soft);
-  color: var(--cs-accent);
-  border-radius: 11px;
+  background: #193e48;
+  color: #94edcf;
+  border-radius: 12px;
   font-size: 19px;
 }
 #native_results_ui .main-tabs { padding: 0 !important; }
+#native_results_ui .volcano-figure .shiny-plot-output { max-height: none !important; }
 :is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -152,9 +154,9 @@ body > .container-fluid > .row:has(
 #native_results_ui :is(.metric-card, .cutrun-metric-card) {
   min-height: 0;
   padding: 14px 16px;
-  background: #f8faf9;
-  border: 1px solid var(--cs-line);
-  border-radius: 9px;
+  background: linear-gradient(120deg, #f0f7f4, #fafcfb);
+  border: 1px solid #d4e3df;
+  border-radius: 11px;
   box-shadow: none;
 }
 #native_results_ui :is(.metric-card span, .cutrun-metric-label) {
@@ -228,13 +230,14 @@ body > .container-fluid > .row:has(
   gap: 12px;
 }
 .web-main .resource-card.flowchart-card { min-height: 0; }
-.web-main .resource-card { padding: 14px 16px; background: var(--cs-soft); }
+.web-main .resource-card { padding: 16px 18px; background: var(--cs-soft); }
 .web-main .pipeline-stepper { gap: 8px; }
 .web-main .pipeline-step { padding: 10px; box-shadow: none; }
 .web-main .pipeline-step .step-index { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .web-main .pipeline-step.not-started .step-index { background: #e9efee; color: #405653; }
 .web-main .pipeline-step-clickable:hover { transform: none; outline: 1px solid var(--cs-accent); box-shadow: none; }
 .web-main .tool-panel { background: white; border-left-width: 3px; }
+.web-main .tool-panel[open] > summary { background: #f0f6f4; border-bottom: 1px solid var(--cs-line); }
 .web-main .tool-panel > summary { padding: 15px 18px; }
 .web-main .tool-panel > summary:hover { background: var(--cs-soft); }
 .web-main .tool-panel > summary .tool-summary::after {
@@ -281,8 +284,8 @@ body > .container-fluid > .row:has(
 }
 .web-main :is(table.dataTable, .design-form-table, .sample-matrix, .tool-progress-table) { font-variant-numeric: tabular-nums; }
 .web-main :is(table.dataTable, .design-form-table, .sample-matrix, .tool-progress-table) thead th {
-  background-color: #edf2f0 !important;
-  color: #314b43 !important;
+  background-color: #e6efef !important;
+  color: #28454b !important;
   border-bottom: 1px solid var(--cs-line) !important;
   font-size: 13px;
   font-weight: 650;
