@@ -2,25 +2,13 @@
 
 ## Quick start for CSHL users on macOS and Windows
 
-Connect to the CSHL network or VPN. Use **Terminal** on a Mac or **Git Bash** on Windows. Git Bash comes with [Git for Windows](https://gitforwindows.org/). Choose the bundled OpenSSH client during Windows setup. Your CSHL account needs SSH access to a `bamdev` login node and read access to both CodeSpring repositories.
-
-**First launch.** Run the same two commands on either platform:
+Use [CodeSpringLauncher](https://github.com/jamesrouse1/CodeSpringLauncher) for the laptop installation. Connect to the CSHL network or VPN and run this command in **Terminal** on macOS or **Git Bash** on Windows:
 
 ```bash
-git clone https://github.com/jamesrouse1/CodeSpringApp.git ~/CodeSpringApp
-bash ~/CodeSpringApp/bin/codespring
+git clone https://github.com/jamesrouse1/CodeSpringLauncher.git ~/CodeSpringLauncher && bash ~/CodeSpringLauncher/bin/codespring
 ```
 
-Enter your own CSHL username and complete the SSH prompts. The launcher detects your laptop's operating system, starts the app under your cluster account, and opens your default browser. It clones either missing repository in your cluster home. **On Windows, keep the launcher window open while using the app.** Closing the window closes the tunnel.
-
-**Next time**, run the same Bash command or double-click the file for your laptop:
-
-| Laptop | File in the cloned folder |
-| --- | --- |
-| Mac | `Launch CodeSpring.command` |
-| Windows | `Launch CodeSpring.cmd` |
-
-**To update the laptop launcher**, run `git -C ~/CodeSpringApp pull --ff-only` in Terminal or Git Bash. The launcher also attempts a fast-forward update for clean cluster checkouts on `main` or `master`.
+Enter your own CSHL username. The launcher uses or installs CodeSpringApp and CodeSpringLab in your cluster home and opens the app in your laptop browser. For subsequent sessions, double-click the Mac or Windows launcher in the cloned folder.
 
 ## About CodeSpringApp
 
