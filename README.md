@@ -2,16 +2,23 @@
 
 ## Quick start for CSHL Mac users
 
-1. Connect to the CSHL network or VPN. You need an account that can SSH to a `bamdev` login node and read both CodeSpring repositories from the cluster.
-2. On the CodeSpringApp GitHub page, select **Code → Download ZIP** and unzip it on your Mac.
-3. In the extracted folder, double-click **Launch CodeSpring.command**. Enter your CSHL username on the first launch and complete any SSH prompts in Terminal. CodeSpring opens in your browser when the connection is ready.
+Connect to the CSHL network or VPN. You need Git on your Mac and a CSHL account that can SSH to a `bamdev` login node. Your cluster account needs read access to the CodeSpringApp and CodeSpringLab repositories for first-time installation.
 
-Double-click the same file for future sessions. The launcher installs CodeSpringApp and CodeSpringLab in your **cluster** home directory on first use. On later launches it attempts a fast-forward update for clean server checkouts on `main` or `master`.
-
-If Finder cannot start the launcher, open Terminal in the extracted folder and run:
+**First launch.** Run these commands in Terminal on your Mac:
 
 ```bash
-bash bin/codespring
+git clone https://github.com/jamesrouse1/CodeSpringApp.git ~/CodeSpringApp
+bash ~/CodeSpringApp/bin/codespring
+```
+
+Enter your own CSHL username and complete any SSH prompts. The launcher uses the CodeSpringApp and CodeSpringLab checkouts in your **cluster home directory** and clones either one if missing. It starts the app on the cluster, sets up the SSH tunnel, and opens your Mac browser.
+
+**Next time**, double-click **Launch CodeSpring.command** in the cloned folder, or run the same `bash` command again. The launcher remembers your username. On the cluster it attempts a fast-forward update for clean checkouts on `main` or `master`.
+
+**To update the Mac launcher**, pull the latest version into the same checkout:
+
+```bash
+git -C ~/CodeSpringApp pull --ff-only
 ```
 
 ## About CodeSpringApp
