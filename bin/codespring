@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Laptop entry point. Analysis software and data stay on the cluster.
+set -eu
+
+fail() { printf 'CodeSpring: %s\n' "$*" >&2; exit 1; }
+config_dir="$HOME/.codespring"
+config_file="$config_dir/config"
+umask 077
+mkdir -p "$config_dir"
+
+# Read the username format written by earlier launchers as plain text.
+username=${CSHL_USER:-}
+if [[ -z "$username" && -f "$config_file" ]]; then
+    username=$(sed -n 's/^CSHL_USER="\([a-zA-Z0-9._-]*\)"$/\1/p' "$config_file")
+fi
+if [[ -z "$username" ]]; then
+    read -r -p 'CSHL username: ' username || fail 'Enter your CSHL username in Terminal.'
+    [[ "$username" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'Invalid username.'
+    printf 'CSHL_USER="%s"\n' "$username" > "$config_file"
+fi
+[[ "$username" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'Invalid username.'
+
+ssh_opts=(-o ControlMaster=auto -o ControlPersist=10m -o "ControlPath=$config_dir/ssh-%C"
+          -o ConnectTimeout=8 -o ServerAliveInterval=60 -o ServerAliveCountMax=3)
+remote=''
+for host in bamdev1 bamdev2 bamdev3; do
+    printf 'Connecting to %s...\n' "$host"
+    if ssh "${ssh_opts[@]}" "$username@$host" true; then
+        remote="$username@$host"
+        break
+    fi
+done
+[[ -n "$remote" ]] || fail 'Could not connect. Check your CSHL network or VPN connection and SSH access to bamdev.'
+
+# Keep the existing launcher behavior for installations on the server.
+ssh "${ssh_opts[@]}" "$remote" bash <<'REMOTE'
+set -eu
+for repo in CodeSpringApp CodeSpringLab; do
+    dir="$HOME/$repo"
+    if [[ ! -e "$dir" ]]; then
+        git clone "https://github.com/jamesrouse1/$repo.git" "$dir"
+    elif [[ ! -e "$dir/.git" ]]; then
+        echo "Expected a Git checkout at $dir." >&2
+        exit 1
+    else
+        branch=$(git -C "$dir" branch --show-current)
+        if [[ "$branch" == main || "$branch" == master ]]; then
+            changes=$(git -C "$dir" status --porcelain)
+            if [[ -z "$changes" ]]; then
+                git -C "$dir" pull --ff-only || echo "Using the installed $repo after update failed." >&2
+            else
+                echo "Using $repo with its local changes."
+            fi
+        fi
+    fi
+done
+REMOTE
+
+printf 'Starting CodeSpring on %s...\n' "$host"
+if ! output=$(ssh "${ssh_opts[@]}" "$remote" 'cd "$HOME/CodeSpringApp" && ./run_codespringweb.sh'); then
+    printf '%s\n' "$output" >&2
+    fail 'The server launcher failed.'
+fi
+url_pattern='http://localhost:([0-9]{1,5})/\?token=([0-9a-f]{64})'
+[[ "$output" =~ $url_pattern ]] || fail 'The server launcher did not return a private CodeSpring URL.'
+remote_port=${BASH_REMATCH[1]}
+token=${BASH_REMATCH[2]}
+local_port=$remote_port
+
+# Have SSH reserve the port itself. Try another if a local listener is using it.
+for attempt in 1 2 3 4 5; do
+    if ssh "${ssh_opts[@]}" -o ExitOnForwardFailure=yes -O forward -L "127.0.0.1:$local_port:127.0.0.1:$remote_port" "$remote"; then
+        url="http://127.0.0.1:$local_port/?token=$token"
+        if [[ "$OSTYPE" == darwin* ]] && open "$url"; then
+            printf 'CodeSpring opened in your browser.\n'
+        elif [[ "$OSTYPE" != darwin* ]] && command -v xdg-open >/dev/null && xdg-open "$url"; then
+            printf 'CodeSpring opened in your browser.\n'
+        else
+            printf 'Open this private URL in your browser: %s\n' "$url"
+        fi
+        exit 0
+    fi
+    local_port=$((49152 + RANDOM % 16384))
+done
+fail 'Could not open the local SSH tunnel.'
