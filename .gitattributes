@@ -1,0 +1,3 @@
+/bin/codespring text eol=lf
+"Launch CodeSpring.command" text eol=lf
+"Launch CodeSpring.cmd" text eol=crlf

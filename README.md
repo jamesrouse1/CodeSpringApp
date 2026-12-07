@@ -1,25 +1,26 @@
 # CodeSpringApp
 
-## Quick start for CSHL Mac users
+## Quick start for CSHL users on macOS and Windows
 
-Connect to the CSHL network or VPN. You need Git on your Mac and a CSHL account that can SSH to a `bamdev` login node. Your cluster account needs read access to the CodeSpringApp and CodeSpringLab repositories for first-time installation.
+Connect to the CSHL network or VPN. Use **Terminal** on a Mac or **Git Bash** on Windows. Git Bash comes with [Git for Windows](https://gitforwindows.org/). Choose the bundled OpenSSH client during Windows setup. Your CSHL account needs SSH access to a `bamdev` login node and read access to both CodeSpring repositories.
 
-**First launch.** Run these commands in Terminal on your Mac:
+**First launch.** Run the same two commands on either platform:
 
 ```bash
 git clone https://github.com/jamesrouse1/CodeSpringApp.git ~/CodeSpringApp
 bash ~/CodeSpringApp/bin/codespring
 ```
 
-Enter your own CSHL username and complete any SSH prompts. The launcher uses the CodeSpringApp and CodeSpringLab checkouts in your **cluster home directory** and clones either one if missing. It starts the app on the cluster, sets up the SSH tunnel, and opens your Mac browser.
+Enter your own CSHL username and complete the SSH prompts. The launcher detects your laptop's operating system, starts the app under your cluster account, and opens your default browser. It clones either missing repository in your cluster home. **On Windows, keep the launcher window open while using the app.** Closing the window closes the tunnel.
 
-**Next time**, double-click **Launch CodeSpring.command** in the cloned folder, or run the same `bash` command again. The launcher remembers your username. On the cluster it attempts a fast-forward update for clean checkouts on `main` or `master`.
+**Next time**, run the same Bash command or double-click the file for your laptop:
 
-**To update the Mac launcher**, pull the latest version into the same checkout:
+| Laptop | File in the cloned folder |
+| --- | --- |
+| Mac | `Launch CodeSpring.command` |
+| Windows | `Launch CodeSpring.cmd` |
 
-```bash
-git -C ~/CodeSpringApp pull --ff-only
-```
+**To update the laptop launcher**, run `git -C ~/CodeSpringApp pull --ff-only` in Terminal or Git Bash. The launcher also attempts a fast-forward update for clean cluster checkouts on `main` or `master`.
 
 ## About CodeSpringApp
 
