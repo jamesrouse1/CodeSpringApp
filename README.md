@@ -393,6 +393,14 @@ For new projects, it creates project-local outputs under:
 - `Logs`: inspect tool logs and submit logs.
 - `Methods`: summarize project metadata, tools, versions, references, and parameters.
 
+## Interpreting bulk RNA-seq results
+
+Supply raw integer counts or generate them with STAR and featureCounts. Each design row represents one sample. Select the comparison, reference group and any relevant batch or pairing variable before running DESeq2. A positive fold change means higher expression in the comparison group. Model covariates must be distinguishable from the condition.
+
+The full DESeq2 table includes the apeglm-shrunken fold change and its posterior standard error, the original maximum-likelihood estimate and standard error, the signed Wald statistic, and the raw and adjusted p-values. An unavailable adjusted p-value is retained as missing. Saved pipeline PCA figures use variance-stabilized counts. Interactive PCA uses the selected normalized count matrix with a log2(count + 1) transformation and lets you choose the number of variable features.
+
+New pathway runs use GSEApy prerank on finite Wald statistics from tested genes before filtering by adjusted p-value. The app maps identifiers to the target collection and averages scores for duplicate mapped symbols. A positive normalized enrichment score favors the comparison group. Use **All tested** to inspect results beyond the selected FDR cutoff. Earlier reports remain readable. If a previous DESeq2 table lacks the Wald statistic, rerun that contrast before submitting a new pathway analysis.
+
 ## Job Submission
 
 Run buttons submit jobs through `sbatch`, so jobs are owned by SLURM after submission. Closing the browser or stopping Shiny does not cancel jobs already accepted by SLURM.

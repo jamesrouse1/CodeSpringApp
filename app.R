@@ -5447,7 +5447,7 @@ methods_sentence_for_step <- function(step, manifest_rows, project) {
     "Alignment & counting" = paste0("10x gene-expression FASTQs were aligned and quantified independently with Cell Ranger 9.0.1 to generate filtered feature-barcode matrices.", ref_text, mode_text),
     "featureCounts" = paste0("Gene-level counts were quantified with featureCounts using the selected GTF annotation.", ref_text, mode_text),
     "DESeq2" = paste0("Differential expression analysis was performed with DESeq2.", mode_text),
-    "GSEA" = paste0("Gene set enrichment analysis was performed with CodeSpringLab GSEApy using signal-to-noise ranking and gene-set permutations.", ref_text, mode_text),
+    "GSEA" = paste0("Gene set enrichment analysis was performed using GSEApy and gene-set permutations.", ref_text, mode_text),
     "RSEM (optional)" = paste0("Optional transcript/gene quantification was performed with RSEM.", ref_text, mode_text),
     "Kallisto (optional)" = paste0("Optional transcript abundance quantification was performed with Kallisto.", ref_text, mode_text),
     paste0(step, " was run.", ref_text, mode_text)
@@ -5655,7 +5655,7 @@ read_log_excerpt <- function(path, mode = "tail", n = 120, max_full_bytes = 5 * 
   }
   command <- if (identical(mode, "head")) Sys.which("head") else if (!identical(mode, "full")) Sys.which("tail") else ""
   if (nzchar(command)) {
-    lines <- tryCatch(system2(command, c("-n", as.character(max(1L, as.integer(n))), "--", path), stdout = TRUE, stderr = FALSE), error = function(e) character(0))
+    lines <- tryCatch(system2(command, c("-n", as.character(max(1L, as.integer(n))), "--", shQuote(path)), stdout = TRUE, stderr = FALSE), error = function(e) character(0))
   } else {
     lines <- readLines(path, warn = FALSE)
     if (identical(mode, "head")) lines <- utils::head(lines, n)
@@ -14952,7 +14952,7 @@ submit_deseq2_job <- function(project, compare_col, reference, comparison, redun
   file.copy(design_matrix, file.path(outdir, "design_matrix.txt"), overwrite = TRUE)
   model_label <- paste(c(model_cols, compare_col), collapse = " + ")
   input_mode <- paste(input_mode, paste0("model: ~ ", model_label), sep = " - ")
-  submit_sbatch(project, "DESeq2", script, c(rscript, count_matrix, design_matrix, outdir, reference, comparison, redundant, project$name), "deseq2", input_mode, target = file.path(outdir, sprintf("DEG_%s_vs_%s(ref).txt", comparison, reference)), dependency_ids = dependency_ids)
+  submit_sbatch(project, "DESeq2", script, c(rscript, count_matrix, design_matrix, outdir, reference, comparison, redundant, project$name, compare_col), "deseq2", input_mode, target = file.path(outdir, sprintf("DEG_%s_vs_%s(ref).txt", comparison, reference)), dependency_ids = dependency_ids)
 }
 
 write_gseapy_script <- function(project, run_slug = "pathway") {
@@ -14994,8 +14994,8 @@ write_gseapy_script <- function(project, run_slug = "pathway") {
     "print('DESeq2 dir:', deseq_dir, flush=True)",
     "print('GSEA output:', outpath_pathway, flush=True)",
     "try:",
-    "    gs, gs_res, pathways, terms, project_name_out = csl.gseapy_RunPathway(",
-    "        geneset, genome, feature, design_dir, deseq_dir, outpath_pathway, refcond, compared",
+    "    pathways = csl.gseapy_wald_pathways(",
+    "        geneset, genome, feature, deseq_dir, outpath_pathway, refcond, compared",
     "    )",
     "    try:",
     "        csl.gseapy_DotPlot(outpath_pathway, pathways, geneset)",
@@ -15019,7 +15019,7 @@ write_gseapy_shell_script <- function(project, python_script, script_dir, projec
   dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
   run_slug <- clean_name(paste(comparison, "vs", reference, geneset, sep = "_"), "pathway")
   script <- file.path(log_dir, paste0("run_gseapy_pathway_", run_slug, ".sh"))
-  normalized_file <- file.path(deseq_dir, paste0("normalized_counts_", comparison, "_vs_", reference, "(ref).txt"))
+  de_file <- file.path(deseq_dir, paste0("DEG_", comparison, "_vs_", reference, "(ref).txt"))
   lines <- c(
     "#!/usr/bin/env bash",
     "set -eo pipefail",
@@ -15059,8 +15059,7 @@ write_gseapy_shell_script <- function(project, python_script, script_dir, projec
     "echo \"Using Python: $PYTHON_EXE\"",
     "PYTHON_VERSION=$(\"$PYTHON_EXE\" -V 2>&1)",
     "echo \"Python executable reports: $PYTHON_VERSION\"",
-    paste0("[ -s ", shQuote(file.path(design_dir, "design_matrix.txt")), " ] || { echo ", shQuote(paste0("ERROR: Missing design matrix: ", file.path(design_dir, "design_matrix.txt"))), " >&2; exit 1; }"),
-    paste0("[ -s ", shQuote(normalized_file), " ] || { echo ", shQuote(paste0("ERROR: Missing normalized counts: ", normalized_file)), " >&2; exit 1; }"),
+    paste0("[ -s ", shQuote(de_file), " ] || { echo ", shQuote(paste0("ERROR: Missing DESeq2 results: ", de_file)), " >&2; exit 1; }"),
     paste0("[ -d ", shQuote(script_dir), " ] || { echo ", shQuote(paste0("ERROR: Missing CodeSpringLab scripts dir: ", script_dir)), " >&2; exit 1; }"),
     "\"$PYTHON_EXE\" - <<PY",
     "import sys",
@@ -15086,9 +15085,7 @@ write_gseapy_shell_script <- function(project, python_script, script_dir, projec
       shQuote(reference),
       shQuote(comparison)
     ),
-    paste0("GENERIC_REPORT=", shQuote(file.path(outpath_pathway, "gseapy.gene_set.gsea.report.csv"))),
     paste0("EXPECTED_REPORT=", shQuote(expected_report %||% "")),
-    "if [ -n \"${EXPECTED_REPORT:-}\" ] && [ ! -s \"$EXPECTED_REPORT\" ] && [ -s \"$GENERIC_REPORT\" ]; then cp \"$GENERIC_REPORT\" \"$EXPECTED_REPORT\"; fi",
     "if [ -n \"${EXPECTED_REPORT:-}\" ] && [ ! -s \"$EXPECTED_REPORT\" ]; then echo \"ERROR: Missing expected GSEA report: $EXPECTED_REPORT\" >&2; exit 1; fi"
   )
   writeLines(lines, script)
@@ -15101,18 +15098,22 @@ submit_gseapy_job <- function(project, compare_col, reference, comparison, genes
   if (!nzchar(geneset)) stop("Choose a GSEA gene-set database.")
   deseq_dir <- normalizePath(deseq_dir, winslash = "/", mustWork = FALSE)
   scope <- trimws(as.character(scope %||% ""))
-  normalized_file <- file.path(deseq_dir, paste0("normalized_counts_", comparison, "_vs_", reference, "(ref).txt"))
+  de_file <- file.path(deseq_dir, paste0("DEG_", comparison, "_vs_", reference, "(ref).txt"))
   active_msg <- active_upstream_message(project, "DESeq2", "GSEA")
   if (nzchar(active_msg)) {
     return(record_preflight_failure(project, "GSEA", active_msg, "gseapy"))
   }
-  if (!file.exists(normalized_file)) {
+  if (!file.exists(de_file)) {
     msg <- paste(
       "Run DESeq2 successfully for this exact comparison before GSEA.",
-      paste("Expected normalized-counts file:", normalized_file),
+      paste("Expected DESeq2 results file:", de_file),
       sep = "\n"
     )
     return(record_preflight_failure(project, "GSEA", msg, "gseapy"))
+  }
+  header <- strsplit(readLines(de_file, n = 1L, warn = FALSE), "\t", fixed = TRUE)[[1]]
+  if (!all(c("stat", "pvalue") %in% header)) {
+    return(record_preflight_failure(project, "GSEA", "Re-run DESeq2 for this contrast to save the signed Wald statistics required for pathway analysis.", "gseapy"))
   }
   geneset_slug <- clean_name(geneset, "geneset")
   run_slug <- clean_name(paste(scope, compare_col, comparison, "vs", reference, geneset, sep = "_"), "gseapy")
@@ -15141,7 +15142,7 @@ submit_gseapy_job <- function(project, compare_col, reference, comparison, genes
     expected_report = target
   )
   cmd <- paste("bash", shQuote(shell_script))
-  submit_sbatch_wrap(project, "GSEA", cmd, paste0("gseapy_", geneset_slug), format_comparison_label(compare_col, comparison, reference, geneset), target = target, reference = geneset)
+  submit_sbatch_wrap(project, "GSEA", cmd, paste0("gseapy_", geneset_slug), paste(format_comparison_label(compare_col, comparison, reference, geneset), "DESeq2 Wald ranking, 1000 gene-set permutations"), target = target, reference = geneset)
 }
 
 write_native_shiny_config <- function(project) {
@@ -17660,7 +17661,12 @@ ui <- fluidPage(
                  h4("Sample Progress"),
                  uiOutput("sample_progress_matrix_ui")),
         tabPanel("Results Explorer", uiOutput("native_results_ui")),
-        tabPanel("Logs", br(), uiOutput("cutrun_nfcore_logs_ui"), h2(class = "workspace-page-title", "Logs"), uiOutput("log_file_ui"), tags$pre(class = "log-viewer", textOutput("selected_log_text"))),
+        tabPanel("Logs", br(), uiOutput("cutrun_nfcore_logs_ui"), h2(class = "workspace-page-title", "Logs"), uiOutput("log_file_ui"),
+                 conditionalPanel("input.selected_log_file",
+                   div(class = "log-search-tools",
+                       textInput("log_find", "Find lines in this view", placeholder = "Filter by word or phrase"),
+                       actionButton("reload_log_excerpt", "Refresh log", icon = icon("rotate"))),
+                   tags$pre(class = "log-viewer", textOutput("selected_log_text")))),
         tabPanel("Methods", br(),
                  h2(class = "workspace-page-title", "Methods and references"),
                  tags$p(class = "muted", "Project-level methods, reference genome, tool usage, and detected versions where available."),
@@ -22231,7 +22237,7 @@ server <- function(input, output, session) {
           uiOutput("deseq_project_summary_ui")
         ),
         "run_deseq2", "Submit DESeq2", data.frame()),
-      tool_panel("GSEA", status, "Run pathway analysis from DESeq2 normalized counts.",
+      tool_panel("GSEA", status, "Rank genes by the signed Wald statistic from the selected DESeq2 contrast.",
         tagList(uiOutput("gsea_run_controls_ui"), uiOutput("gsea_project_summary_ui")),
         "run_gsea", "Submit GSEA", data.frame()),
       if (rna_optional_quantifiers_available(p)) tool_panel("RSEM (optional)", status, "Optional quantification from STAR BAM/transcriptome outputs.",
@@ -27528,13 +27534,26 @@ server <- function(input, output, session) {
     )
     tagList(
       controls,
-      radioButtons("log_view_mode", "View", choices = c("Tail" = "tail", "Head" = "head", "Full" = "full"), selected = "tail", inline = TRUE)
+      radioButtons("log_view_mode", "View", choices = c("Last 120 lines" = "tail", "First 120 lines" = "head", "Full log" = "full"), selected = isolate(input$log_view_mode) %||% "tail", inline = TRUE)
     )
   })
 
+  selected_excerpt <- reactive({
+    input$reload_log_excerpt
+    path <- req(input$selected_log_file)
+    entries <- log_entries(current_project())
+    req(path %in% entries$path)
+    read_log_excerpt(path, input$log_view_mode %||% "tail")
+  })
   output$selected_log_text <- renderText({
-    req(input$selected_log_file)
-    read_log_excerpt(input$selected_log_file, input$log_view_mode %||% "tail")
+    excerpt <- selected_excerpt()
+    query <- trimws(input$log_find %||% "")
+    if (!nzchar(excerpt)) return("This log is empty.")
+    if (!nzchar(query) || (identical(input$log_view_mode, "full") && file_size_for(input$selected_log_file) > 5 * 1024^2)) return(excerpt)
+    lines <- strsplit(excerpt, "\n", fixed = TRUE)[[1]]
+    matches <- grepl(tolower(query), tolower(lines), fixed = TRUE)
+    if (!any(matches)) return("No matching lines in this view.")
+    paste(lines[matches], collapse = "\n")
   })
 
   output$methods_project_table <- render_methods_table({

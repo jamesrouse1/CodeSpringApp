@@ -294,6 +294,8 @@ body > .container-fluid > .row:has(
   border-color: var(--cs-accent) !important;
   color: white !important;
 }
+.web-main .log-search-tools { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
+.web-main .log-search-tools .form-group { margin-bottom: 0; max-width: 100%; }
 .web-main .log-viewer, .web-main .log-viewer pre {
   background: #121f2a;
   color: #dae7e7;
