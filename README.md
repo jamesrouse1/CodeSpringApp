@@ -256,14 +256,15 @@ export CSL_FETCHNGS_RUNTIME_ROOT=/path/to/private/fetchngs_runtime
 
 ### Single-cell RNA-seq
 
-The scRNA-seq project type accepts a Seurat RDS, Scanpy H5AD, or filtered 10x
-matrix directory from a server path, or a Seurat/Scanpy object uploaded from a
-laptop. For a single input, setup stays manifest-free: CodeSpring derives the
-sample ID from the selected file/folder name and keeps the required one-row
-record internally. Choose **Multiple inputs or integration** only when samples
-come from more than one location or an integration workflow is intended; that
-selection reveals the editable project-local manifest. Existing multi-sample
-manifests remain supported.
+Choose the starting point that matches your data.
+
+| Input | Selection in project setup |
+| --- | --- |
+| Paired 10x gene-expression FASTQs | **Start a new analysis → 10x gene-expression FASTQs**. Alignment and counting uses Cell Ranger. |
+| Filtered Cell Ranger matrix | **Start a new analysis → Filtered 10x matrix**. Browse to a MEX folder or a feature-barcode H5 file on the server. MEX supports plain or gzipped matrix, barcode and feature files, including older two-column gene tables. |
+| Seurat RDS or AnnData H5AD | **Read a processed Seurat or Scanpy object**. Select a server file or upload from your laptop. Count-based processing requires the original RNA counts. |
+
+For multiple samples, choose the parent folder to discover sample inputs or add each path separately. Review the detected names before saving. When Cell Ranger supplies both MEX and H5 for a sample, discovery uses the MEX copy. For combined objects, the manifest ID identifies the input. Existing multi-valued `sample_id` and `capture_id` fields are retained as `input_sample_id` and `input_capture_id` for downstream grouping. Use a separate manifest row per capture for capture-specific doublet detection.
 
 Choose the **Results root** in project setup; the app writes the processed
 object, figures, tables, logs, and job temporary storage under

@@ -1,0 +1,135 @@
+/* Shared workspace shell. Individual analysis views own their status colors. */
+:root {
+  --cs-ink: #142b3d;
+  --cs-muted: #4c6273;
+  --cs-rule: #d5dfe5;
+  --cs-accent: #006863;
+  --cs-canvas: #f4f7f8;
+}
+
+body {
+  background: var(--cs-canvas);
+  color: var(--cs-ink);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+body > .container-fluid {
+  padding: 0 clamp(12px, 2vw, 32px) 20px;
+}
+.csl-header {
+  flex-flow: row nowrap;
+  align-items: center;
+  min-height: 84px;
+  margin: 0 calc(-1 * clamp(12px, 2vw, 32px)) 22px;
+  padding: 12px clamp(12px, 2vw, 32px);
+  gap: 18px;
+  background: #132c3b;
+  border: 0;
+  border-bottom: 3px solid #37b6a1;
+  border-radius: 0;
+  box-shadow: none;
+}
+.brand-lockup {
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: 13px;
+  width: auto;
+}
+.csl-header .brand-lockup img, .csl-header .institution-logo {
+  width: auto;
+  height: 44px;
+  max-width: 145px;
+  padding: 4px;
+  object-fit: contain;
+  background: white;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+}
+.csl-header h1 {
+  color: white;
+  font-size: clamp(21px, 2vw, 28px);
+  line-height: 1.1;
+  font-weight: 650;
+  letter-spacing: -.035em;
+  margin: 0;
+}
+.brand-resource { color: #c7dbe0; font-size: 13px; margin-top: 3px; }
+.workspace-footer {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cs-rule);
+  font-size: 12px;
+  color: var(--cs-muted);
+}
+.web-sidebar, .web-main .tab-content, .status-card, .run-card,
+.tool-panel, .project-card, .config-card, .resource-card, .empty-box {
+  box-shadow: 0 1px 3px rgb(20 43 61 / 7%);
+}
+.web-sidebar { background: white; border-color: var(--cs-rule); padding: 16px; }
+#web_main_tabs {
+  gap: 2px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--cs-rule);
+}
+#web_main_tabs > li { margin: 0; }
+#web_main_tabs > li > a {
+  margin: 0;
+  padding: 9px 12px;
+  background: transparent;
+  color: var(--cs-muted) !important;
+  border: 0 !important;
+  border-bottom: 3px solid transparent !important;
+  border-radius: 0 !important;
+  font-weight: 600;
+  box-shadow: none;
+}
+#web_main_tabs > li > a:hover { background: #e6efef; color: var(--cs-ink) !important; }
+#web_main_tabs > li.active > a {
+  background: #e3efed !important;
+  border-bottom-color: var(--cs-accent) !important;
+  color: #005653 !important;
+}
+#web_main_tabs + .tab-content {
+  border-color: var(--cs-rule);
+  padding: clamp(14px, 1.8vw, 28px);
+}
+.workspace-setup h2 { margin: 0 0 18px; font-size: 24px; font-weight: 650; letter-spacing: -.025em; }
+#setup_table th { color: var(--cs-muted); background: #eef3f5; text-transform: capitalize; }
+#setup_table th, #setup_table td { padding: 10px 12px; border-color: var(--cs-rule); }
+#setup_table td:first-child { font-weight: 600; }
+.web-sidebar .btn-primary, .web-main .btn-primary, .modal .btn-primary {
+  background: var(--cs-accent) !important;
+  border-color: var(--cs-accent) !important;
+  box-shadow: none;
+}
+.web-sidebar .btn-primary:hover, .web-main .btn-primary:hover, .modal .btn-primary:hover {
+  background: #00544f !important;
+}
+body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #2275be !important;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .csl-header { min-height: 70px; margin-bottom: 12px; }
+  .csl-header .brand-lockup img { display: none; }
+  .csl-header .institution-logo { max-width: 90px; height: 32px; }
+  .web-sidebar { margin-bottom: 12px; }
+  #web_main_tabs > li > a { padding: 8px; }
+}
+.workspace-setup .setup-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  padding-bottom: 8px;
+  margin: 18px 0;
+  border-bottom: 1px solid var(--cs-rule);
+}
+.workspace-setup .shiny-input-container, .workspace-setup #setup_table {
+  width: 100%;
+  max-width: 100%;
+}
+.workspace-setup details summary { cursor: pointer; font-weight: 600; }
+.workspace-setup details[open] summary { margin-bottom: 10px; }
+@media (max-width: 680px) {
+  .workspace-setup .setup-fields { grid-template-columns: minmax(0, 1fr); }
+}

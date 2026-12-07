@@ -13800,24 +13800,42 @@ scrna_fastq_input_rows <- function(path, single_sample_name = "") {
   )
 }
 
+scrna_raw_matrix_path <- function(path) {
+  grepl("(^|/)([^/]+_)?raw_(feature_bc_matrix|gene_bc_matrices)([.]h5)?(/|$)", path, ignore.case = TRUE)
+}
+
 scrna_filtered_matrix_dirs <- function(path, discover_children = TRUE) {
   path <- normalizePath(path.expand(trimws(as.character(path %||% ""))), winslash = "/", mustWork = FALSE)
-  if (!dir.exists(path)) return(character(0))
+  if (!file.exists(path) || scrna_raw_matrix_path(path)) return(character(0))
   if (identical(scrna_detect_input_type(path), "filtered_10x_matrix")) return(path)
-  if (!isTRUE(discover_children)) return(character(0))
-  matrix_files <- list.files(path, pattern = "^matrix\\.mtx(\\.gz)?$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
-  candidates <- unique(dirname(matrix_files))
-  candidates <- candidates[vapply(candidates, function(candidate) identical(scrna_detect_input_type(candidate), "filtered_10x_matrix"), logical(1))]
-  filtered <- candidates[tolower(basename(candidates)) == "filtered_feature_bc_matrix"]
-  sort(unique(if (length(filtered)) filtered else candidates))
+  if (!dir.exists(path)) return(character(0))
+  if (isTRUE(discover_children)) {
+    files <- list.files(path, pattern = "^matrix[.]mtx([.]gz)?$|filtered_feature_bc_matrix[.]h5$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+    if (!length(files)) return(character(0))
+    candidates <- ifelse(grepl("[.]h5$", files, ignore.case = TRUE), files, dirname(files))
+  } else {
+    candidates <- file.path(rep(c(path, file.path(path, "outs")), each = 2),
+                            c("filtered_feature_bc_matrix", "filtered_feature_bc_matrix.h5"))
+  }
+  candidates <- unique(candidates[file.exists(candidates)])
+  candidates <- candidates[vapply(candidates, function(x) identical(scrna_detect_input_type(x), "filtered_10x_matrix"), logical(1))]
+  # Cell Ranger commonly writes both encodings of one matrix side by side.
+  dirs <- candidates[dir.exists(candidates)]
+  sort(c(dirs, candidates[!dir.exists(candidates) & !sub("[.]h5$", "", candidates, ignore.case = TRUE) %in% dirs]))
 }
 
 scrna_matrix_input_rows <- function(path, single_sample_name = "", discover_children = TRUE) {
   dirs <- scrna_filtered_matrix_dirs(path, discover_children = discover_children)
-  if (!length(dirs)) stop("No filtered feature-barcode matrix was detected in: ", path)
+  if (!length(dirs)) stop("Choose a filtered Cell Ranger H5 file or a folder containing matrix.mtx, features.tsv (or genes.tsv) and barcodes.tsv. Plain and gzipped files are supported.")
   inferred_name <- vapply(dirs, function(dir) {
+    stem <- sub("[.]h5$", "", basename(dir), ignore.case = TRUE)
     parent <- dirname(dir)
-    if (tolower(basename(dir)) == "filtered_feature_bc_matrix" && tolower(basename(parent)) == "outs") parent <- dirname(parent)
+    if (basename(parent) == "filtered_gene_bc_matrices") {
+      parent <- dirname(parent)
+    } else if (!stem %in% c("filtered_feature_bc_matrix", "sample_filtered_feature_bc_matrix")) {
+      return(clean_name(sub("_filtered_feature_bc_matrix$", "", stem), "sample"))
+    }
+    if (basename(parent) %in% c("outs", "count")) parent <- dirname(parent)
     clean_name(basename(parent), "sample")
   }, character(1))
   custom <- trimws(as.character(single_sample_name %||% ""))
@@ -13838,6 +13856,8 @@ scrna_detect_input_type <- function(path) {
   path <- path.expand(trimws(as.character(path %||% "")))
   if (grepl("\\.rds$", path, ignore.case = TRUE)) return("seurat_rds")
   if (grepl("\\.h5ad$", path, ignore.case = TRUE)) return("scanpy_h5ad")
+  if (scrna_raw_matrix_path(path)) return("")
+  if (!dir.exists(path) && grepl("[.]h5$", path, ignore.case = TRUE)) return("filtered_10x_matrix")
   if (!dir.exists(path)) return("")
   present <- function(stems) any(file.exists(file.path(path, stems)))
   if (present(c("matrix.mtx", "matrix.mtx.gz")) &&
@@ -14148,8 +14168,9 @@ validate_scrna_manifest <- function(manifest, check_paths = TRUE) {
     unreadable <- input_paths[file.exists(input_paths) & file.access(input_paths, mode = 4) != 0]
     if (length(missing)) stop("Input path(s) do not exist, for example: ", missing[[1]])
     if (length(unreadable)) stop("The app cannot read input path(s), for example: ", unreadable[[1]])
-    invalid_files <- input_paths[!dir.exists(input_paths) & !grepl("\\.(rds|h5ad)$", input_paths, ignore.case = TRUE)]
-    if (length(invalid_files)) stop("Single-cell file inputs must be a Seurat .rds or Scanpy .h5ad file, for example: ", invalid_files[[1]])
+    if (any(scrna_raw_matrix_path(input_paths))) stop("Select the filtered Cell Ranger output. The raw barcode matrix includes uncalled droplets.")
+    invalid_files <- input_paths[!dir.exists(input_paths) & !grepl("[.](rds|h5ad|h5)$", input_paths, ignore.case = TRUE)]
+    if (length(invalid_files)) stop("Select a Seurat RDS, AnnData H5AD or filtered Cell Ranger H5 file, for example: ", invalid_files[[1]])
     detected <- vapply(input_paths, scrna_detect_input_type, character(1))
     unknown <- input_paths[!nzchar(detected)]
     if (length(unknown)) {
@@ -14184,7 +14205,7 @@ scrna_manifest_from_setup <- function(manifest_path = "", sample_id = "", input_
   # editable manifest remains the place to rename samples or add metadata.
   if (!nzchar(sample_id)) {
     sample_id <- basename(sub("/+$", "", input_path))
-    sample_id <- sub("\\.(rds|h5ad)$", "", sample_id, ignore.case = TRUE)
+    sample_id <- sub("[.](rds|h5ad|h5)$", "", sample_id, ignore.case = TRUE)
     sample_id <- clean_name(sample_id, "sample_1")
   }
   validate_scrna_manifest(data.frame(sample_id = sample_id, input_path = input_path, condition = "", stringsAsFactors = FALSE, check.names = FALSE))
@@ -16894,16 +16915,6 @@ body > .container-fluid > .row > .col-sm-10 {
   padding-left: 4px;
   padding-right: 0;
 }
-@media (min-width: 901px) {
-  body.setup-sidebar-wide > .container-fluid > .row > .col-sm-2 {
-    width: 390px;
-    min-width: 390px;
-  }
-  body.setup-sidebar-wide > .container-fluid > .row > .col-sm-10 {
-    width: calc(100% - 402px);
-    max-width: calc(100% - 402px);
-  }
-}
 @media (max-width: 900px) {
   body > .container-fluid > .row {
     display: block;
@@ -17323,6 +17334,7 @@ ui <- fluidPage(
   tags$head(
     tags$title("CodeSpringApp"),
     tags$style(HTML(app_css)),
+    tags$link(rel = "stylesheet", href = "workspace.css"),
     tags$script(src = "https://cdn.jsdelivr.net/npm/igv@3.0.2/dist/igv.min.js"),
     tags$script(HTML("
       function cslFormatElapsed(total) {
@@ -17353,10 +17365,7 @@ ui <- fluidPage(
           $(this).attr('title', value || 'No folder selected');
           if (input) input.title = value || 'Paste or browse to a server folder';
         });
-        var setupTabActive = $('#web_main_tabs').val() === 'Setup' ||
-          $('a[data-value=\"Setup\"]').closest('li').hasClass('active');
-        var showWideSidebar = setupTabActive && $('#new_project_ui:visible').length > 0;
-        $('body').toggleClass('setup-sidebar-wide', showWideSidebar);
+
       }
       setInterval(cslTickElapsed, 1000);
       $(document).on('shiny:value.dt', cslTickElapsed);
@@ -17541,12 +17550,12 @@ ui <- fluidPage(
       });
     "))
   ),
-  div(class = "csl-header",
-      div(class = "brand-lockup",
-          if (file.exists(LOGO_PATH)) tags$img(src = file.path("codespring_logo", basename(LOGO_PATH))),
-          div(h2("CodeSpringApp"), div(class = "muted", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri (Bioinformatics Shared Resource)"))
-      ),
-      if (file.exists(LOGO_CSL_PATH)) tags$img(src = file.path("csl_logo", basename(LOGO_CSL_PATH)), style = "max-height:120px;max-width:300px;background:white;border-radius:8px;padding:10px;object-fit:contain;")
+  tags$header(class = "csl-header",
+    div(class = "brand-lockup",
+      if (file.exists(LOGO_PATH)) tags$img(src = file.path("codespring_logo", basename(LOGO_PATH)), alt = ""),
+      div(h1("CodeSpringApp"), div(class = "brand-resource", "Bioinformatics Shared Resource"))
+    ),
+    if (file.exists(LOGO_CSL_PATH)) tags$img(class = "institution-logo", src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab")
   ),
   sidebarLayout(
     sidebarPanel(
@@ -17557,7 +17566,6 @@ ui <- fluidPage(
         "input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
         uiOutput("project_ui"),
         tags$p(class = "muted small-note", "Saved projects are private to the Unix account running this app."),
-        uiOutput("new_project_ui"),
         uiOutput("project_manage_ui"),
         tags$hr(),
         uiOutput("project_card")
@@ -17584,13 +17592,11 @@ ui <- fluidPage(
       width = 10,
       tabsetPanel(
         id = "web_main_tabs",
-        tabPanel("Setup", br(), h3("Project Setup"),
-                 fluidRow(
-                   column(7, tableOutput("setup_table"), uiOutput("source_config_ui")),
-                   column(5, div(class = "setup-logo-panel",
-                                 if (file.exists(LOGO_PATH)) tags$img(src = file.path("codespring_logo", basename(LOGO_PATH))) else NULL,
-                                 if (file.exists(LOGO_CSL_PATH)) tags$img(src = file.path("csl_logo", basename(LOGO_CSL_PATH))) else NULL))
-                 )),
+        tabPanel("Setup",
+                 tags$section(class = "workspace-setup",
+                   uiOutput("new_project_ui"),
+                   conditionalPanel("input.project_id && input.project_id != '__new__'",
+                     h2("Project setup"), tableOutput("setup_table"), uiOutput("source_config_ui")))),
         tabPanel("FetchNGS", br(),
                  div(class = "progress-header-row",
                      div(
@@ -17773,7 +17779,8 @@ ui <- fluidPage(
                      downloadButton("download_methods_tools", "Download tools/reference")))
       )
     )
-  )
+  ),
+  tags$footer(class = "workspace-footer", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri")
 )
 
 MAIN_UI <- ui
@@ -18319,21 +18326,24 @@ server <- function(input, output, session) {
   observeEvent(input$browse_new_scrna_matrix_path, {
     open_server_browser("new_scrna_matrix_path", "dir", input$new_scrna_matrix_path %||% "")
   })
+  observeEvent(input$browse_new_scrna_h5_path, {
+    open_server_browser("new_scrna_matrix_path", "file", input$new_scrna_matrix_path %||% "")
+  })
   observeEvent(input$browse_scrna_cellranger_reference, {
     open_server_browser("scrna_cellranger_reference", "dir", input$scrna_cellranger_reference %||% "")
   })
 
   observeEvent(input$add_new_scrna_input, {
     raw_name <- trimws(input$new_scrna_sample_name %||% "")
+    if (!nzchar(trimws(input$new_scrna_matrix_path %||% ""))) {
+      new_scrna_input_message("Choose an input path first.")
+      return()
+    }
     path <- normalizePath(path.expand(trimws(input$new_scrna_matrix_path %||% "")), winslash = "/", mustWork = FALSE)
     requested_type <- input$new_scrna_folder_type %||% "filtered_10x_matrix"
     sample_mode <- input$new_scrna_sample_count %||% "multiple"
     folder_layout <- if (identical(sample_mode, "single")) "one" else input$new_scrna_folder_layout %||% "one"
     one_sample_per_path <- identical(folder_layout, "multiple") || identical(sample_mode, "single")
-    if (one_sample_per_path && !nzchar(raw_name)) {
-      new_scrna_input_message("Enter the sample name for this folder.")
-      return()
-    }
     if (identical(requested_type, "fastq_folder")) {
       candidate <- tryCatch(scrna_fastq_input_rows(path, raw_name), error = function(e) e)
       if (inherits(candidate, "error")) {
@@ -19253,10 +19263,10 @@ server <- function(input, output, session) {
       checkboxInput("new_clear_existing_results", "Clear existing results if this project folder already exists", value = FALSE)
     ) else NULL
     tagList(
-      tags$hr(),
-      if (!is.null(example) && !scrna_example_selected) div(
+      h2(if (scrna_example_selected) "Create a PBMC 3k project" else "Create a project"),
+      if (!is.null(example) && !scrna_example_selected) tags$details(
+        tags$summary(paste("Try the", analysis_label(new_analysis_key), "example")),
         class = "read-source-note",
-        tags$strong(paste("Bundled", analysis_label(new_analysis_key), "example")),
         tags$p(if (identical(new_analysis_key, "scrna")) "Use the shared PBMC 3k filtered 10x matrix. Results default to your own ~/csl_results folder." else if (identical(new_analysis_key, "cutrun")) "Choose a shared public CUT&RUN demo on human GRCh38. Results are written only to your own results folder." else "Use the small example FASTQs and design matrix included with CodeSpringLab. Results are written only to your own results folder."),
         if (identical(new_analysis_key, "cutrun")) radioButtons(
           "example_cutrun_variant", NULL,
@@ -19269,7 +19279,6 @@ server <- function(input, output, session) {
         actionButton("use_example_dataset", "Use Example Dataset", class = "btn-default")
       ) else NULL,
       if (scrna_example_selected) tagList(
-        h4("PBMC 3k example"),
         tags$p(class = "muted", "One human filtered 10x matrix is already configured with a one-row sample design. Give this run a project name and choose where to save its results."),
         # The example mode supplies its fixed analysis settings in the server
         # logic.  Do not render hidden radio controls here: hidden controls
@@ -19295,12 +19304,10 @@ server <- function(input, output, session) {
         tags$p(class = "muted small-note", "Both engines accept this filtered 10x matrix. The selected engine is fixed for this project so its checkpoints and downstream results stay consistent."),
         scrna_results_location_control
       ) else tagList(
-        h4("New Project"),
-        textInput("new_project_name", "Project name", value = "", placeholder = "e.g. my_project"),
-        selectInput("new_project_analysis", "Analysis type", choices = project_analysis_choices(), selected = input$analysis, selectize = FALSE),
-        tags$p(class = "muted small-note", analysis_description(new_analysis_key)),
-        uiOutput("new_species_ui"),
-        uiOutput("new_genome_version_ui"),
+        div(class = "setup-fields",
+          textInput("new_project_name", "Project name", value = isolate(input$new_project_name %||% ""), placeholder = "e.g. my_project"),
+          selectInput("new_project_analysis", "Analysis type", choices = project_analysis_choices(), selected = input$analysis, selectize = FALSE),
+          uiOutput("new_species_ui"), uiOutput("new_genome_version_ui")),
         if (!identical(new_analysis_key, "scrna")) radioButtons("new_paired_end", "Reads", choices = c("Paired-end" = "paired", "Single-end" = "single"), selected = "paired") else NULL,
         if (identical(new_analysis_key, "cutrun")) tagList(
           radioButtons(
@@ -19354,11 +19361,11 @@ server <- function(input, output, session) {
             fileInput("new_scrna_input_upload", "Single-cell object from laptop", accept = c(".rds", ".h5ad")),
             tags$p(class = "muted small-note", "The object is copied into this project's organized input folder; the original is unchanged.")
           ),
-          tags$p(class = "muted small-note", "The app detects H5AD versus RDS automatically. Input inspection records existing counts, normalization, PCA, UMAP, clusters, and annotation fields so only relevant continuation options are emphasized.")
+          tags$p(class = "muted small-note", "Select an object containing original RNA counts. CodeSpring checks its existing UMAP, clusters and annotations. For doublet detection across several captures, provide one input per capture or sample in the design.")
         ),
         conditionalPanel("input.new_scrna_start_mode == 'new'",
               radioButtons("new_scrna_sample_count", "Samples", choices = c("One sample" = "single", "Multiple samples" = "multiple"), selected = "multiple", inline = TRUE),
-              radioButtons("new_scrna_folder_type", "Input data", choices = c("10x gene-expression FASTQs" = "fastq_folder", "Filtered feature-barcode matrix" = "filtered_10x_matrix"), selected = "fastq_folder", inline = TRUE),
+              radioButtons("new_scrna_folder_type", "Input data", choices = c("10x gene-expression FASTQs" = "fastq_folder", "Filtered 10x matrix (folder or H5)" = "filtered_10x_matrix"), selected = "fastq_folder", inline = TRUE),
               conditionalPanel("input.new_scrna_sample_count == 'multiple'",
                 radioButtons("new_scrna_folder_layout", "Folder layout", choices = c("One folder containing all samples" = "one", "One folder path per sample" = "multiple"), selected = "one", inline = TRUE)
               ),
@@ -19366,12 +19373,14 @@ server <- function(input, output, session) {
               conditionalPanel("!input.new_scrna_use_manifest",
                 div(class = "read-source-note",
                   tags$strong("Add input data"),
-                  tags$p("Paste a complete absolute server path or browse to it. With one shared folder, the app discovers all standard sample prefixes or filtered-matrix subfolders. With separate folders, add each path and provide its sample name.")),
+                  tags$p("Choose a server path. For multiple samples in one folder, review the detected sample names before saving.")),
                 div(class = "new-project-path-control",
-                  textInput("new_scrna_matrix_path", "Sample input folder", value = "", placeholder = "Absolute path containing matrix/features/barcodes or matched R1/R2 FASTQs"),
-                  actionButton("browse_new_scrna_matrix_path", "Browse server", class = "btn-default")
+                  textInput("new_scrna_matrix_path", "Input path", value = "", placeholder = "Absolute path on the server"),
+                  actionButton("browse_new_scrna_matrix_path", "Browse folders", class = "btn-default"),
+                  conditionalPanel("input.new_scrna_folder_type == 'filtered_10x_matrix'",
+                    actionButton("browse_new_scrna_h5_path", "Browse H5 files", class = "btn-default"))
                 ),
-                textInput("new_scrna_sample_name", "Custom sample name (optional for FASTQs)", value = "", placeholder = "Used for one matrix or one FASTQ sample; multi-sample FASTQ folders are named from their prefixes"),
+                textInput("new_scrna_sample_name", "Sample name (optional)", value = "", placeholder = "Leave blank to use the detected name"),
                 div(class = "button-row", actionButton("add_new_scrna_input", "Detect & add sample(s)", class = "btn-primary")),
                 textOutput("new_scrna_input_status")
               ),
@@ -19766,6 +19775,7 @@ server <- function(input, output, session) {
   observeEvent(input$project_id, {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(invisible(NULL))
     selected <- input$project_id %||% "__new__"
+    if (identical(selected, "__new__")) updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
     if (!identical(selected, "__new__")) {
       project_selection[[analysis_key(input$analysis %||% "RNA-seq")]] <- selected
       write_last_project_id(selected)

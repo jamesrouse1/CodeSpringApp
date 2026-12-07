@@ -334,11 +334,9 @@ assert(
   grepl("setup-path-preview", app_text, fixed = TRUE) &&
     grepl('`data-path-source` = "new_design_matrix_path"', app_text, fixed = TRUE) &&
     grepl('`data-path-source` = "new_results_root"', app_text, fixed = TRUE) &&
-    grepl("setup-sidebar-wide", app_text, fixed = TRUE) &&
     grepl("cslSyncFastqPathUi", app_text, fixed = TRUE) &&
-    grepl("var setupTabActive", app_text, fixed = TRUE) &&
-    grepl("showWideSidebar = setupTabActive && $('#new_project_ui:visible').length > 0", app_text, fixed = TRUE),
-  "new-project setup exposes scrollable full-path previews and widens the sidebar only on the Setup tab"
+    grepl("workspace-setup", app_text, fixed = TRUE),
+  "project setup exposes scrollable full-path previews in the workspace"
 )
 assert(
   grepl('textInput("new_results_root", "Results output storage location", value = DEFAULT_RESULTS_ROOT', app_text, fixed = TRUE) &&
