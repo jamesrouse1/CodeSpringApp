@@ -1,135 +1,215 @@
-/* Shared workspace shell. Individual analysis views own their status colors. */
 :root {
-  --cs-ink: #142b3d;
-  --cs-muted: #4c6273;
-  --cs-rule: #d5dfe5;
-  --cs-accent: #006863;
-  --cs-canvas: #f4f7f8;
+  --cs-ink: #182a38;
+  --cs-muted: #4e6471;
+  --cs-rule: #d9e1e3;
+  --cs-accent: #00665f;
+  --cs-canvas: #f4f5f3;
+  --cs-margin: clamp(16px, 3vw, 56px);
+  --cs-shadow: 0 2px 5px rgb(27 44 50 / 5%);
 }
 
 body {
+  margin: 0;
   background: var(--cs-canvas);
   color: var(--cs-ink);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-body > .container-fluid {
-  padding: 0 clamp(12px, 2vw, 32px) 20px;
-}
-.csl-header {
-  flex-flow: row nowrap;
-  align-items: center;
-  min-height: 84px;
-  margin: 0 calc(-1 * clamp(12px, 2vw, 32px)) 22px;
-  padding: 12px clamp(12px, 2vw, 32px);
-  gap: 18px;
-  background: #132c3b;
-  border: 0;
-  border-bottom: 3px solid #37b6a1;
-  border-radius: 0;
-  box-shadow: none;
-}
-.brand-lockup {
-  flex-flow: row nowrap;
-  align-items: center;
-  gap: 13px;
-  width: auto;
-}
-.csl-header .brand-lockup img, .csl-header .institution-logo {
-  width: auto;
-  height: 44px;
-  max-width: 145px;
-  padding: 4px;
-  object-fit: contain;
-  background: white;
-  border: 0;
-  border-radius: 4px;
-  box-shadow: none;
-}
-.csl-header h1 {
+body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
+.workspace-masthead {
+  background: #0b1221;
   color: white;
-  font-size: clamp(21px, 2vw, 28px);
-  line-height: 1.1;
-  font-weight: 650;
-  letter-spacing: -.035em;
-  margin: 0;
+  border-bottom: 3px solid #2faeaa;
 }
-.brand-resource { color: #c7dbe0; font-size: 13px; margin-top: 3px; }
-.workspace-footer {
-  margin-top: 24px;
-  padding-top: 12px;
-  border-top: 1px solid var(--cs-rule);
+.masthead-inner {
+  max-width: 1760px;
+  margin: auto;
+  display: grid;
+  grid-template: "logo title bsr" auto "logo credits bsr" auto / auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 clamp(18px, 2vw, 36px);
+  padding: 12px var(--cs-margin);
+}
+.product-logo { grid-area: logo; width: 144px; height: 144px; object-fit: contain; }
+.bsr-logo {
+  grid-area: bsr;
+  width: 166px;
+  height: 100px;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 8px;
+  background: white;
+}
+.masthead-title { grid-area: title; align-self: end; }
+.brand-resource {
   font-size: 12px;
-  color: var(--cs-muted);
+  font-weight: 650;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #b6d7da;
 }
-.web-sidebar, .web-main .tab-content, .status-card, .run-card,
-.tool-panel, .project-card, .config-card, .resource-card, .empty-box {
-  box-shadow: 0 1px 3px rgb(20 43 61 / 7%);
+.masthead-title h1 {
+  margin: 4px 0 0;
+  color: white;
+  font-size: clamp(32px, 3.2vw, 48px);
+  line-height: 1.05;
+  letter-spacing: -.045em;
+  font-weight: 700;
 }
-.web-sidebar { background: white; border-color: var(--cs-rule); padding: 16px; }
+.masthead-title h1 span { color: #6dd6cd; font-weight: 500; }
+.masthead-credit {
+  grid-area: credits;
+  align-self: start;
+  color: #d0dbe3;
+  margin: 9px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+body > .container-fluid > .row {
+  display: grid;
+  grid-template-columns: clamp(228px, 19vw, 288px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(16px, 2vw, 28px);
+  max-width: 1760px;
+  margin: 0 auto;
+  padding: 26px var(--cs-margin) 0;
+}
+/* Bootstrap's float clearfix would occupy two cells in this grid. */
+body > .container-fluid > .row::before, body > .container-fluid > .row::after { display: none; }
+body > .container-fluid > .row > [class*="col-sm-"] {
+  float: none;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+}
+.web-sidebar, #web_main_tabs + .tab-content {
+  background: white;
+  border: 1px solid var(--cs-rule);
+  border-radius: 12px;
+  box-shadow: var(--cs-shadow);
+}
+.web-sidebar {
+  padding: clamp(16px, 1.6vw, 24px);
+  border-top: 3px solid #37726c;
+}
+.web-sidebar .control-label, .workspace-setup .control-label { font-weight: 650; color: var(--cs-ink); }
+.web-sidebar .muted, .workspace-setup .muted { color: var(--cs-muted); }
+.web-sidebar .form-control, .workspace-setup .form-control {
+  min-height: 38px;
+  color: var(--cs-ink);
+}
+.web-sidebar .project-manage { border: 0; border-top: 1px solid var(--cs-rule); border-radius: 0; padding: 13px 0 0; }
+.web-sidebar .project-card, .status-card, .run-card, .tool-panel, .resource-card { box-shadow: var(--cs-shadow); }
+
 #web_main_tabs {
-  gap: 2px;
-  margin: 0 0 12px;
-  border-bottom: 1px solid var(--cs-rule);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0;
+  padding: 6px 10px 0;
+  background: #fff;
+  border: 1px solid var(--cs-rule);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
 }
 #web_main_tabs > li { margin: 0; }
 #web_main_tabs > li > a {
   margin: 0;
-  padding: 9px 12px;
-  background: transparent;
+  padding: 10px 12px 12px;
   color: var(--cs-muted) !important;
   border: 0 !important;
   border-bottom: 3px solid transparent !important;
   border-radius: 0 !important;
-  font-weight: 600;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 650;
   box-shadow: none;
 }
-#web_main_tabs > li > a:hover { background: #e6efef; color: var(--cs-ink) !important; }
+#web_main_tabs > li > a:hover { color: var(--cs-accent) !important; background: #eff6f4; }
 #web_main_tabs > li.active > a {
-  background: #e3efed !important;
+  background: transparent !important;
+  color: var(--cs-accent) !important;
   border-bottom-color: var(--cs-accent) !important;
-  color: #005653 !important;
 }
 #web_main_tabs + .tab-content {
-  border-color: var(--cs-rule);
-  padding: clamp(14px, 1.8vw, 28px);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  min-height: min(420px, 55vh);
+  padding: clamp(16px, 2.4vw, 36px);
 }
-.workspace-setup h2 { margin: 0 0 18px; font-size: 24px; font-weight: 650; letter-spacing: -.025em; }
-#setup_table th { color: var(--cs-muted); background: #eef3f5; text-transform: capitalize; }
-#setup_table th, #setup_table td { padding: 10px 12px; border-color: var(--cs-rule); }
-#setup_table td:first-child { font-weight: 600; }
+.workspace-setup h2 {
+  color: var(--cs-ink);
+  font-size: clamp(25px, 2.2vw, 34px);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+  margin: 0 0 23px;
+}
+.workspace-setup h3 { font-size: 18px; font-weight: 650; margin: 26px 0 12px; }
+.setup-fields, .setup-facts {
+  display: grid;
+  gap: 0 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.setup-fields { margin: 20px 0; padding-bottom: 8px; border-bottom: 1px solid var(--cs-rule); }
+.workspace-setup .shiny-input-container { width: 100%; max-width: 100%; }
+.workspace-setup details summary { cursor: pointer; font-weight: 650; }
+.workspace-setup details[open] summary { margin-bottom: 10px; }
+.setup-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 18px;
+  padding: 18px 20px;
+  background: #f0f5f3;
+  border: 1px solid #d4e2de;
+  border-radius: 8px;
+}
+.setup-facts dt { font-size: 12px; color: var(--cs-muted); }
+.setup-facts dd { margin: 4px 0 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.setup-properties { margin-bottom: 0; }
+.setup-properties > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 22%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--cs-rule);
+}
+.setup-properties dt { color: var(--cs-muted); font-weight: 550; }
+.setup-properties dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.setup-locations dd { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
 .web-sidebar .btn-primary, .web-main .btn-primary, .modal .btn-primary {
   background: var(--cs-accent) !important;
   border-color: var(--cs-accent) !important;
   box-shadow: none;
 }
 .web-sidebar .btn-primary:hover, .web-main .btn-primary:hover, .modal .btn-primary:hover {
-  background: #00544f !important;
+  background: #004c48 !important;
 }
 body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 3px solid #2275be !important;
+  outline: 3px solid #247db9 !important;
   outline-offset: 2px;
 }
+@media (max-width: 900px) {
+  body > .container-fluid > .row { grid-template-columns: minmax(0, 1fr); padding-top: 16px; }
+  .web-sidebar { margin-bottom: 0; }
+  .masthead-inner { gap: 0 16px; }
+  .product-logo { width: 112px; height: 112px; }
+  .bsr-logo { width: 130px; height: 82px; }
+}
 @media (max-width: 600px) {
-  .csl-header { min-height: 70px; margin-bottom: 12px; }
-  .csl-header .brand-lockup img { display: none; }
-  .csl-header .institution-logo { max-width: 90px; height: 32px; }
-  .web-sidebar { margin-bottom: 12px; }
+  .masthead-inner {
+    grid-template: "logo title bsr" auto "credits credits credits" auto / auto minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 10px 12px 12px;
+  }
+  .product-logo { width: clamp(62px, 17vw, 86px); height: auto; }
+  .bsr-logo { width: clamp(70px, 20vw, 96px); height: auto; aspect-ratio: 1.55; }
+  .masthead-title { align-self: center; }
+  .brand-resource { font-size: 10px; line-height: 1.4; letter-spacing: .035em; }
+  .masthead-title h1 { font-size: clamp(23px, 6.5vw, 32px); }
+  .masthead-credit { border-top: 1px solid #394350; margin: 0; padding: 9px 3px 0; font-size: 13px; }
+  #web_main_tabs { padding-inline: 5px; }
   #web_main_tabs > li > a { padding: 8px; }
-}
-.workspace-setup .setup-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 24px;
-  padding-bottom: 8px;
-  margin: 18px 0;
-  border-bottom: 1px solid var(--cs-rule);
-}
-.workspace-setup .shiny-input-container, .workspace-setup #setup_table {
-  width: 100%;
-  max-width: 100%;
-}
-.workspace-setup details summary { cursor: pointer; font-weight: 600; }
-.workspace-setup details[open] summary { margin-bottom: 10px; }
-@media (max-width: 680px) {
-  .workspace-setup .setup-fields { grid-template-columns: minmax(0, 1fr); }
+  .setup-fields { grid-template-columns: minmax(0, 1fr); }
+  .setup-properties > div { grid-template-columns: 1fr; gap: 3px; }
 }

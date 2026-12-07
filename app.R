@@ -15178,6 +15178,18 @@ write_native_shiny_config <- function(project) {
   cfg
 }
 
+embedded_rna_results_ui <- function(ui) {
+  # Shiny moves head styles to the document head even when their tab is hidden.
+  # Contain the standalone viewer's rules before Shiny renders its dependencies.
+  viewer <- htmltools::tagQuery(ui)
+  viewer$find("style")$each(function(style, i) {
+    css <- paste(as.character(style$children), collapse = "\n")
+    style$children <- list(HTML(paste(":where(.rna-results-scope) {", css, "}", sep = "\n")))
+    style
+  })
+  div(class = "native-results-host rna-results-scope", viewer$allTags())
+}
+
 load_native_rnaseq_viewer <- function(project) {
   if (!identical(project$analysis_key, "rna")) {
     return(list(id = project$id, ui = div(class = "empty-box", "The native Results Explorer is currently available for RNA-seq projects."), server = function(input, output, session) NULL))
@@ -15223,7 +15235,7 @@ load_native_rnaseq_viewer <- function(project) {
   }
   list(
     id = paste(project$id, normalizePath(cfg, winslash = "/", mustWork = FALSE), sep = "::"),
-    ui = div(class = "native-results-host", env$ui),
+    ui = embedded_rna_results_ui(env$ui),
     server = env$server
   )
 }
@@ -16533,16 +16545,10 @@ fragment_plot_ui <- function(path) {
 }
 
 app_css <- "
-body { background:#eef3f8; color:#17202f; }
 .container-fluid { width:100%; max-width:none; padding:18px 22px 28px 22px; }
 .navbar, .navbar-default { background:#0f1724 !important; border:0; }
 .navbar-default .navbar-nav > li > a, .navbar-default .navbar-brand { color:#f8fafc !important; }
 .well, .panel, .tab-content { border-radius:8px; border-color:#d8dde8; }
-.csl-header { background:linear-gradient(135deg,#0f2742 0%,#145f78 58%,#1f8f7a 100%); color:white; border:0; border-radius:8px; padding:34px 42px; margin-bottom:18px; min-height:168px; display:flex; align-items:center; justify-content:space-between; gap:34px; }
-.brand-lockup { display:flex; align-items:center; gap:28px; }
-.brand-lockup img { background:white; border-radius:8px; padding:10px; max-height:112px; max-width:285px; object-fit:contain; }
-.csl-header h2 { margin:0 0 8px 0; font-weight:800; font-size:40px; color:white; }
-.csl-header .muted { color:#dceaf4; }
 .muted { color:#657084; }
 .empty-box { background:white; border:1px solid #d8dde8; border-radius:8px; padding:18px; color:#657084; }
 .cutrun-metric-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin:16px 0 20px 0; }
@@ -16825,9 +16831,6 @@ body { background:#eef3f8; color:#17202f; }
 .project-meta-row { display:flex; flex-wrap:wrap; align-items:flex-start; gap:7px; margin-bottom:12px; min-width:0; }
 .meta-chip { display:inline-block; min-width:0; max-width:100%; background:#eef3f8; border:1px solid #d8dde8; border-radius:999px; padding:5px 8px; font-size:12px; color:#273449; font-weight:700; white-space:normal; overflow-wrap:anywhere; word-break:break-word; line-height:1.25; }
 .meta-chip.ref-chip { flex:1 1 100%; width:100%; border-radius:8px; white-space:normal !important; overflow-wrap:anywhere !important; word-break:break-word; }
-#setup_table table { width:100%; table-layout:fixed; }
-#setup_table th, #setup_table td { white-space:normal !important; overflow-wrap:anywhere !important; word-break:break-word; vertical-align:top; }
-#setup_table th:first-child, #setup_table td:first-child { width:34%; }
 .path-list { display:flex; flex-direction:column; gap:8px; }
 .path-item { border-top:1px solid #edf1f6; padding-top:8px; }
 .path-item span { display:block; font-size:11px; color:#657084; text-transform:uppercase; font-weight:800; margin-bottom:3px; }
@@ -16885,91 +16888,6 @@ body { background:#eef3f8; color:#17202f; }
 .atac-files-table-shell .btn-xs { white-space:nowrap; }
 
 
-/* Executive polish layer */
-body {
-  /* Keep spacing neutral while dynamic Shiny content is mounted or removed.
-     A tinted canvas otherwise shows through layout gaps as blue bands. */
-  background: #ffffff;
-  color: #132033;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-}
-
-body > .container-fluid > .row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  margin-left: 0;
-  margin-right: 0;
-}
-body > .container-fluid > .row > .col-sm-2 {
-  float: none;
-  width: 280px;
-  min-width: 280px;
-  padding-left: 4px;
-  padding-right: 4px;
-}
-body > .container-fluid > .row > .col-sm-10 {
-  float: none;
-  width: calc(100% - 292px);
-  max-width: calc(100% - 292px);
-  padding-left: 4px;
-  padding-right: 0;
-}
-@media (max-width: 900px) {
-  body > .container-fluid > .row {
-    display: block;
-  }
-  body > .container-fluid > .row > .col-sm-2,
-  body > .container-fluid > .row > .col-sm-10 {
-    width: 100% !important;
-    max-width: 100% !important;
-    min-width: 0 !important;
-  }
-  .csl-header {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 24px;
-    gap: 18px;
-    min-height: 0;
-  }
-  .brand-lockup {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
-    width: 100%;
-  }
-  .csl-header h2 {
-    font-size: 34px;
-    line-height: 1.05;
-  }
-  .brand-lockup img,
-  .csl-header > img {
-    max-width: 100%;
-    max-height: 96px;
-  }
-}
-.container-fluid { padding: 22px 28px 34px 28px; }
-.csl-header {
-  background: linear-gradient(135deg, #07111f 0%, #0b2b4a 58%, #0f6b68 100%);
-  border: 1px solid rgba(255,255,255,.16);
-  border-radius: 8px;
-  box-shadow: 0 18px 42px rgba(7,17,31,.18);
-  min-height: 190px;
-}
-.csl-header h2 { font-size: 44px; letter-spacing: 0; overflow-wrap: anywhere; word-break: break-word; }
-.brand-lockup img, .csl-header > img {
-  border: 1px solid rgba(255,255,255,.34);
-  box-shadow: 0 12px 28px rgba(0,0,0,.16);
-}
-.brand-lockup { min-width: 0; }
-.brand-lockup > div { min-width: 0; }
-.csl-header .muted { overflow-wrap: anywhere; }
-@media (max-width: 900px) {
-  .csl-header h2 {
-    font-size: 25px;
-    line-height: 1.05;
-  }
-}
 .well {
   background: rgba(255,255,255,.92);
   border: 1px solid #dce4ee;
@@ -17334,7 +17252,7 @@ ui <- fluidPage(
   tags$head(
     tags$title("CodeSpringApp"),
     tags$style(HTML(app_css)),
-    tags$link(rel = "stylesheet", href = "workspace.css"),
+    shiny::includeCSS(file.path(APP_ROOT, "www", "workspace.css")),
     tags$script(src = "https://cdn.jsdelivr.net/npm/igv@3.0.2/dist/igv.min.js"),
     tags$script(HTML("
       function cslFormatElapsed(total) {
@@ -17550,12 +17468,17 @@ ui <- fluidPage(
       });
     "))
   ),
-  tags$header(class = "csl-header",
-    div(class = "brand-lockup",
-      if (file.exists(LOGO_PATH)) tags$img(src = file.path("codespring_logo", basename(LOGO_PATH)), alt = ""),
-      div(h1("CodeSpringApp"), div(class = "brand-resource", "Bioinformatics Shared Resource"))
-    ),
-    if (file.exists(LOGO_CSL_PATH)) tags$img(class = "institution-logo", src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab")
+  tags$header(class = "workspace-masthead",
+    div(class = "masthead-inner",
+      if (file.exists(LOGO_CSL_PATH)) tags$img(class = "product-logo", width = 144, height = 144,
+        src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab"),
+      div(class = "masthead-title",
+        div(class = "brand-resource", "Bioinformatics Shared Resource"),
+        h1("CodeSpring", span("App"))),
+      tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri"),
+      if (file.exists(LOGO_PATH)) tags$img(class = "bsr-logo", width = 166, height = 100,
+        src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource")
+    )
   ),
   sidebarLayout(
     sidebarPanel(
@@ -17567,8 +17490,8 @@ ui <- fluidPage(
         uiOutput("project_ui"),
         tags$p(class = "muted small-note", "Saved projects are private to the Unix account running this app."),
         uiOutput("project_manage_ui"),
-        tags$hr(),
-        uiOutput("project_card")
+        conditionalPanel("input.project_id && input.project_id != '__new__' && input.web_main_tabs != 'Setup'",
+          tags$hr(), uiOutput("project_card"))
       ),
       conditionalPanel(
         "input.analysis == 'FetchNGS'",
@@ -17596,7 +17519,7 @@ ui <- fluidPage(
                  tags$section(class = "workspace-setup",
                    uiOutput("new_project_ui"),
                    conditionalPanel("input.project_id && input.project_id != '__new__'",
-                     h2("Project setup"), tableOutput("setup_table"), uiOutput("source_config_ui")))),
+                     uiOutput("setup_overview")))),
         tabPanel("FetchNGS", br(),
                  div(class = "progress-header-row",
                      div(
@@ -17779,8 +17702,7 @@ ui <- fluidPage(
                      downloadButton("download_methods_tools", "Download tools/reference")))
       )
     )
-  ),
-  tags$footer(class = "workspace-footer", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri")
+  )
 )
 
 MAIN_UI <- ui
@@ -19827,20 +19749,7 @@ server <- function(input, output, session) {
   output$project_card <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
     p <- current_project()
-    if (!isTRUE(existing_project_selected())) {
-      return(div(class = "project-card",
-        div(class = "project-card-top",
-          div(class = "project-title-wrap",
-            div(class = "eyebrow", "Selected project"),
-            h3("Start a new project")
-          ),
-          span(class = paste("analysis-badge", p$analysis_key), p$analysis)
-        ),
-        div(class = "path-list compact-path-list",
-          div(class = "path-item", span("Data"), code("Create or select a project to begin."))
-        )
-      ))
-    }
+    if (!isTRUE(existing_project_selected())) return(NULL)
     badge_class <- paste("analysis-badge", p$analysis_key)
     div(class = "project-card",
         div(class = "project-card-top",
@@ -19861,30 +19770,36 @@ server <- function(input, output, session) {
     )
   })
 
-  output$setup_table <- renderTable({
+  output$setup_overview <- renderUI({
+    req(existing_project_selected())
     p <- current_project()
-    scalar_setup_value <- function(x) if (is.null(x) || !length(x) || is.na(x[[1]])) "" else as.character(x[[1]])
-    if (!isTRUE(existing_project_selected())) {
-      return(data.frame(
-        field = c("Project", "Analysis", "Species", "Genome/reference", "Paired-end"),
-        value = c("New project", p$analysis %||% "", genome_species(p), project_reference_label(p), as.character(p$paired_end %||% "")),
-        stringsAsFactors = FALSE
-      ))
+    fact <- function(label, value) {
+      value <- as.character(value)
+      value <- value[!is.na(value) & nzchar(value)]
+      if (!length(value)) return(NULL)
+      div(tags$dt(label), tags$dd(paste(value, collapse = "\n")))
     }
-    data.frame(
-      field = c("Project", "Analysis", "Species", "Genome/reference", "Reference key", "Paired-end", "Results root", "Data folder", "FASTQ folder(s)", "Design matrix"),
-      value = c(scalar_setup_value(p$label), scalar_setup_value(p$analysis), scalar_setup_value(genome_species(p)), scalar_setup_value(project_reference_label(p)), scalar_setup_value(genome_reference_key(p)), scalar_setup_value(p$paired_end), scalar_setup_value(p$results_root), scalar_setup_value(p$data_dir), paste(project_fastq_dirs(p), collapse = "\n"), scalar_setup_value(p$design_matrix_path)),
-      stringsAsFactors = FALSE
-    )
-  })
-
-  output$source_config_ui <- renderUI({
-    if (!isTRUE(existing_project_selected())) return(NULL)
-    p <- current_project()
-    if (!nzchar(p$source_config)) return(NULL)
-    div(class = "config-card",
-        div(class = "eyebrow", "Imported CodeSpringLab project file"),
-        code(p$source_config)
+    input_label <- if (isTRUE(p$counts_only)) {
+      "Count matrix"
+    } else if (is_scrna_project(p)) {
+      kinds <- unique(scrna_manifest(p)$input_type)
+      labels <- c(filtered_10x_matrix = "Filtered 10x matrix", fastq_folder = "10x FASTQs",
+                  seurat_rds = "Seurat object", scanpy_h5ad = "AnnData object")
+      ifelse(kinds %in% names(labels), unname(labels[kinds]), kinds)
+    } else if (isTRUE(p$paired_end)) "Paired-end reads" else "Single-end reads"
+    tagList(
+      h2(p$label),
+      tags$dl(class = "setup-facts",
+        fact("Analysis", p$analysis), fact("Species", genome_species(p)),
+        fact("Input", input_label)),
+      h3("Reference"),
+      tags$dl(class = "setup-properties",
+        fact("Genome", project_reference_label(p)), fact("Reference key", genome_reference_key(p))),
+      h3("Project locations"),
+      tags$dl(class = "setup-properties setup-locations",
+        fact("Results root", p$results_root), fact("Data folder", p$data_dir),
+        fact("FASTQ folders", project_fastq_dirs(p)), fact("Design matrix", p$design_matrix_path),
+        fact("Project configuration", p$source_config))
     )
   })
 
