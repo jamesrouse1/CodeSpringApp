@@ -9621,22 +9621,9 @@ atac_postprocess_status_table <- function(project) {
 }
 
 results_explorer_hero <- function(title) {
-  div(
-    class = "hero cutrun-results-hero",
-    div(
-      class = "hero-topbar",
-      div(
-        class = "hero-copy",
-        h1(class = "hero-title", title),
-        div(class = "hero-kicker", "Developed by CSHL's Bioinformatics Shared Resource")
-      ),
-      div(
-        class = "hero-logos",
-        if (file.exists(LOGO_CSL_PATH)) tags$img(class = "hero-logo", src = file.path("csl_logo", basename(LOGO_CSL_PATH))),
-        if (file.exists(LOGO_PATH)) tags$img(class = "hero-logo", src = file.path("codespring_logo", basename(LOGO_PATH)))
-      )
-    )
-  )
+  tags$header(class = "explorer-heading",
+    span(class = "explorer-symbol", icon("chart-column"), `aria-hidden` = "true"),
+    h2(title))
 }
 
 results_overview_contents <- function(refresh_id, note, status_description, design_description) {
@@ -15182,6 +15169,10 @@ embedded_rna_results_ui <- function(ui) {
   # Shiny moves head styles to the document head even when their tab is hidden.
   # Contain the standalone viewer's rules before Shiny renders its dependencies.
   viewer <- htmltools::tagQuery(ui)
+  banner <- viewer$find(".app-shell > .hero")
+  if (length(banner$selectedTags())) {
+    banner$replaceWith(results_explorer_hero("RNA-seq Results Explorer"))
+  }
   viewer$find("style")$each(function(style, i) {
     css <- paste(as.character(style$children), collapse = "\n")
     style$children <- list(HTML(paste(":where(.rna-results-scope) {", css, "}", sep = "\n")))
@@ -15365,7 +15356,7 @@ tool_panel <- function(step, status, description, controls, button_id, button_la
   tags$details(
     id = paste0("tool_panel_", tolower(clean_name(step))),
     class = paste("tool-panel", cls),
-    open = if (identical(st, "Active") || identical(st, "Not started")) TRUE else NULL,
+    open = if (identical(st, "Active")) TRUE else NULL,
     tags$summary(
       div(class = "tool-summary",
           div(tags$strong(step), tags$span(description)),
@@ -16568,31 +16559,7 @@ app_css <- "
 .read-source-note { background:#f5f9ff; border-left:4px solid #2f6fed; border-radius:6px; padding:10px 12px; margin:8px 0 12px 0; color:#48627d; }
 .cutrun-results-host { overflow:visible !important; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
 .cutrun-results-shell { background:rgba(255,255,255,.72); border:1px solid rgba(255,255,255,.9); border-radius:10px !important; box-shadow:none; overflow:hidden; }
-.cutrun-results-hero { position:relative; background:linear-gradient(135deg,rgba(8,41,84,.96) 0%,rgba(12,69,132,.92) 54%,rgba(20,132,107,.86) 100%); color:white; }
-.cutrun-results-hero:after { content:''; position:absolute; inset:0; background:radial-gradient(circle at 85% 18%,rgba(255,255,255,.16),transparent 20%),radial-gradient(circle at 18% 120%,rgba(255,255,255,.10),transparent 24%); pointer-events:none; }
-.cutrun-results-hero .hero-topbar { display:flex; align-items:center; justify-content:space-between; gap:18px; flex-wrap:wrap; }
-.cutrun-results-hero .hero-title { color:white; margin:0 0 4px 0; }
-.cutrun-results-hero .hero-kicker { color:#dff7f0; }
-.cutrun-results-host .main-tabs { padding:10px 12px 14px; }
-.cutrun-results-host .main-tabs > .tabbable > .nav-tabs { border:0; display:flex; flex-wrap:wrap; gap:10px; margin-bottom:18px; }
-.cutrun-results-host .main-tabs > .tabbable > .nav-tabs > li { margin:0; }
-.cutrun-results-host .main-tabs > .tabbable > .nav-tabs > li > a { border:0 !important; border-radius:999px !important; background:rgba(255,255,255,.8); color:#27425f !important; font-weight:700; padding:11px 18px; box-shadow:0 6px 16px rgba(28,54,88,.08); }
-.cutrun-results-host .main-tabs > .tabbable > .nav-tabs > li.active > a { background:linear-gradient(135deg,#0f62c6,#19a974) !important; color:white !important; box-shadow:0 10px 22px rgba(24,95,185,.28); }
-.cutrun-results-host .tab-content .tabbable > .nav-tabs { border:1px solid rgba(209,223,239,.95); display:inline-flex; flex-wrap:wrap; gap:8px; margin:6px 0 18px; padding:8px; background:rgba(237,244,251,.95); border-radius:18px; }
-.cutrun-results-host .tab-content .tabbable > .nav-tabs > li { margin:0; }
-.cutrun-results-host .tab-content .tabbable > .nav-tabs > li > a { border:0 !important; border-radius:14px !important; background:transparent; color:#48627d !important; font-weight:700; padding:10px 14px; }
-.cutrun-results-host .tab-content .tabbable > .nav-tabs > li.active > a { background:linear-gradient(135deg,#fff,#f4f9ff) !important; color:#143150 !important; box-shadow:0 8px 16px rgba(35,63,99,.10); }
-.cutrun-results-host .row > .col-sm-2 > .well, .cutrun-results-host .row > .col-sm-3 > .well { background:rgba(248,251,255,.96); border:1px solid rgba(197,215,236,.9); border-radius:22px; padding:20px 18px; box-shadow:inset 0 1px 0 rgba(255,255,255,.9); }
-.cutrun-results-host .row > .col-sm-10, .cutrun-results-host .row > .col-sm-9 { background:rgba(255,255,255,.86); border:1px solid rgba(214,225,238,.95); border-radius:22px; padding:20px 22px; box-shadow:0 10px 26px rgba(32,56,84,.08); }
-.cutrun-results-host .form-control { border-radius:14px !important; border:1px solid #d7e0ea !important; box-shadow:none !important; min-height:46px; font-size:15px !important; }
-.cutrun-results-host .control-label { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:#5a7088; margin-bottom:8px; }
-.cutrun-results-host h4 { color:#18314e; font-weight:800; letter-spacing:-.02em; font-size:22px; }
 .cutrun-results-host iframe { display:block; width:100%; min-height:680px; border:1px solid #d7e0ea !important; border-radius:18px; background:white; box-shadow:0 8px 22px rgba(32,56,84,.10); }
-.cutrun-results-host .btn, .cutrun-results-host .btn-default, .cutrun-results-host .btn-primary { border:0 !important; border-radius:12px !important; background:linear-gradient(135deg,#0f62c6,#15936f) !important; color:white !important; font-weight:750; padding:9px 15px; box-shadow:0 8px 18px rgba(17,94,177,.18); }
-.cutrun-results-host .btn:hover { transform:translateY(-1px); box-shadow:0 11px 22px rgba(17,94,177,.25); }
-.cutrun-results-host table.dataTable thead th { background:#edf4fb !important; color:#304a66 !important; border-bottom:1px solid #aac2de !important; }
-.cutrun-results-host table.dataTable tbody tr:nth-child(odd) { background:rgba(246,250,255,.9) !important; }
-.cutrun-results-host .dataTables_wrapper { background:white; border:1px solid #dbe5f0; border-radius:14px; padding:10px; }
 .cutrun-results-actions { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:8px; }
 .cutrun-updated-note { color:#657084; font-size:13px; font-weight:700; }
 .cutrun-section-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin:16px 0 10px; }
@@ -16840,11 +16807,6 @@ app_css <- "
 .native-results-host { margin: 0 !important; width:100% !important; max-width:100% !important; overflow:auto !important; }
 .native-results-host > .container-fluid { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 0 10px 0 !important; overflow-x:auto !important; }
 .native-results-host .app-shell { border-radius: 10px !important; box-shadow: none !important; margin:0 !important; overflow:visible !important; }
-.native-results-host .hero { padding: 8px 12px 8px 12px !important; }
-.native-results-host .hero-title { font-size:24px !important; margin-bottom:4px !important; }
-.native-results-host .hero-subtitle, .native-results-host .hero-kicker { display:none !important; }
-.native-results-host .hero-logos { gap:10px !important; }
-.native-results-host .hero-logo { height:44px !important; max-height:44px !important; width:auto !important; }
 .native-results-host .main-tabs { padding: 6px 6px 10px 6px !important; overflow-x:auto !important; }
 .native-results-host .tab-content, .native-results-host .tab-pane, .native-results-host .main-panel { max-width:100% !important; overflow-x:auto !important; padding-left:0 !important; padding-right:0 !important; }
 .native-results-host img { max-width:100% !important; height:auto !important; object-fit:contain !important; }
@@ -17253,6 +17215,8 @@ ui <- fluidPage(
     tags$title("CodeSpringApp"),
     tags$style(HTML(app_css)),
     shiny::includeCSS(file.path(APP_ROOT, "www", "workspace.css")),
+    shiny::includeCSS(file.path(APP_ROOT, "www", "analysis-workspace.css")),
+    shiny::includeScript(file.path(APP_ROOT, "www", "explorer-navigation.js")),
     tags$script(src = "https://cdn.jsdelivr.net/npm/igv@3.0.2/dist/igv.min.js"),
     tags$script(HTML("
       function cslFormatElapsed(total) {
@@ -17333,7 +17297,7 @@ ui <- fluidPage(
           try {
             window.sessionStorage.setItem(cslToolPanelKey(panel), 'open');
           } catch (error) {}
-          panel.scrollIntoView({behavior: 'smooth', block: 'start'});
+          panel.scrollIntoView({behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
           panel.classList.add('pipeline-step-focus');
           window.setTimeout(function() { panel.classList.remove('pipeline-step-focus'); }, 1600);
         }, 120);
@@ -17523,8 +17487,8 @@ ui <- fluidPage(
         tabPanel("FetchNGS", br(),
                  div(class = "progress-header-row",
                      div(
-                       h3("Fetch public sequencing data"),
-                       tags$p(class = "muted", "FetchNGS is a standalone data-download tool.FetchNGS integration accepts accessions from four related public systems: NCBI SRA, ENA, DDBJ, and GEO.")
+                       h2(class = "workspace-page-title", "Fetch public sequencing data"),
+                       tags$p(class = "muted", "Download sequencing data from NCBI SRA, ENA, DDBJ, or GEO using study, sample, experiment, or run accessions.")
                      ),
                      actionButton("refresh_fetchngs", "Refresh runs", class = "btn-primary")
                  ),
@@ -17669,16 +17633,17 @@ ui <- fluidPage(
                    actionButton("save_design", "Save design_matrix.txt", class = "btn-primary"),
                    verbatimTextOutput("design_save_status")
                  )),
-        tabPanel("Run Pipeline", br(), h3("Run Pipeline"),
-                 tags$p(class = "muted", "Each tool has its own settings. Jobs are submitted with SLURM sbatch and keep running after this app or browser is closed. If a path or design matrix check fails before sbatch, the app writes a pre-submit error log instead of submitting an empty job."),
-                 uiOutput("run_resource_strip"),
+        tabPanel("Run Pipeline", h2(class = "workspace-page-title", "Run pipeline"),
+                 tags$p(class = "muted", "Choose a step to review its settings and submit a cluster job. Jobs continue after you close the browser. If input validation fails, open Logs for details."),
+                 tags$details(class = "workflow-reference",
+                   tags$summary("Workflow inputs and resources"), uiOutput("run_resource_strip")),
                  uiOutput("run_pipeline_stepper_backend_wrapper"),
                  uiOutput("run_step_cards"),
                  br(),
                  verbatimTextOutput("run_output")),
         tabPanel("Progress", br(),
                  div(class = "progress-header-row",
-                     div(h3("Pipeline Progress"), tags$p(class = "muted", "Steps are shown in workflow order. The sample matrix below updates as outputs appear.")),
+                     div(h2(class = "workspace-page-title", "Pipeline progress"), tags$p(class = "muted", "Steps are shown in workflow order. The sample matrix below updates as outputs appear.")),
                      actionButton("refresh_progress", "Refresh now", class = "btn-primary")
                  ),
                  textOutput("progress_updated"),
@@ -17687,9 +17652,9 @@ ui <- fluidPage(
                  h4("Sample Progress"),
                  uiOutput("sample_progress_matrix_ui")),
         tabPanel("Results Explorer", uiOutput("native_results_ui")),
-        tabPanel("Logs", br(), uiOutput("cutrun_nfcore_logs_ui"), h3("Logs"), uiOutput("log_file_ui"), tags$pre(class = "log-viewer", textOutput("selected_log_text"))),
+        tabPanel("Logs", br(), uiOutput("cutrun_nfcore_logs_ui"), h2(class = "workspace-page-title", "Logs"), uiOutput("log_file_ui"), tags$pre(class = "log-viewer", textOutput("selected_log_text"))),
         tabPanel("Methods", br(),
-                 h3("Methods Documentation"),
+                 h2(class = "workspace-page-title", "Methods and references"),
                  tags$p(class = "muted", "Project-level methods, reference genome, tool usage, and detected versions where available."),
                  h4("Tools and References"),
                  div(class = "methods-table-wrap", table_output("methods_tools_table")),

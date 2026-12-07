@@ -1186,6 +1186,7 @@ sarek_manifest_ui <- function(id) {
         shiny::tabPanel(
           "Results Explorer",
           value = "explorer",
+          shiny::h2(class = "workspace-page-title", "Sarek WGS Results Explorer"),
           shiny::div(class = "sarek-results-controls", shiny::fluidRow(
             shiny::column(6, shiny::uiOutput(ns("explorer_run_selector"))),
             shiny::column(4, shiny::uiOutput(ns("explorer_sample_selector"))),

@@ -1,0 +1,283 @@
+/* Shared analysis surfaces. Selectors stay inside the workspace so a
+   standalone report or embedded widget can keep its own plotting styles. */
+.web-main {
+  --cs-soft: #f3f6f5;
+  --cs-line: #d5dfdd;
+  --cs-teal-soft: #e6f1ee;
+}
+.web-main :is(.workspace-page-title, .explorer-heading h2),
+.web-main .progress-header-row h3 {
+  color: var(--cs-ink);
+  font-size: clamp(23px, 2.1vw, 32px);
+  line-height: 1.18;
+  font-weight: 650;
+  letter-spacing: -.035em;
+  margin: 0 0 8px;
+}
+.web-main .progress-header-row { gap: 12px 20px; flex-wrap: wrap; align-items: center; }
+#web_main_tabs + .tab-content > .tab-pane > br:first-child,
+.web-main .main-tabs .tab-pane > br:first-child { display: none; }
+.web-main .workspace-page-title + .muted, .web-main .progress-header-row .muted {
+  max-width: 78ch;
+  color: var(--cs-muted);
+  line-height: 1.55;
+}
+
+/* Embedded RNA and the four native assay explorers use the same hierarchy. */
+#native_results_ui .app-shell {
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#native_results_ui .explorer-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 20px;
+}
+#native_results_ui .explorer-heading h2 { margin: 0; overflow-wrap: anywhere; }
+.explorer-symbol {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  background: var(--cs-teal-soft);
+  color: var(--cs-accent);
+  border-radius: 11px;
+  font-size: 19px;
+}
+#native_results_ui .main-tabs { padding: 0 !important; }
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 18px;
+  padding: 4px;
+  background: var(--cs-soft);
+  border: 1px solid var(--cs-line);
+  border-radius: 9px;
+}
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs > li { margin: 0; }
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs > li > a {
+  margin: 0;
+  padding: 8px 12px;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent;
+  box-shadow: none;
+  color: var(--cs-muted) !important;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs > li > a:hover {
+  background: #e4eae8;
+  color: var(--cs-ink) !important;
+}
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs > li.active > a {
+  color: white !important;
+  background: #175950 !important;
+  box-shadow: none;
+}
+/* Nested tabs select a report or mode within an explorer section. */
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tab-content .tabbable > .nav-tabs {
+  background: white;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  padding: 0 0 4px;
+}
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tab-content .tabbable > .nav-tabs > li.active > a {
+  color: #095750 !important;
+  background: var(--cs-teal-soft) !important;
+}
+:is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .tab-content {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.explorer-view-picker { display: none; }
+
+#native_results_ui :is(.metric-grid, .cutrun-metric-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 12px;
+  margin: 16px 0 24px;
+}
+#native_results_ui :is(.metric-card, .cutrun-metric-card) {
+  min-height: 0;
+  padding: 14px 16px;
+  background: #f8faf9;
+  border: 1px solid var(--cs-line);
+  border-radius: 9px;
+  box-shadow: none;
+}
+#native_results_ui :is(.metric-card span, .cutrun-metric-label) {
+  color: var(--cs-muted);
+  font-weight: 650;
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+#native_results_ui :is(.metric-card strong, .cutrun-metric-value) {
+  display: block;
+  margin: 4px 0;
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 650;
+  letter-spacing: -.03em;
+  color: var(--cs-ink);
+}
+#native_results_ui :is(.metric-card small, .cutrun-metric-note) { font-size: 12px; color: var(--cs-muted); }
+#native_results_ui :is(.results-actions, .cutrun-results-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+#native_results_ui .well {
+  padding: 16px;
+  background: var(--cs-soft);
+  border: 1px solid var(--cs-line);
+  border-radius: 9px;
+  box-shadow: none;
+}
+#native_results_ui .row > [role="main"] { min-width: 0; background: transparent; border: 0; box-shadow: none; }
+#native_results_ui .cutrun-section-heading, #native_results_ui .section-heading { align-items: baseline; }
+#native_results_ui :is(h3, h4) { color: var(--cs-ink); letter-spacing: -.025em; font-weight: 650; }
+#native_results_ui h3 { font-size: 21px; }
+#native_results_ui h4 { font-size: 18px; }
+#native_results_ui .control-label { color: var(--cs-ink); font-size: 13px; letter-spacing: normal; text-transform: none; }
+#native_results_ui .form-control { font-size: 14px; min-height: 36px; }
+
+/* Pipeline settings, status and sample review */
+.web-main .resource-card, .web-main .cutrun-chart-card, .web-main .status-card,
+.web-main .sample-matrix-wrap, .web-main .tool-panel {
+  border-radius: 9px;
+  box-shadow: none;
+}
+.web-main .workflow-reference {
+  margin: 16px 0;
+  border-block: 1px solid var(--cs-line);
+}
+.web-main .workflow-reference > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--cs-accent);
+  font-weight: 600;
+}
+.web-main .resource-strip {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+}
+.web-main .resource-card.flowchart-card { min-height: 0; }
+.web-main .resource-card { padding: 14px 16px; background: var(--cs-soft); }
+.web-main .pipeline-stepper { gap: 8px; }
+.web-main .pipeline-step { padding: 10px; box-shadow: none; }
+.web-main .pipeline-step .step-index { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.web-main .pipeline-step.not-started .step-index { background: #e9efee; color: #405653; }
+.web-main .pipeline-step-clickable:hover { transform: none; outline: 1px solid var(--cs-accent); box-shadow: none; }
+.web-main .tool-panel { background: white; border-left-width: 3px; }
+.web-main .tool-panel > summary { padding: 15px 18px; }
+.web-main .tool-panel > summary:hover { background: var(--cs-soft); }
+.web-main .tool-panel > summary .tool-summary::after {
+  content: "";
+  display: block;
+  flex: 0 0 8px;
+  height: 8px;
+  border: solid var(--cs-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.web-main .tool-panel[open] > summary .tool-summary::after { transform: rotate(225deg); }
+.web-main .tool-summary > div:first-child { flex: 1 1 auto; min-width: 0; }
+.web-main .tool-body { padding: 16px 18px; }
+.web-main .read-source-note:not(.fetchngs-safeguards) {
+  background: #f2f7f5;
+  border-left-color: #4d8479;
+  color: #354f49;
+}
+.web-main .empty-box { box-shadow: none; background: #fafbfa; color: var(--cs-muted); }
+.web-main .btn, .modal .btn {
+  font-size: 14px;
+  line-height: 1.4;
+  border-radius: 7px !important;
+  font-weight: 600;
+  box-shadow: none;
+}
+:is(.web-main, .modal) .btn-default:not(:where(.btn-primary, .btn-danger, .btn-warning, .btn-success, .btn-info)) {
+  background: white;
+  color: #24453f;
+  border: 1px solid #bbcfc8;
+}
+:is(.web-main, .modal) .btn-default:not(:where(.btn-primary, .btn-danger, .btn-warning, .btn-success, .btn-info)):hover { background: var(--cs-teal-soft, #e6f1ee); }
+.web-main .btn-xs { padding: 2px 6px; font-size: 12px; }
+.web-main .btn-sm { font-size: 13px; }
+
+.web-main :is(.dataTables_wrapper, .dt-container) {
+  min-width: 0;
+  border: 1px solid var(--cs-line);
+  border-radius: 9px;
+  padding: 12px;
+  background: white;
+  box-shadow: none;
+}
+.web-main :is(table.dataTable, .design-form-table, .sample-matrix, .tool-progress-table) { font-variant-numeric: tabular-nums; }
+.web-main :is(table.dataTable, .design-form-table, .sample-matrix, .tool-progress-table) thead th {
+  background-color: #edf2f0 !important;
+  color: #314b43 !important;
+  border-bottom: 1px solid var(--cs-line) !important;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.web-main .dataTables_wrapper .dataTables_paginate .paginate_button.current {
+  background: var(--cs-accent) !important;
+  border-color: var(--cs-accent) !important;
+  color: white !important;
+}
+.web-main .log-viewer, .web-main .log-viewer pre {
+  background: #121f2a;
+  color: #dae7e7;
+  font: 13px/1.6 ui-monospace, Menlo, Consolas, monospace;
+}
+.web-main .log-viewer pre { margin: 0; padding: 0; border: 0; }
+
+/* Leave state changes immediate and keep motion optional. */
+@media (prefers-reduced-motion: no-preference) {
+  .web-main :is(.btn, .nav-tabs > li > a, .tool-panel > summary) {
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-main :is(.pipeline-step-clickable, .pipeline-step-focus, .summary-job-bar, .sarek-progress-bar) {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media (max-width: 680px) {
+  .explorer-view-picker {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    margin: 0 0 16px;
+    border: 1px solid var(--cs-line);
+    border-radius: 8px;
+    background: var(--cs-soft);
+  }
+  .explorer-view-picker select { flex: 1; min-width: 0; }
+  :is(#native_results_ui, .web-main .sarek-section-tabs) .explorer-view-picker + .nav-tabs { display: none; }
+  .web-main .tool-summary { flex-wrap: wrap; gap: 8px; }
+  .web-main .tool-summary > div:first-child { flex-basis: 100%; }
+  .web-main .tool-right { margin-right: auto; }
+  .web-main .read-source-note, #native_results_ui :is(.well, .tab-pane) { overflow-wrap: anywhere; }
+  #native_results_ui .explorer-heading { margin-bottom: 14px; }
+  #native_results_ui :is(.metric-grid, .cutrun-metric-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #native_results_ui :is(.metric-card, .cutrun-metric-card) { padding: 12px; }
+}
