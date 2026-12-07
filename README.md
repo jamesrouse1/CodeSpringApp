@@ -6,7 +6,7 @@ It is designed for shared HPC environments where analyses should continue runnin
 
 ## Required Companion Repository
 
-CodeSpringApp runs the web interface, but it depends on CodeSpringLab for the analysis scripts, example data, reference settings, and RNA-seq Results Explorer. Install both repositories in your home directory on the server:
+CodeSpringApp runs the web interface, but it depends on [CodeSpringLab](https://github.com/jamesrouse1/CodeSpringLab) for the analysis scripts, example data, reference settings, and RNA-seq Results Explorer. Install both repositories in your home directory on the server:
 
 ```bash
 cd ~
