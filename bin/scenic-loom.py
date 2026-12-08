@@ -46,7 +46,20 @@ def sparse_input(folder):
     return nullcontext((io.mmread(folder / "counts.mtx").T.tocsr(), names("genes"), names("cells")))
 
 
-def validate_references(expression, tf, rankings, annotations):
+def check_counts(expression):
+    with h5py.File(expression) as loom:
+        matrix = loom["matrix"]
+        for key, size in zip(("row_attrs/Gene", "col_attrs/CellID"), matrix.shape):
+            labels = strings(loom[key])
+            if not size or len(labels) != size or len(set(labels)) != size or "" in labels:
+                raise ValueError(f"{key} must contain one unique, nonempty identifier per entry.")
+        for i in range(0, matrix.shape[1], 256):
+            block = matrix[:, i:i + 256]
+            if not (np.isfinite(block).all() and (block >= 0).all() and (block == np.floor(block)).all()):
+                raise ValueError("Use the raw RNA count matrix with finite nonnegative integer counts.")
+
+
+def validate_references(expression, tf, rankings, annotations, threshold=7500):
     import csv
     import pyarrow.feather as feather
     from ctxcore.rnkdb import FeatherRankingDatabase
@@ -55,8 +68,9 @@ def validate_references(expression, tf, rankings, annotations):
         genes = set(strings(loom["row_attrs/Gene"]))
     factors = genes.intersection(tf.read_text().splitlines())
     db = FeatherRankingDatabase(str(rankings), "SCENIC")
-    if db.total_genes <= 7500 or not genes.intersection(db.genes):
-        raise ValueError("The ranking database must cover the selected genes and the cisTarget rank threshold of 7500.")
+    threshold = int(str(threshold))
+    if db.total_genes <= threshold or not genes.intersection(db.genes):
+        raise ValueError(f"The ranking database must cover the input genes and rank threshold {threshold}.")
     motifs = set(feather.read_table(rankings, columns=["motifs"]).column("motifs").to_pylist())
     with annotations.open() as stream:
         rows = csv.DictReader(stream, delimiter="\t")
@@ -80,4 +94,5 @@ def activities(source, dest):
 
 
 if __name__ == "__main__":
-    {"prepare": prepare, "validate": validate_references, "activities": activities}[sys.argv[1]](*map(Path, sys.argv[2:]))
+    {"prepare": prepare, "check_counts": check_counts, "validate": validate_references,
+     "activities": activities}[sys.argv[1]](*map(Path, sys.argv[2:]))

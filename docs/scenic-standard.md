@@ -1,0 +1,40 @@
+# Standalone pySCENIC on bamdev1
+
+## Shared setup
+
+From the Mac containing the CodeSpringApp checkout, copy the three scripts to the shared reference directory. This requires write access to the reference directory.
+
+```sh
+ref=/grid/bsr/data/data/bsr_readable_data/references/scenic
+ssh bamdev1 "mkdir -p '$ref/bin'"
+cd ~/CSH/CodeSpringApp/bin
+scp scenic-standard run-scrna-scenic scenic-loom.py "bamdev1:$ref/bin/"
+ssh bamdev1
+```
+
+On bamdev1, install the official Aerts Lab gene-based v10 clustered resources. Repeating the installation verifies the cached files. Use `human`, `mouse`, or `both`. The installer checks the published SHA-1 for each Feather ranking database and records SHA-256 for all four files per species. Individual reference sets appear only after validation succeeds.
+
+```sh
+ref=/grid/bsr/data/data/bsr_readable_data/references/scenic
+"$ref/bin/scenic-standard" install both
+```
+
+The command uses Python 3.6+ and curl. Downloads require outbound HTTPS. The compute job uses the same Elzar Anaconda initialization and `scenic_env` as the app. If pySCENIC lives in another environment, export `CSL_SCENIC_ENV` with its name or shared prefix before submission. Set `CSL_SCENIC_CONDA_SH` to override the conda initialization script. For Seurat inputs, an Rscript installation with Seurat and Matrix must be available. Set `CSL_RSCRIPT` to select its executable.
+
+## Submit a run
+
+Use a QC-filtered cell population, raw RNA counts, and species-matched gene symbols across the measured transcriptome. For AnnData put counts in `layers["counts"]` and symbols in `var_names`. For Seurat use the RNA counts layer and gene symbols as feature names. For Loom use a genes-by-cells count matrix with unique `Gene` and `CellID` attributes. Input and output paths must be accessible to compute nodes. Specify a new output directory for each run.
+
+```sh
+"$ref/bin/scenic-standard" run mouse /path/to/object.h5ad /path/to/project/scenic-run-01
+```
+
+The submission prints the Slurm job ID. The default request is 20 CPUs and 128 GB for up to 72 hours on cpuq. In the output directory, `stage` shows progress and `slurm-<jobid>.log` contains job output. If submission or execution fails, inspect the error and use a new output directory for the next attempt.
+
+| Stage | Settings | Output |
+| --- | --- | --- |
+| GRN inference | GRNBoost2, species-specific TF list, seed 777 | adjacencies.tsv |
+| cisTarget motif pruning | Promoter and ±10 kb gene rankings together, matching HGNC or MGI motif annotations, activating modules, unmasked correlations, rank 5000, AUC 0.05, NES 3, minimum 20 genes | regulons.csv |
+| AUCell | Top 5% of ranked genes, seed 777 | activities.tsv.gz (one row per cell, one column per regulon) |
+
+The standalone reference profiles use hg38 for human and mm10 for mouse. Official [human rankings](https://resources.aertslab.org/cistarget/databases/homo_sapiens/hg38/refseq_r80/mc_v10_clust/gene_based/), [mouse rankings](https://resources.aertslab.org/cistarget/databases/mus_musculus/mm10/refseq_r80/mc_v10_clust/gene_based/), [motif annotations](https://resources.aertslab.org/cistarget/motif2tf/), and [TF lists](https://resources.aertslab.org/cistarget/tf_lists/).

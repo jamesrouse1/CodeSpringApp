@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Install shared cisTarget references and submit a standalone pySCENIC job."""
+import argparse
+import csv
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = "/grid/bsr/data/data/bsr_readable_data/references/scenic"
+BASE = "https://resources.aertslab.org/cistarget"
+SPECIES = {
+    "human": ("homo_sapiens", "hg38", "hgnc", "allTFs_hg38.txt",
+              "60fe44626b5752d31bac611af6e813b1f53fa9be", "d9d4e927b80b2b35344aec0a9fc0a82ae9d76759"),
+    "mouse": ("mus_musculus", "mm10", "mgi", "allTFs_mm.txt",
+              "6bf0a872b609d78a5093fa2956f3c46303c12eaf", "ae6acc3118f5510594393b8457dcf23b0405a9c5"),
+}
+RELEASE = "mc_v10_clust"
+MANIFEST = "SHA256SUMS"
+
+
+def resources(species):
+    organism, build, symbols, tf, wide_hash, promoter_hash = SPECIES[species]
+    motif = f"motifs-v10nr_clust-nr.{symbols}-m0.001-o0.0.tbl"
+    yield tf, f"{BASE}/tf_lists/{tf}", None
+    yield motif, f"{BASE}/motif2tf/{motif}", None
+    for window, checksum in [("10kbp_up_10kbp_down", wide_hash), ("500bp_up_100bp_down", promoter_hash)]:
+        name = f"{build}_{window}_full_tx_v10_clust.genes_vs_motifs.rankings.feather"
+        yield name, f"{BASE}/databases/{organism}/{build}/refseq_r80/{RELEASE}/gene_based/{name}", checksum
+
+
+def digest(path, algorithm):
+    h = hashlib.new(algorithm)
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def install(root, species):
+    target = root / species / RELEASE
+    files = list(resources(species))
+    if target.exists():
+        expected = (target / MANIFEST).read_text().splitlines()
+        actual = [f"{digest(target / name, 'sha256')}  {name}" for name, _, _ in files]
+        if actual != expected:
+            raise ValueError(f"Reference integrity check failed in {target}")
+        print(f"Verified {target}")
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(target.parent)) as temp:
+        stage = Path(temp) / RELEASE
+        stage.mkdir()
+        sums = []
+        for name, url, sha1 in files:
+            path = stage / name
+            print(f"Downloading {name}", flush=True)
+            subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--output", str(path), url], check=True)
+            if sha1:
+                if digest(path, "sha1") != sha1:
+                    raise ValueError(f"Upstream checksum mismatch for {name}")
+            elif name.endswith(".tbl"):
+                with path.open() as stream:
+                    reader = csv.DictReader(stream, delimiter="\t")
+                    if not {"#motif_id", "gene_name"}.issubset(reader.fieldnames or []) or not next(reader, None):
+                        raise ValueError(f"Invalid annotation table {name}")
+            else:
+                genes = path.read_text().splitlines()
+                if len(set(genes)) < 100 or any(not g or len(g.split()) != 1 or "<" in g for g in genes):
+                    raise ValueError(f"Invalid transcription factor list {name}")
+            sums.append(f"{digest(path, 'sha256')}  {name}")
+        (stage / MANIFEST).write_text("\n".join(sums) + "\n")
+        stage.rename(target)
+    print(f"Installed {target}")
+
+
+def submit(root, species, source, output):
+    source, output = source.resolve(), output.resolve()
+    if not source.is_file() or source.suffix.lower() not in {".rds", ".h5ad", ".loom"}:
+        raise ValueError("Input must be an existing .rds, .h5ad, or .loom file.")
+    refs = root / species / RELEASE
+    tf, motif, wide, promoter = [refs / name for name, _, _ in resources(species)]
+    for path in (tf, motif, wide, promoter, refs / MANIFEST):
+        if not path.is_file():
+            raise ValueError(f"Missing {path}. Run scenic-standard install {species} first.")
+    if not shutil.which("sbatch"):
+        raise ValueError("Slurm sbatch is unavailable in this shell.")
+    scripts = Path(__file__).resolve().parent
+    output.mkdir(parents=True, exist_ok=False)
+    worker = output / "run-scrna-scenic"
+    helper = output / "scenic-loom.py"
+    shutil.copy2(str(scripts / worker.name), str(worker))
+    shutil.copy2(str(scripts / helper.name), str(helper))
+    shutil.copy2(str(refs / MANIFEST), str(output / MANIFEST))
+    job = subprocess.check_output([
+        "sbatch", "--parsable", "--job-name=scenic-" + species, "--chdir=" + str(output),
+        "--output=" + str(output / "slurm-%j.log"), str(worker), str(source), str(tf),
+        str(wide), str(motif), str(output), str(helper), os.environ.get("CSL_RSCRIPT") or shutil.which("Rscript") or "Rscript",
+        species, str(promoter)], universal_newlines=True).strip()
+    (output / "job-id").write_text(job + "\n")
+    print(f"Submitted Slurm job {job}\nResults and log: {output}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference-root", type=Path, default=os.environ.get("SCENIC_REFERENCE_ROOT", ROOT))
+    sub = parser.add_subparsers(dest="command")
+    get = sub.add_parser("install", help="Download or verify the shared references")
+    get.add_argument("species", choices=["human", "mouse", "both"])
+    run = sub.add_parser("run", help="Submit GRNBoost2, cisTarget and AUCell to Slurm")
+    run.add_argument("species", choices=SPECIES)
+    run.add_argument("input", type=Path)
+    run.add_argument("output", type=Path, help="New run directory on a compute-node accessible filesystem")
+    args = parser.parse_args()
+    root = args.reference_root.expanduser().resolve()
+    if args.command == "install":
+        os.umask(0o022)
+        for species in (SPECIES if args.species == "both" else [args.species]):
+            install(root, species)
+    elif args.command == "run":
+        submit(root, args.species, args.input, args.output)
+    else:
+        parser.error("Choose install or run.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(str(exc))
