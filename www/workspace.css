@@ -243,3 +243,29 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   .setup-fields { grid-template-columns: minmax(0, 1fr); }
   .setup-properties > div { grid-template-columns: 1fr; gap: 3px; }
 }
+
+.rna-start .shiny-options-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px;
+}
+.rna-start .shiny-input-container, .rna-import .shiny-input-container { width: 100%; }
+.rna-start .radio { display: flex; margin: 0; }
+#new_project_ui .rna-start .radio label {
+  width: 100%; padding: 14px; cursor: pointer;
+  border: 1px solid var(--cs-rule); border-radius: 8px; background: white;
+}
+.rna-start input { accent-color: var(--cs-accent); }
+#new_project_ui .rna-start label:has(input:checked) { background: #eaf6f3; border-color: var(--cs-accent); }
+.rna-start label:focus-within { outline: 2px solid var(--cs-accent); outline-offset: 2px; }
+.rna-start small { display: block; color: var(--cs-muted); line-height: 1.4; margin-top: 3px; }
+.rna-import { padding: clamp(14px, 2vw, 24px); border: 1px solid var(--cs-rule); border-radius: 9px; margin: 16px 0; }
+.rna-import h3 { margin-top: 0; }
+.rna-import summary { cursor: pointer; color: var(--cs-accent); font-weight: 600; }
+.rna-import details[open] summary { margin-bottom: 12px; }
+.rna-preview { overflow-x: auto; background: #f4f9f8; padding: 14px; border-radius: 6px; margin-bottom: 16px; }
+.rna-preview table { width: 100%; font-variant-numeric: tabular-nums; }
+.rna-preview th, .rna-preview td { padding: 3px 10px; text-align: right; }
+.rna-preview th:first-child, .rna-preview td:first-child { text-align: left; }
+.rna-preview thead { border-bottom: 1px solid var(--cs-rule); }
+.rna-import-error { color: #8e321f; padding: 10px 0; }

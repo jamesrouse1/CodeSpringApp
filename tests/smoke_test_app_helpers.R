@@ -2309,7 +2309,8 @@ write.csv(data.frame(
 counts_only_root <- file.path(root, "counts-only", "data")
 count_result <- app_env$standardize_uploaded_count_matrix(
   counts_upload,
-  file.path(counts_only_root, "counts", "count_matrix.txt")
+  file.path(counts_only_root, "counts", "count_matrix.txt"),
+  round_estimates = TRUE
 )
 standardized_counts <- read.delim(count_result$path, check.names = FALSE)
 assert(identical(count_result$samples, c("S1", "S2", "S3")), "counts upload preserves numeric sample column names")

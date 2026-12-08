@@ -395,7 +395,9 @@ For new projects, it creates project-local outputs under:
 
 ## Interpreting bulk RNA-seq results
 
-Supply raw integer counts or generate them with STAR and featureCounts. Each design row represents one sample. Select the comparison, reference group and any relevant batch or pairing variable before running DESeq2. A positive fold change means higher expression in the comparison group. Model covariates must be distinguishable from the condition.
+In **Setup**, create an RNA-seq project and choose **Count matrix** to start downstream of featureCounts. Select a local or cluster CSV, TSV or TXT file (gzip supported) with gene IDs in column one and raw counts in the sample columns. Check the dimensions and preview, then create the project. Fill in the groups under **Samples & Design** or supply a sample sheet during import. Duplicate gene IDs are summed. For fractional, unnormalized estimated counts, enable rounding in the import options. TPM and FPKM are unsuitable for this workflow.
+
+Choose **FASTQ reads** to generate counts with STAR and featureCounts. Each design row represents one sample. Select the comparison, reference group and any relevant batch or pairing variable before running DESeq2. A positive fold change means higher expression in the comparison group. Model covariates must be distinguishable from the condition.
 
 The full DESeq2 table includes the apeglm-shrunken fold change and its posterior standard error, the original maximum-likelihood estimate and standard error, the signed Wald statistic, and the raw and adjusted p-values. An unavailable adjusted p-value is retained as missing. Saved pipeline PCA figures use variance-stabilized counts. Interactive PCA uses the selected normalized count matrix with a log2(count + 1) transformation and lets you choose the number of variable features.
 

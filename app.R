@@ -2216,7 +2216,7 @@ record_preflight_failure <- function(project, step, message, log_name = clean_na
   paste("ERROR: Not submitted.", message, "\nPre-submit error log:", stderr)
 }
 
-safe_read_table <- function(path, n = Inf) {
+safe_read_table <- function(path, n = Inf, col_classes = NA) {
   if (!file.exists(path)) return(data.frame())
   ext <- tolower(tools::file_ext(path))
   sep <- if (ext == "csv") "," else "\t"
@@ -2224,7 +2224,7 @@ safe_read_table <- function(path, n = Inf) {
     utils::read.table(
       path,
       sep = sep,
-      header = TRUE,
+      header = TRUE, colClasses = col_classes,
       quote = "\"",
       comment.char = "",
       check.names = FALSE,
@@ -2235,7 +2235,7 @@ safe_read_table <- function(path, n = Inf) {
       utils::read.table(
         path,
         sep = "",
-        header = TRUE,
+        header = TRUE, colClasses = col_classes,
         quote = "\"",
         comment.char = "",
         check.names = FALSE,
@@ -4001,7 +4001,7 @@ write_design_matrix <- function(project, df, metadata_cols) {
 }
 
 project_design_df <- function(project) {
-  df <- safe_read_table(project$design_matrix_path)
+  df <- safe_read_table(project$design_matrix_path, col_classes = if (isTRUE(project$counts_only)) "character" else NA)
   if (!NROW(df) && is_cutrun_project(project)) df <- cutrun_inferred_result_design(project)
   if (!NROW(df)) return(data.frame())
   if (!"sample" %in% names(df)) names(df)[1] <- "sample"
@@ -4016,12 +4016,12 @@ design_editor_from_project <- function(project, metadata_cols = NULL) {
   metadata_cols <- unique(c(
     metadata_cols,
     if (file.exists(project$design_matrix_path) && !dir.exists(project$design_matrix_path)) {
-      existing <- safe_read_table(project$design_matrix_path)
+      existing <- safe_read_table(project$design_matrix_path, col_classes = if (isTRUE(project$counts_only)) "character" else NA)
       setdiff(names(existing), c("sample", "filename", "include", "status"))
     } else character(0)
   ))
   if (file.exists(project$design_matrix_path) && !dir.exists(project$design_matrix_path)) {
-    df <- safe_read_table(project$design_matrix_path)
+    df <- safe_read_table(project$design_matrix_path, col_classes = if (isTRUE(project$counts_only)) "character" else NA)
     if (NROW(df)) {
       if (!"sample" %in% names(df)) names(df)[1] <- "sample"
       df$include <- TRUE
@@ -4122,20 +4122,23 @@ deseq_design_for_column <- function(project, compare_col, model_cols = character
 }
 
 read_uploaded_table <- function(path) {
-  if (!nzchar(path %||% "") || !file.exists(path)) stop("Uploaded file is unavailable.")
-  first_line <- readLines(path, n = 1L, warn = FALSE)
-  commas <- if (length(first_line)) lengths(regmatches(first_line, gregexpr(",", first_line, fixed = TRUE))) else 0L
-  tabs <- if (length(first_line)) lengths(regmatches(first_line, gregexpr("\t", first_line, fixed = TRUE))) else 0L
-  separator <- if (commas > tabs) "," else "\t"
-  utils::read.table(
-    path,
-    header = TRUE,
-    sep = separator,
-    check.names = FALSE,
-    stringsAsFactors = FALSE,
-    quote = "\"",
-    comment.char = ""
-  )
+  if (!file_test("-f", path) || file.access(path, 4L) != 0L) stop("Choose a readable file.")
+  # gzfile also opens uncompressed files and works with extensionless Shiny uploads.
+  con <- gzfile(path, "rt")
+  on.exit(close(con))
+  repeat {
+    header <- sub("^\ufeff", "", readLines(con, n = 1L, warn = FALSE))
+    if (!length(header)) stop("The file has no table header.")
+    if (nzchar(trimws(header)) && !startsWith(header, "#")) break
+  }
+  sep <- if (grepl("\t", header, fixed = TRUE)) "\t" else ","
+  fields <- scan(text = header, what = character(), sep = sep, quote = "\"", quiet = TRUE)
+  if (length(fields) < 2L) stop("Use a CSV or tab-separated table with column names.")
+  tab <- utils::read.table(con, header = FALSE, sep = sep, col.names = fields,
+    colClasses = "character", na.strings = character(), row.names = NULL,
+    check.names = FALSE, fill = FALSE, quote = "\"", comment.char = "")
+  if (ncol(tab) != length(fields) || !nrow(tab)) stop("Check the header and number of fields in each row.")
+  tab
 }
 
 copy_uploaded_project_file <- function(upload, destination_dir, label, extensions = character(0)) {
@@ -4157,49 +4160,53 @@ copy_uploaded_project_file <- function(upload, destination_dir, label, extension
   normalizePath(destination, winslash = "/", mustWork = TRUE)
 }
 
-standardize_uploaded_count_matrix <- function(path, output_path) {
+standardize_uploaded_count_matrix <- function(path, output_path, round_estimates = FALSE) {
   counts <- read_uploaded_table(path)
-  if (NCOL(counts) < 3L) stop("The count matrix needs one gene column and at least two sample columns.")
-  names(counts)[1] <- "Geneid"
-  annotation_names <- c("Chr", "Start", "End", "Strand", "Length", "gene_name", "GeneName", "description", "Description")
-  candidates <- setdiff(names(counts), c("Geneid", annotation_names))
-  numeric_counts <- lapply(counts[candidates], function(column) suppressWarnings(as.numeric(as.character(column))))
-  valid <- vapply(seq_along(candidates), function(i) {
-    original <- counts[[candidates[[i]]]]
-    converted <- numeric_counts[[i]]
-    all(is.na(original) | trimws(as.character(original)) == "" | is.finite(converted))
-  }, logical(1))
-  sample_cols <- candidates[valid]
-  if (length(sample_cols) < 2L) stop("Could not identify at least two numeric sample columns in the uploaded count matrix.")
-  matrix_values <- as.data.frame(numeric_counts[match(sample_cols, candidates)], check.names = FALSE)
-  safe_sample_cols <- clean_name(sample_cols)
-  if (any(!nzchar(safe_sample_cols)) || anyDuplicated(safe_sample_cols)) {
-    stop("Sample columns must remain unique after spaces and punctuation are made filesystem-safe.")
+  if (anyDuplicated(names(counts))) stop("The matrix contains duplicate column names.")
+  genes <- trimws(counts[[1]])
+  if (any(!nzchar(genes) | grepl("[\t\r\n]", genes))) stop("Each row needs a gene identifier without tabs or line breaks.")
+  counts <- counts[-1]
+  annotations <- c("chr", "start", "end", "strand", "length", "gene_name", "genename", "description")
+  counts <- counts[!tolower(trimws(names(counts))) %in% annotations]
+  if (ncol(counts) < 2L) stop("Include a gene column and at least two sample columns.")
+  samples <- clean_name(names(counts), fallback = "")
+  if (any(!nzchar(samples)) || anyDuplicated(samples) || "Geneid" %in% samples) {
+    stop("Give each sample a distinct name after spaces and punctuation are converted to underscores.")
   }
-  names(matrix_values) <- safe_sample_cols
-  if (any(!is.finite(as.matrix(matrix_values)), na.rm = TRUE) || any(as.matrix(matrix_values) < 0, na.rm = TRUE)) {
-    stop("Counts must be finite, non-negative numbers.")
+  for (i in seq_along(counts)) {
+    values <- suppressWarnings(as.numeric(counts[[i]]))
+    invalid <- which(!is.finite(values) | values < 0)
+    if (length(invalid)) stop("Missing, negative or nonnumeric count for ", names(counts)[i], " at gene ", genes[invalid[1]], ".")
+    if (!round_estimates && any(values != floor(values))) {
+      stop("Fractional values in ", names(counts)[i], ". Use raw counts. For unnormalized estimated counts, enable rounding below.")
+    }
+    counts[[i]] <- if (round_estimates) floor(values + 0.5) else values
   }
-  matrix_values[is.na(matrix_values)] <- 0
-  matrix_values[] <- lapply(matrix_values, function(column) floor(column + 0.5))
-  genes <- trimws(as.character(counts$Geneid))
-  keep <- !is.na(genes) & nzchar(genes)
-  if (!any(keep)) stop("The first column does not contain usable gene identifiers.")
-  standardized <- stats::aggregate(matrix_values[keep, , drop = FALSE], by = list(Geneid = genes[keep]), FUN = sum)
+  mat <- rowsum(as.matrix(counts), genes, reorder = FALSE)
+  if (any(mat > .Machine$integer.max)) stop("An aggregated count exceeds the DESeq2 integer limit.")
+  empty <- which(colSums(mat) == 0)
+  if (length(empty)) stop("Sample ", names(counts)[empty[1]], " has zero total counts.")
+  colnames(mat) <- samples
+  standardized <- data.frame(Geneid = rownames(mat), mat, check.names = FALSE)
   dir.create(dirname(output_path), recursive = TRUE, showWarnings = FALSE)
   utils::write.table(standardized, output_path, sep = "\t", row.names = FALSE, quote = FALSE)
-  list(path = output_path, samples = safe_sample_cols, genes = NROW(standardized))
+  list(path = output_path, samples = samples, genes = nrow(mat), duplicates = length(genes) - nrow(mat),
+       preview = standardized[seq_len(min(3L, nrow(mat))), seq_len(min(5L, ncol(standardized))), drop = FALSE])
 }
 
 write_counts_only_design <- function(samples, output_path, uploaded_design = NULL, metadata_cols = "treatment") {
   samples <- unique(trimws(as.character(samples)))
   samples <- samples[nzchar(samples)]
   if (length(samples) < 2L) stop("At least two count-matrix samples are required.")
-  if (!is.null(uploaded_design) && nzchar(uploaded_design %||% "") && file.exists(uploaded_design)) {
+  if (!is.null(uploaded_design) && nzchar(uploaded_design %||% "")) {
     design <- read_uploaded_table(uploaded_design)
     if (!NROW(design)) stop("The uploaded design matrix is empty.")
     if (!"sample" %in% names(design)) names(design)[1] <- "sample"
     design <- trim_design_text(design)
+    if (anyDuplicated(names(design)) || any(!nzchar(names(design)))) stop("Give each metadata column a unique name.")
+    if (any(vapply(design, function(x) any(grepl("[\t\r\n]", x)), logical(1)))) stop("Remove embedded tabs or line breaks from the sample sheet.")
+    design$sample <- clean_name(design$sample, fallback = "")
+    if (anyDuplicated(design$sample) || any(!nzchar(design$sample))) stop("The sample sheet needs one uniquely named row per sample.")
     missing <- setdiff(samples, design$sample)
     extra <- setdiff(design$sample, samples)
     if (length(missing)) stop("Design matrix is missing count sample(s): ", paste(missing, collapse = ", "))
@@ -4217,6 +4224,22 @@ write_counts_only_design <- function(samples, output_path, uploaded_design = NUL
   dir.create(dirname(output_path), recursive = TRUE, showWarnings = FALSE)
   utils::write.table(design, output_path, sep = "\t", row.names = FALSE, quote = FALSE)
   output_path
+}
+
+# Publish the two inputs together on the destination filesystem.
+publish_counts_import <- function(data_dir, counts, design) {
+  parent <- dirname(data_dir)
+  dir.create(parent, recursive = TRUE, showWarnings = FALSE)
+  staging <- tempfile(".import-", tmpdir = parent)
+  if (!dir.create(staging)) stop("Cannot write to the results folder.")
+  on.exit(unlink(staging, recursive = TRUE))
+  dir.create(file.path(staging, "counts"))
+  dir.create(file.path(staging, "manifest"))
+  if (!file.copy(counts, file.path(staging, "counts", "count_matrix.txt")) ||
+      !file.copy(design, file.path(staging, "manifest", "design_matrix.txt"))) {
+    stop("Could not save the imported matrix and sample sheet. Check the available storage.")
+  }
+  if (file.exists(data_dir) || !file.rename(staging, data_dir)) stop("Could not create the project data folder.")
 }
 
 atac_diffbind_design <- function(project, compare_col, subset_col = "", subset_value = "") {
@@ -6087,6 +6110,7 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
     ),
     stringsAsFactors = FALSE
   )
+  if (isTRUE(project$counts_only)) raw <- raw[raw$step %in% pipeline_order(project), , drop = FALSE]
   if (!rna_optional_quantifiers_available(project)) {
     raw <- raw[!raw$step %in% c("RSEM (optional)", "Kallisto (optional)"), , drop = FALSE]
   }
@@ -19273,7 +19297,7 @@ server <- function(input, output, session) {
           textInput("new_project_name", "Project name", value = isolate(input$new_project_name %||% ""), placeholder = "e.g. my_project"),
           selectInput("new_project_analysis", "Analysis type", choices = project_analysis_choices(), selected = input$analysis, selectize = FALSE),
           uiOutput("new_species_ui"), uiOutput("new_genome_version_ui")),
-        if (!identical(new_analysis_key, "scrna")) radioButtons("new_paired_end", "Reads", choices = c("Paired-end" = "paired", "Single-end" = "single"), selected = "paired") else NULL,
+
         if (identical(new_analysis_key, "cutrun")) tagList(
           radioButtons(
             "new_cutrun_backend",
@@ -19292,15 +19316,23 @@ server <- function(input, output, session) {
         ) else NULL,
         NULL
       ),
-      if (!scrna_example_selected) radioButtons(
+      if (identical(new_analysis_key, "rna")) div(class = "rna-start",
+        radioButtons("new_project_mode", "Where do you want to start?",
+          choiceNames = list(
+            tagList(tags$strong("FASTQ reads"), tags$small("Trim, align and count reads.")),
+            tagList(tags$strong("Count matrix"), tags$small("Start with gene counts and compare groups.")),
+            tagList(tags$strong("Completed results"), tags$small("Explore a finished run in read-only mode."))
+          ),
+          choiceValues = c("new", "counts_upload", "existing_results"), selected = "new")
+      ) else if (!scrna_example_selected) radioButtons(
         "new_project_mode", "Project source",
         choices = c(
           if (identical(new_analysis_key, "scrna")) c("Start from single-cell inputs" = "new") else c("Start from FASTQs" = "new"),
-          if (identical(new_analysis_key, "rna")) c("Upload a count matrix" = "counts_upload"),
           "Open completed results (read-only)" = "existing_results"
         ),
         selected = "new"
       ),
+      if (!identical(new_analysis_key, "scrna")) conditionalPanel("input.new_project_mode == 'new'", radioButtons("new_paired_end", "Reads", choices = c("Paired-end" = "paired", "Single-end" = "single"), selected = "paired")) else NULL,
       if (!scrna_example_selected) conditionalPanel(
         "input.new_project_mode == 'existing_results'",
         div(class = "new-project-path-control",
@@ -19400,37 +19432,30 @@ server <- function(input, output, session) {
       ),
       conditionalPanel(
         "input.new_project_mode == 'counts_upload'",
-        div(
-          class = "read-source-note",
-          tags$strong("Counts-only RNA-seq mode"),
-          tags$p("Choose files from your laptop or browse files already on the app server. The matrix can be CSV or tab-delimited, with genes in the first column and samples in the remaining numeric columns. Counts are checked, rounded half-up, duplicate gene rows are summed, and the standardized matrix is saved as counts/count_matrix.txt.")
-        ),
-        radioButtons(
-          "new_counts_source_mode", "Where are the input files?",
-          choices = c("Upload from this computer" = "upload", "Browse the app server" = "server"),
-          selected = "upload"
-        ),
-        conditionalPanel(
-          "input.new_counts_source_mode == 'upload'",
-          fileInput("new_counts_file", "Count matrix", accept = c(".txt", ".tsv", ".csv")),
-          fileInput("new_counts_design_file", "Design matrix (optional)", accept = c(".txt", ".tsv", ".csv")),
-          tags$p(class = "muted", "Maximum upload size: 500 MB per request.")
-        ),
-        conditionalPanel(
-          "input.new_counts_source_mode == 'server'",
-          div(
-            class = "new-project-path-control",
-            textInput("new_counts_server_file", "Count matrix on server", value = "", placeholder = "Choose or paste an absolute server file path"),
-            actionButton("browse_new_counts_server_file", "Browse server", class = "btn-default")
-          ),
-          div(
-            class = "new-project-path-control",
-            textInput("new_counts_design_server_file", "Design matrix on server (optional)", value = "", placeholder = "Choose or paste an absolute server file path"),
-            actionButton("browse_new_counts_design_server_file", "Browse server", class = "btn-default")
-          )
-        ),
-        textInput("new_counts_metadata_cols", "Metadata columns if no design is uploaded", value = "treatment", placeholder = "treatment, batch, sex"),
-        tags$p(class = "muted", "Without a design file, sample names are taken from the count-matrix column names. Complete the metadata values in the Samples & Design tab before running DESeq2.")
+        div(class = "rna-import",
+          h3("Import gene counts"),
+          tags$p("Use raw counts with one row per gene and one column per sample. CSV, TSV, TXT and gzip files are supported."),
+          radioButtons("new_counts_source_mode", "File location",
+            choices = c("My computer" = "upload", "Cluster storage" = "server"), inline = TRUE),
+          conditionalPanel("input.new_counts_source_mode == 'upload'",
+            fileInput("new_counts_file", "Count matrix", accept = c(".txt", ".tsv", ".csv", ".gz"))),
+          conditionalPanel("input.new_counts_source_mode == 'server'",
+            div(class = "new-project-path-control",
+              textInput("new_counts_server_file", "Matrix path", placeholder = "/grid/…/counts.tsv.gz"),
+              actionButton("browse_new_counts_server_file", "Browse server"))),
+          uiOutput("new_counts_preview", `aria-live` = "polite"),
+          tags$details(tags$summary("Sample sheet and import options"),
+            tags$p("Sample names come from the matrix. Add groups later in Samples & Design, or supply a sheet with one row per sample."),
+            conditionalPanel("input.new_counts_source_mode == 'upload'",
+              fileInput("new_counts_design_file", "Sample sheet (optional)", accept = c(".txt", ".tsv", ".csv", ".gz"))),
+            conditionalPanel("input.new_counts_source_mode == 'server'",
+              div(class = "new-project-path-control",
+                textInput("new_counts_design_server_file", "Sample sheet path (optional)"),
+                actionButton("browse_new_counts_design_server_file", "Browse server"))),
+            textInput("new_counts_metadata_cols", "Columns to create without a sample sheet", value = "treatment"),
+            checkboxInput("new_counts_round", "Round unnormalized estimated counts to integers", value = FALSE),
+            tags$p("Supply raw or estimated counts only. TPM, FPKM and log-expression values are unsuitable for DESeq2.")))
+
       ),
       if (!scrna_example_selected && !identical(new_analysis_key, "scrna")) conditionalPanel(
         "input.new_project_mode != 'existing_results'",
@@ -20078,6 +20103,37 @@ server <- function(input, output, session) {
     output$delete_project_status <- renderText(msg)
   })
 
+  # Stage one validated snapshot per session so the preview and project use the same bytes.
+  staged_counts <- tempfile("codespring-counts-")
+  staged_design <- tempfile("codespring-design-")
+  session$onSessionEnded(function() unlink(c(staged_counts, staged_design)))
+  selected_count_file <- function(upload, server_path) {
+    if (identical(input$new_counts_source_mode, "server")) return(path.expand(trimws(server_path %||% "")))
+    if (is.null(upload) || !NROW(upload)) return("")
+    upload$datapath[[1]]
+  }
+  counts_import <- reactive({
+    path <- selected_count_file(input$new_counts_file, input$new_counts_server_file)
+    if (!nzchar(path)) return(NULL)
+    withProgress(message = "Checking gene counts", {
+      standardize_uploaded_count_matrix(path, staged_counts, round_estimates = isTRUE(input$new_counts_round))
+    })
+  })
+  output$new_counts_preview <- renderUI({
+    tryCatch({
+      result <- counts_import()
+      if (is.null(result)) return(NULL)
+      div(class = "rna-preview",
+        tags$strong(sprintf("%s genes × %s samples", format(result$genes, big.mark = ","), length(result$samples))),
+        if (result$duplicates) tags$span(sprintf(" · %d duplicate gene rows summed", result$duplicates)),
+        tags$table(tags$caption("Preview of imported counts"),
+          tags$thead(tags$tr(lapply(names(result$preview), tags$th))),
+          tags$tbody(lapply(seq_len(nrow(result$preview)), function(i) {
+            tags$tr(lapply(result$preview, function(column) tags$td(as.character(column[i]))))
+          }))))
+    }, error = function(e) div(class = "rna-import-error", role = "alert", conditionMessage(e)))
+  })
+
   observeEvent(input$create_project_config, {
     if (!nzchar(trimws(input$new_project_name %||% ""))) {
       output$create_project_status <- renderText("ERROR: Enter a project name before creating the project.")
@@ -20105,6 +20161,13 @@ server <- function(input, output, session) {
         )
       } else {
       result_dir <- project_result_dir(p)
+      if (isTRUE(p$counts_only)) {
+        count_result <- counts_import()
+        if (is.null(count_result)) stop("Choose a count matrix before creating the project.")
+        design_source <- selected_count_file(input$new_counts_design_file, input$new_counts_design_server_file)
+        write_counts_only_design(count_result$samples, staged_design, design_source,
+                                 input$new_counts_metadata_cols %||% "treatment")
+      }
       if (dir_has_contents(result_dir)) {
         if (!isTRUE(input$new_clear_existing_results)) {
           stop(
@@ -20176,41 +20239,8 @@ server <- function(input, output, session) {
         p$scrna_engine <- scrna_engine_for_manifest(p, p$scrna_engine %||% "auto")
         counts_message <- paste0("Single-cell sample design: ", p$scrna_input_manifest, "\nSamples: ", NROW(manifest))
       } else if (isTRUE(p$counts_only)) {
-        counts_source_mode <- input$new_counts_source_mode %||% "upload"
-        upload <- input$new_counts_file
-        count_source <- if (identical(counts_source_mode, "server")) {
-          path.expand(trimws(input$new_counts_server_file %||% ""))
-        } else if (!is.null(upload) && NROW(upload)) {
-          upload$datapath[[1]]
-        } else {
-          ""
-        }
-        if (!nzchar(count_source) || !file.exists(count_source) || dir.exists(count_source) || file.access(count_source, mode = 4) != 0) {
-          stop("Choose a readable count matrix before creating a counts-only project.")
-        }
-        count_result <- standardize_uploaded_count_matrix(
-          count_source,
-          file.path(p$data_dir, "counts", "count_matrix.txt")
-        )
-        design_upload <- input$new_counts_design_file
-        design_source <- if (identical(counts_source_mode, "server")) {
-          path.expand(trimws(input$new_counts_design_server_file %||% ""))
-        } else if (!is.null(design_upload) && NROW(design_upload)) {
-          design_upload$datapath[[1]]
-        } else {
-          ""
-        }
-        if (nzchar(design_source) && (!file.exists(design_source) || dir.exists(design_source) || file.access(design_source, mode = 4) != 0)) {
-          stop("The selected design matrix is not a readable server file.")
-        }
-        design_path <- if (nzchar(design_source)) design_source else NULL
         p$design_matrix_path <- file.path(p$data_dir, "manifest", "design_matrix.txt")
-        write_counts_only_design(
-          count_result$samples,
-          p$design_matrix_path,
-          uploaded_design = design_path,
-          metadata_cols = input$new_counts_metadata_cols %||% "treatment"
-        )
+        publish_counts_import(p$data_dir, staged_counts, staged_design)
         counts_message <- paste0(
           "Standardized count matrix: ", count_result$genes, " genes × ",
           length(count_result$samples), " samples\nDesign matrix: ", p$design_matrix_path
