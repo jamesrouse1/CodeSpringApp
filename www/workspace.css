@@ -269,3 +269,11 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 .rna-preview th:first-child, .rna-preview td:first-child { text-align: left; }
 .rna-preview thead { border-bottom: 1px solid var(--cs-rule); }
 .rna-import-error { color: #8e321f; padding: 10px 0; }
+
+.rna-location .shiny-options-group { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--cs-canvas); border-radius: 8px; }
+#new_project_ui .rna-location .radio-inline { margin: 0; padding: 7px 12px; border: 1px solid transparent; border-radius: 5px; }
+.rna-location .radio-inline input { position: static; margin: 0 5px 0 0; accent-color: var(--cs-accent); }
+#new_project_ui .rna-location label:has(input:checked) { background: white; color: var(--cs-accent); border-color: var(--cs-rule); }
+.rna-location label:focus-within { outline: 2px solid var(--cs-accent); }
+.rna-preview caption { color: var(--cs-muted); }
+.rna-design-status { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--cs-rule); }

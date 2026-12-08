@@ -4129,6 +4129,9 @@ read_uploaded_table <- function(path) {
   repeat {
     header <- sub("^\ufeff", "", readLines(con, n = 1L, warn = FALSE))
     if (!length(header)) stop("The file has no table header.")
+    # Some public tables prefix the identifier header itself with a hash.
+    identifier_header <- grepl("^#\\s*(gene([_ .-]?(id|name|symbol))?|feature[_ .-]?id|id|sample)[\t,]", header, ignore.case = TRUE)
+    if (identifier_header) header <- sub("^#\\s*", "", header)
     if (nzchar(trimws(header)) && !startsWith(header, "#")) break
   }
   sep <- if (grepl("\t", header, fixed = TRUE)) "\t" else ","
@@ -19435,8 +19438,8 @@ server <- function(input, output, session) {
         div(class = "rna-import",
           h3("Import gene counts"),
           tags$p("Use raw counts with one row per gene and one column per sample. CSV, TSV, TXT and gzip files are supported."),
-          radioButtons("new_counts_source_mode", "File location",
-            choices = c("My computer" = "upload", "Cluster storage" = "server"), inline = TRUE),
+          div(class = "rna-location", radioButtons("new_counts_source_mode", "File location",
+            choices = c("My computer" = "upload", "Cluster storage" = "server"), inline = TRUE)),
           conditionalPanel("input.new_counts_source_mode == 'upload'",
             fileInput("new_counts_file", "Count matrix", accept = c(".txt", ".tsv", ".csv", ".gz"))),
           conditionalPanel("input.new_counts_source_mode == 'server'",
@@ -20119,6 +20122,15 @@ server <- function(input, output, session) {
       standardize_uploaded_count_matrix(path, staged_counts, round_estimates = isTRUE(input$new_counts_round))
     })
   })
+  prepare_count_design <- function(result) {
+    path <- selected_count_file(input$new_counts_design_file, input$new_counts_design_server_file)
+    write_counts_only_design(result$samples, staged_design, path, input$new_counts_metadata_cols %||% "treatment")
+    if (nzchar(path)) {
+      sprintf("Sample sheet matched all %d samples.", length(result$samples))
+    } else {
+      "A sample sheet will be created from these names. Assign groups in Samples & Design."
+    }
+  }
   output$new_counts_preview <- renderUI({
     tryCatch({
       result <- counts_import()
@@ -20126,11 +20138,15 @@ server <- function(input, output, session) {
       div(class = "rna-preview",
         tags$strong(sprintf("%s genes × %s samples", format(result$genes, big.mark = ","), length(result$samples))),
         if (result$duplicates) tags$span(sprintf(" · %d duplicate gene rows summed", result$duplicates)),
-        tags$table(tags$caption("Preview of imported counts"),
+        tags$table(tags$caption(sprintf("First %d genes · %d of %d samples shown",
+          nrow(result$preview), ncol(result$preview) - 1L, length(result$samples))),
           tags$thead(tags$tr(lapply(names(result$preview), tags$th))),
           tags$tbody(lapply(seq_len(nrow(result$preview)), function(i) {
             tags$tr(lapply(result$preview, function(column) tags$td(as.character(column[i]))))
-          }))))
+          }))),
+        tryCatch(tags$p(class = "rna-design-status", prepare_count_design(result)),
+          error = function(e) div(class = "rna-import-error", role = "alert",
+            tags$strong("Sample sheet"), tags$p(conditionMessage(e)))))
     }, error = function(e) div(class = "rna-import-error", role = "alert", conditionMessage(e)))
   })
 
@@ -20164,9 +20180,7 @@ server <- function(input, output, session) {
       if (isTRUE(p$counts_only)) {
         count_result <- counts_import()
         if (is.null(count_result)) stop("Choose a count matrix before creating the project.")
-        design_source <- selected_count_file(input$new_counts_design_file, input$new_counts_design_server_file)
-        write_counts_only_design(count_result$samples, staged_design, design_source,
-                                 input$new_counts_metadata_cols %||% "treatment")
+        prepare_count_design(count_result)
       }
       if (dir_has_contents(result_dir)) {
         if (!isTRUE(input$new_clear_existing_results)) {
