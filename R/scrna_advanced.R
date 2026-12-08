@@ -1,3 +1,37 @@
+scrna_available_tabs <- function(p, root = scrna_output_dir(p)) {
+  figs <- list.files(file.path(root, "figures"))
+  coords <- file.exists(file.path(root, "tables", c("input_umap_coordinates.tsv", "umap_coordinates.tsv", "initial_umap_coordinates.tsv", "preintegration_umap_coordinates.tsv")))
+  has_map <- any(coords) || any(grepl("umap.*[.]png$", figs, ignore.case = TRUE))
+  c(if (has_map) "Interactive UMAP", if (any(coords)) "Save UMAP",
+    if (length(Sys.glob(file.path(root, "scenic", "*", "activities.tsv.gz")))) "SCENIC",
+    if (any(coords) && !is.null(scrna_processed_object_info(p))) "Violins",
+    if (any(grepl("^07_marker_annotation_(dotplot|heatmap)", figs))) "Marker panels",
+    if ("08_cluster_marker_heatmap.png" %in% figs) "Cluster markers",
+    if (length(scrna_de_result_method_choices(p))) "Differential expression",
+    if (length(scrna_pathway_result_file_choices(p))) "Pathway analysis",
+    if (any(grepl("qc", figs, ignore.case = TRUE)) || file.exists(file.path(root, "tables", "qc_pre_filter_cell_metrics.tsv"))) "QC")
+}
+
+# The inventory is written early in inspection. Publish downstream controls only
+# after the worker finishes writing its checkpoint and reusable outputs.
+scrna_import_workflow <- function(p) {
+  if (!is_scrna_project(p) || isTRUE(p$external_results) || !scrna_source_is_processed_object(p)) return(NULL)
+  root <- file.path(p$data_dir, "scrna")
+  ready <- any(file.exists(file.path(root, c("_STAGE_INSPECT_COMPLETE", "_COMPLETE"))))
+  tabs <- character()
+  steps <- "Input inspection"
+  if (ready) tabs <- scrna_available_tabs(p, root)
+  if (ready) {
+    stages <- list.files(root, pattern = "^_STAGE_.*_COMPLETE$")
+    downstream <- "_STAGE_CLUSTER_COMPLETE" %in% stages || !is.null(scrna_processed_object_info(p))
+    steps <- c(steps, "QC & doublets",
+      if (downstream || "_STAGE_QC_COMPLETE" %in% stages) c("PCA preview", "Normalize, PCA & UMAP"),
+      if (downstream) c("Annotate & markers", "Signature scoring", "Differential expression", "SCENIC"),
+      if (any(c("Differential expression", "Pathway analysis") %in% tabs)) "Pathway analysis")
+  }
+  list(ready = ready, tabs = tabs, steps = steps)
+}
+
 scrna_import_badges <- function(p) {
   if (!scrna_source_is_processed_object(p)) return(NULL)
   state <- scrna_detected_input_state(p)
@@ -40,7 +74,7 @@ scenic_group_plot <- function(activities, metadata, field) {
 
 scenic_controls <- function() {
   tagList(h4("SCENIC regulon activity"), p("Infer regulatory networks with GRNBoost2, prune targets with cisTarget, and score each cell with AUCell."),
-    selectInput("scenic_profile", "Reference files", choices = c("Choose a reference set" = "", "Human · Yunus HGNC / hg38" = "human", "Mouse or other custom references" = "custom")),
+    selectInput("scenic_profile", "Reference files", choices = c("Choose a reference set" = "", "Human" = "human", "Mouse or other custom references" = "custom")),
     conditionalPanel("input.scenic_profile == 'custom'",
       textInput("scenic_tf", "Transcription factor list"),
       textInput("scenic_db", "Species-matched Feather v2 ranking database"),
@@ -59,7 +93,7 @@ scenic_server <- function(input, output, session, current_project) {
       if (is.null(object)) stop("Complete input inspection or preprocessing to create a processed object.")
       profile <- input$scenic_profile %||% ""
       if (!profile %in% c("human", "custom")) stop("Choose a species-matched SCENIC reference set.")
-      refs <- if (profile == "human") file.path("/grid/bsr/home/rouse/yunus/scenic/data/scenic_resources",
+      refs <- if (profile == "human") file.path(Sys.getenv("CSL_SCENIC_HUMAN_REFERENCE_DIR", "/grid/bsr/home/rouse/yunus/scenic/data/scenic_resources"),
         c("hs_hgnc_tfs.txt", "hg38__refseq-r80__10kb_up_and_down_tss.mc9nr.genes_vs_motifs.rankings.feather",
           "motifs-v9-nr.hgnc-m0.001-o0.0.tbl")) else vapply(c("scenic_tf", "scenic_db", "scenic_motifs"), function(key) trimws(input[[key]]), character(1))
       if (any(!startsWith(refs, "/") | file.access(refs, 4) != 0 | dir.exists(refs))) stop("Choose three readable reference files using absolute server paths.")
@@ -98,27 +132,33 @@ scenic_server <- function(input, output, session, current_project) {
         if (length(files)) paste(readLines(files[[1]], warn = FALSE), collapse = " ") else "Queued")
     }))
   })
-  output$scenic_results <- renderUI({
+  for (view in c("scenic", "explorer_scenic")) local({
+    prefix <- view
+    run_id <- paste0(prefix, "_run")
+    group_id <- paste0(prefix, "_group")
+  output[[paste0(prefix, "_results")]] <- renderUI({
     dirs <- runs()
+    if (prefix == "explorer_scenic") dirs <- dirs[file.exists(file.path(dirs, "activities.tsv.gz"))]
     if (!length(dirs)) return(NULL)
-    selected <- selected_choice(isolate(input$scenic_run), dirs, dirs[[1]])
+    selected <- selected_choice(isolate(input[[run_id]]), dirs, dirs[[1]])
     fields <- scrna_embedding_filter_fields(current_project())
     tagList(if (any(file.exists(file.path(dirs, "activities.tsv.gz"))))
         tags$p("For a per-cell UMAP, open Results Explorer and choose Color by → Regulon activity."),
-      selectInput("scenic_run", "Analysis run", choices = stats::setNames(dirs, basename(dirs)), selected = selected),
-      if (length(fields)) selectInput("scenic_group", "Group activity plot by", choices = fields,
-        selected = selected_choice(isolate(input$scenic_group), fields, fields[[1]])) else tags$p("No grouping column is available in this embedding."))
+      selectInput(run_id, "Analysis run", choices = stats::setNames(dirs, basename(dirs)), selected = selected),
+      if (length(fields)) selectInput(group_id, "Group activity plot by", choices = fields,
+        selected = selected_choice(isolate(input[[group_id]]), fields, fields[[1]])) else tags$p("No grouping column is available in this embedding."))
   })
-  output$scenic_heatmap <- renderPlot({
-    run <- input$scenic_run
+  output[[paste0(prefix, "_heatmap")]] <- renderPlot({
+    run <- input[[run_id]]
     req(length(run) == 1L, run %in% runs())
     path <- file.path(run, "activities.tsv.gz")
     log <- file.path(run, c("failed", "stage", "receipt"))
     log <- log[file.exists(log)]
     validate(need(file.exists(path), if (length(log)) paste(readLines(log[[1]], warn = FALSE), collapse = " ") else "Queued"))
-    field <- req(input$scenic_group)
+    field <- req(input[[group_id]])
     meta <- scrna_embedding_table(current_project(), columns = field, max_points = Inf)
     scenic_group_plot(utils::read.delim(path, check.names = FALSE, colClasses = c(cell = "character")), meta, field)
+  })
   })
   runs
 }

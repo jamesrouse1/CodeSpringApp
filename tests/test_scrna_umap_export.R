@@ -33,3 +33,13 @@ local({
   stopifnot(grepl("Source data changed", failure), !dir.exists(file.path(changed, "figures")))
 })
 message("Filtered UMAP export and source-change detection passed.")
+
+local({
+  x <- data.frame(cell = letters[1:3], UMAP_1 = 1:3, UMAP_2 = 1:3, score = 1:3)
+  settings <- list(view = "integrated", field = "score", gene = "", discrete = FALSE,
+    point_size = 2, opacity = 0.6, legend = FALSE, ranges = list(x = NULL, y = NULL),
+    title = "Example score", style = "plain", size = "wide", legend_position = "bottom", point_scale = 1.5)
+  figure <- scrna_export_plot(x, settings)
+  stopifnot(figure$labels$title == "Example score", scrna_figure_width(settings) == 12,
+    figure$theme$legend.position == "bottom", inherits(figure$theme$axis.text, "element_blank"))
+})

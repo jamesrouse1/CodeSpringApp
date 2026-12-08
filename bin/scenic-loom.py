@@ -46,6 +46,26 @@ def sparse_input(folder):
     return nullcontext((io.mmread(folder / "counts.mtx").T.tocsr(), names("genes"), names("cells")))
 
 
+def validate_references(expression, tf, rankings, annotations):
+    import csv
+    import pyarrow.feather as feather
+    from ctxcore.rnkdb import FeatherRankingDatabase
+
+    with h5py.File(expression) as loom:
+        genes = set(strings(loom["row_attrs/Gene"]))
+    factors = genes.intersection(tf.read_text().splitlines())
+    db = FeatherRankingDatabase(str(rankings), "SCENIC")
+    if db.total_genes <= 7500 or not genes.intersection(db.genes):
+        raise ValueError("The ranking database must cover the selected genes and the cisTarget rank threshold of 7500.")
+    motifs = set(feather.read_table(rankings, columns=["motifs"]).column("motifs").to_pylist())
+    with annotations.open() as stream:
+        rows = csv.DictReader(stream, delimiter="\t")
+        if not {"#motif_id", "gene_name"}.issubset(rows.fieldnames or []):
+            raise ValueError("The motif annotation table must include #motif_id and gene_name.")
+        if not any(row["gene_name"] in factors and row["#motif_id"] in motifs for row in rows):
+            raise ValueError("No annotated motif matches both the ranking database and an expressed-matrix TF identifier.")
+
+
 def activities(source, dest):
     import csv
     import gzip
@@ -60,4 +80,4 @@ def activities(source, dest):
 
 
 if __name__ == "__main__":
-    {"prepare": prepare, "activities": activities}[sys.argv[1]](*map(Path, sys.argv[2:]))
+    {"prepare": prepare, "validate": validate_references, "activities": activities}[sys.argv[1]](*map(Path, sys.argv[2:]))

@@ -478,3 +478,13 @@ body > .container-fluid > .row:has(
 .scrna-export-panel #scrna_export_history:not(:empty) { border-top: 1px solid var(--sc-line); margin-top: 14px; padding-top: 14px; }
 .scrna-import-badges {display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
 .scrna-import-badges span {border-radius:.45rem;background:#e4f4ec;color:#19583c;padding:.35rem .65rem;font-weight:600}
+@media (min-width: 960px) {
+  .scrna-plot-workspace {grid-template-columns:minmax(0,1fr) minmax(320px,32%);}
+}
+@media (max-width: 959px) {
+  .scrna-plot-workspace {grid-template-columns:minmax(0,1fr);}
+}
+.scrna-plot-controls .selectize-input {height:auto!important;min-height:38px;line-height:1.5;white-space:normal;padding-right:30px;}
+.scrna-plot-controls .selectize-input .item, .scrna-map-menu .option {white-space:normal;overflow-wrap:anywhere;max-width:100%;}
+.scrna-color-switch .shiny-options-group {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+.scrna-color-switch label.radio-inline {white-space:normal;line-height:1.45;min-height:34px;}

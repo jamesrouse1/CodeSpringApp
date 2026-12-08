@@ -15532,6 +15532,8 @@ pipeline_stepper_ui <- function(project, status = NULL) {
   if (is.null(status) || !NROW(status)) status <- project_status(project)
   meta <- run_step_meta(project)
   imported <- is_scrna_project(project) && scrna_source_is_processed_object(project)
+  workflow <- if (imported) scrna_import_workflow(project)
+  if (!is.null(workflow)) meta <- meta[meta$step %in% workflow$steps, , drop = FALSE]
   if (imported) {
     done <- status$step[status$status == "Complete"]
     meta <- meta[order(!meta$step %in% done), , drop = FALSE]
@@ -16592,7 +16594,16 @@ scrna_expression_colorscale <- function() {
   lapply(seq_along(colors), function(i) list((i - 1) / (length(colors) - 1), colors[[i]]))
 }
 
-scrna_results_explorer_ui <- function(project = NULL) {
+scrna_results_explorer_ui <- function(project = NULL, workflow = NULL, selected_tab = NULL) {
+  if (!is.null(workflow) && !length(workflow$tabs)) return(div(class = "empty-box",
+    if (workflow$ready) "Results will appear as pipeline steps finish." else "Run Input inspection to discover the results in your object."))
+  result_tabs <- function(id, ...) {
+    panels <- list(...)
+    if (!is.null(workflow)) panels <- Filter(function(panel) panel$attribs$title %in% workflow$tabs, panels)
+    titles <- vapply(panels, function(panel) panel$attribs$title, character(1))
+    selected <- if (length(selected_tab) && selected_tab %in% titles) selected_tab else NULL
+    do.call(tabsetPanel, c(list(id = id, selected = selected), panels))
+  }
   figure_heading <- function(title, description, action = NULL) {
     div(class = "scrna-figure-heading",
       div(h3(title), tags$p(description)), action)
@@ -16602,7 +16613,7 @@ scrna_results_explorer_ui <- function(project = NULL) {
       tags$header(class = "scrna-explorer-heading",
         h2("Single-cell RNA-seq explorer"),
         if (!is.null(project)) span(class = "scrna-project-name", icon("folder-open"), project$label %||% project$name)),
-      div(class = "main-tabs", tabsetPanel(
+      div(class = "main-tabs", result_tabs(
         id = "scrna_results_tabs",
         tabPanel("Interactive UMAP",
           div(class = "scrna-plot-workspace",
@@ -16615,6 +16626,18 @@ scrna_results_explorer_ui <- function(project = NULL) {
           uiOutput("scrna_selected_cells_ui"),
           tags$details(class = "scrna-resource-row", tags$summary("Saved UMAP figures"), uiOutput("scrna_umap_plot_ui")),
           tags$details(class = "scrna-resource-row", tags$summary("Processed object"), uiOutput("scrna_processed_object_download_ui"))),
+        tabPanel("Save UMAP",
+          div(class = "scrna-plot-workspace",
+            div(class = "scrna-figure-sheet", imageOutput("scrna_save_preview", height = "auto")),
+            div(class = "scrna-plot-controls", h3("Figure settings"),
+              textInput("scrna_save_title", "Figure title", placeholder = "Use the plot title"),
+              selectInput("scrna_save_style", "Axes and grid", c("Axes with grid" = "grid", "Axes only" = "axes", "Hide axes and grid" = "plain")),
+              sliderInput("scrna_save_point_scale", "Point size multiplier", min = 0.25, max = 3, value = 1, step = 0.25),
+              selectInput("scrna_save_legend", "Legend", c("Match viewer" = "match", "Right" = "right", "Below" = "bottom", "Hidden" = "none")),
+              selectInput("scrna_save_size", "Figure size (inches)", c("Landscape · 8.5 × 7" = "landscape", "Square · 7 × 7" = "square", "Wide · 12 × 7" = "wide")),
+              radioButtons("scrna_export_scope", "Cells to export", choices = c("Current view" = "view", "All matching cells" = "full"), inline = TRUE),
+              uiOutput("scrna_export_actions"), uiOutput("scrna_export_history")))),
+        tabPanel("SCENIC", h3("Regulon activity by group"), uiOutput("explorer_scenic_results"), plotOutput("explorer_scenic_heatmap")),
         tabPanel("Violins",
           figure_heading("Expression distributions", "Compare a gene or signature across cell populations.",
             downloadButton("download_scrna_expression_violin", "Download PNG", class = "btn-default btn-sm")),
@@ -19652,6 +19675,25 @@ server <- function(input, output, session) {
     p[[idx]]
   })
 
+  import_workflow <- reactive({
+    p <- current_project()
+    if (!is_scrna_project(p) || isTRUE(p$external_results) || !scrna_source_is_processed_object(p)) return(NULL)
+    invalidateLater(PROGRESS_REFRESH_MS, session)
+    scrna_import_workflow(p)
+  })
+  explorer_layout <- reactiveVal(NULL)
+  observe({
+    p <- current_project()
+    if (!is_scrna_project(p)) return()
+    imported <- import_workflow()
+    if (!is.null(imported)) return(explorer_layout(imported[c("ready", "tabs")]))
+    invalidateLater(PROGRESS_REFRESH_MS, session)
+    explorer_layout(list(ready = TRUE, tabs = scrna_available_tabs(p)))
+  }, priority = 15)
+  # Only rebuild controls when their actual availability changes.
+  import_layout <- reactiveVal(NULL)
+  observe({ import_layout(import_workflow()) }, priority = 15)
+
   # The Results Explorer deliberately does not re-render on every scheduler
   # poll, which avoids the tab flicker seen with large objects. Watch the
   # small signature output instead, so its controls refresh exactly when a
@@ -19816,6 +19858,7 @@ server <- function(input, output, session) {
     }
     viewer_only <- isTRUE(current_project()$external_results)
     non_viewer_tabs <- c("Setup", "Samples & Design", "Run Pipeline", "Progress", "Logs", "Methods")
+    waiting_inspection <- identical(import_layout()$ready, FALSE)
     if (viewer_only) {
       showTab("web_main_tabs", "Results Explorer", session = session)
       updateTabsetPanel(session, "web_main_tabs", selected = "Results Explorer")
@@ -19823,6 +19866,11 @@ server <- function(input, output, session) {
     } else {
       lapply(non_viewer_tabs, function(tab) showTab("web_main_tabs", tab, session = session))
       showTab("web_main_tabs", "Results Explorer", session = session)
+      if (waiting_inspection) {
+        hideTab("web_main_tabs", "Results Explorer", session = session)
+        hideTab("web_main_tabs", "Methods", session = session)
+        if (current_tab %in% c("Results Explorer", "Methods")) updateTabsetPanel(session, "web_main_tabs", selected = "Run Pipeline")
+      }
       if (current_tab %in% c(fetchngs_tabs, sarek_tabs) || !nzchar(current_tab)) {
         updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
       }
@@ -20353,6 +20401,7 @@ server <- function(input, output, session) {
       }
       write_last_project_id(p$id)
       updateSelectInput(session, "project_id", choices = project_select_choices(refreshed, p$analysis), selected = p$id)
+      if (is_scrna_project(p) && scrna_source_is_processed_object(p)) updateTabsetPanel(session, "web_main_tabs", selected = "Run Pipeline")
       cleanup <- cleanup %||% ""
       paste(c(
         if (nzchar(cleanup)) cleanup,
@@ -21823,7 +21872,8 @@ server <- function(input, output, session) {
       )
     }
 
-    tagList(if (is_scrna_project(p)) scrna_import_badges(p), pipeline_stepper_ui(p, progress_status()),
+    layout <- import_layout()
+    tagList(if (is_scrna_project(p) && !identical(layout$ready, FALSE)) scrna_import_badges(p), pipeline_stepper_ui(p, progress_status()),
       if (is_scrna_project(p)) uiOutput("scenic_progress"))
   })
 
@@ -21945,6 +21995,7 @@ server <- function(input, output, session) {
 
 
   output$run_step_cards <- renderUI({
+    layout <- import_layout()
     run_cards_refresh()
     isolate({
     if (!isTRUE(existing_project_selected())) return(div(class = "empty-box", "Create or select a project to enable pipeline tools."))
@@ -21958,6 +22009,10 @@ server <- function(input, output, session) {
     if (is_scrna_project(p)) {
       has_fastq_inputs <- tryCatch(NROW(scrna_fastq_manifest(p)) > 0L, error = function(e) FALSE)
       processed_source <- scrna_source_is_processed_object(p)
+      available <- function(step) is.null(layout) || step %in% layout$steps
+      if (identical(layout$ready, FALSE)) return(div(class = "run-grid scrna-run-grid",
+        tool_panel("Input inspection", status, "Inspect the object to discover its counts, metadata, clusters, and saved embeddings.",
+          uiOutput("scrna_inspect_settings_ui"), "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE)))
       existing_state <- scrna_detected_input_state(p)
       reuse_existing <- scrna_existing_processed_ready(p)
       show_rebuild <- isTRUE(input$scrna_show_rebuild_steps)
@@ -21969,20 +22024,24 @@ server <- function(input, output, session) {
           tags$p(if (reuse_existing) "The existing UMAP and clusters are retained in the project. Continue with annotation, scoring, differential expression, or pathway analysis; reconstruction steps are hidden unless requested." else "The object state was recorded. Required continuation steps remain visible because a complete reusable UMAP and cluster assignment were not both detected."),
           if (reuse_existing) checkboxInput("scrna_show_rebuild_steps", "Show optional QC, normalization, and reclustering controls", value = show_rebuild) else NULL
         ) else NULL,
+        if (processed_source && existing_state$umap) tags$section(class = "tool-panel complete",
+          id = if (reuse_existing && !show_rebuild) paste0("tool_panel_", tolower(clean_name("Normalize, PCA & UMAP"))),
+          h3("UMAP from input object"), uiOutput("scrna_imported_map_preview"),
+          actionButton("open_imported_map", "Explore UMAP", icon = icon("expand"))),
         if (has_fastq_inputs || !reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("filter"), "Input and quality control") else NULL,
         if (has_fastq_inputs) tool_panel("Alignment & counting", status, "Generate a filtered count matrix for each FASTQ sample with Cell Ranger.", uiOutput("scrna_cellranger_settings_ui"), "run_scrna_cellranger", "Run alignment & counting", show_sample_progress = TRUE) else NULL,
         if (!reuse_existing || show_rebuild) tool_panel("Input inspection", status, "Validate RNA counts, preview cell quality, and identify saved analyses in a Seurat or Scanpy object.", tagList(uiOutput("scrna_inspect_settings_ui"), uiOutput("scrna_input_state_ui"), tags$p(class = "muted small-note", "The input is read only. This first job creates the unfiltered QC plots and auto-fills editable, distribution-aware starting cutoffs for review.")), "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE) else NULL,
         if (!reuse_existing || show_rebuild) tool_panel("QC & doublets", status, "Review the QC distributions, set filtering thresholds, and flag predicted doublets.", tagList(uiOutput("scrna_pre_qc_plot_ui"), uiOutput("scrna_qc_settings_ui"), uiOutput("scrna_post_qc_plot_ui"), tags$p(class = "muted small-note", "The same applied cutoffs are drawn on the before- and after-filter plots. Doublet calls are saved whether or not predicted doublets are removed.")), "run_scrna_qc", "Run QC & doublets", show_sample_progress = FALSE) else NULL,
-        if (!reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("braille"), "Embedding and clustering") else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("PCA preview", status, "Generate an elbow plot to guide your choice of principal components.", tagList(tags$p(class = "muted small-note", "The preview calculates up to 50 PCs with the selected normalization. It does not create a final UMAP, clustering, or processed object."), uiOutput("scrna_pca_output_ui")), "run_scrna_pca_preview", "Create PCA elbow plot", show_sample_progress = FALSE) else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("Normalize, PCA & UMAP", status, "Set normalization, components, batch correction, and clustering parameters.", tagList(uiOutput("scrna_pca_elbow_compact_ui"), uiOutput("scrna_preprocess_settings_ui"), uiOutput("scrna_cluster_settings_ui"), uiOutput("scrna_preintegration_umap_ui"), uiOutput("scrna_umap_output_ui")), "run_scrna_cluster", "Run normalization, PCA & UMAP", show_sample_progress = FALSE) else NULL,
-        h3(class = "scrna-stage-heading", icon("tags"), if (reuse_existing) "Optional downstream analyses" else "Cell identity and comparisons"),
-        tool_panel("Annotate & markers", status, "Label cell populations and save the annotations with the processed object.", uiOutput("scrna_annotation_settings_ui"), "run_scrna_annotate", "Run annotation", show_sample_progress = FALSE, button_ui = uiOutput("scrna_annotation_run_button_ui")),
-        tool_panel("Signature scoring", status, "Score gene sets and add a per-cell score to the processed object.", tagList(uiOutput("scrna_signature_settings_ui"), uiOutput("scrna_run_signature_umap_ui")), "run_scrna_score", "Run signature scoring", show_sample_progress = FALSE),
-        tool_panel("Differential expression", status, "Use pseudobulk DESeq2 for independent biological replicates, or cell-level Wilcoxon for populations within one sample.", uiOutput("scrna_differential_settings_ui"), "run_scrna_differential", "Run differential expression", show_sample_progress = FALSE),
-        tool_panel("Pathway analysis", status, "Run ranked fgsea on a completed differential-expression comparison.", uiOutput("scrna_pathway_settings_ui"), "run_scrna_pathway", "Run pathway analysis", show_sample_progress = FALSE),
-        selectInput("scrna_advanced", "Advanced analysis", choices = c("Choose an analysis" = "", "SCENIC regulon activity" = "scenic"), selected = isolate(input$scrna_advanced) %||% ""),
-        conditionalPanel("input.scrna_advanced == 'scenic'", scenic_controls())
+        if (available("PCA preview") && (!reuse_existing || show_rebuild)) h3(class = "scrna-stage-heading", icon("braille"), "Embedding and clustering") else NULL,
+        if (available("PCA preview") && (!reuse_existing || show_rebuild)) tool_panel("PCA preview", status, "Generate an elbow plot to guide your choice of principal components.", tagList(tags$p(class = "muted small-note", "The preview calculates up to 50 PCs with the selected normalization. It does not create a final UMAP, clustering, or processed object."), uiOutput("scrna_pca_output_ui")), "run_scrna_pca_preview", "Create PCA elbow plot", show_sample_progress = FALSE) else NULL,
+        if (available("Normalize, PCA & UMAP") && (!reuse_existing || show_rebuild)) tool_panel("Normalize, PCA & UMAP", status, "Set normalization, components, batch correction, and clustering parameters.", tagList(uiOutput("scrna_pca_elbow_compact_ui"), uiOutput("scrna_preprocess_settings_ui"), uiOutput("scrna_cluster_settings_ui"), uiOutput("scrna_preintegration_umap_ui"), uiOutput("scrna_umap_output_ui")), "run_scrna_cluster", "Run normalization, PCA & UMAP", show_sample_progress = FALSE) else NULL,
+        if (available("Annotate & markers")) h3(class = "scrna-stage-heading", icon("tags"), if (reuse_existing) "Optional downstream analyses" else "Cell identity and comparisons"),
+        if (available("Annotate & markers")) tool_panel("Annotate & markers", status, "Label cell populations and save the annotations with the processed object.", uiOutput("scrna_annotation_settings_ui"), "run_scrna_annotate", "Run annotation", show_sample_progress = FALSE, button_ui = uiOutput("scrna_annotation_run_button_ui")),
+        if (available("Signature scoring")) tool_panel("Signature scoring", status, "Score gene sets and add a per-cell score to the processed object.", tagList(uiOutput("scrna_signature_settings_ui"), uiOutput("scrna_run_signature_umap_ui")), "run_scrna_score", "Run signature scoring", show_sample_progress = FALSE),
+        if (available("Differential expression")) tool_panel("Differential expression", status, "Use pseudobulk DESeq2 for independent biological replicates, or cell-level Wilcoxon for populations within one sample.", uiOutput("scrna_differential_settings_ui"), "run_scrna_differential", "Run differential expression", show_sample_progress = FALSE),
+        if (available("Pathway analysis")) tool_panel("Pathway analysis", status, "Run ranked fgsea on a completed differential-expression comparison.", uiOutput("scrna_pathway_settings_ui"), "run_scrna_pathway", "Run pathway analysis", show_sample_progress = FALSE),
+        if (available("SCENIC")) selectInput("scrna_advanced", "Advanced analysis", choices = c("Choose an analysis" = "", "SCENIC regulon activity" = "scenic"), selected = isolate(input$scrna_advanced) %||% ""),
+        if (available("SCENIC")) conditionalPanel("input.scrna_advanced == 'scenic'", scenic_controls())
       ))
     }
     if (is_chip_project(p)) {
@@ -24715,7 +24774,7 @@ server <- function(input, output, session) {
     if (is_cutrun_project(current_project())) {
       return(cutrun_results_explorer_ui())
     }
-    if (is_scrna_project(current_project())) return(scrna_results_explorer_ui(current_project()))
+    if (is_scrna_project(current_project())) return(scrna_results_explorer_ui(current_project(), explorer_layout(), isolate(input$scrna_results_tabs)))
     if (is_atac_project(current_project())) {
       initial_tab <- if (isTRUE(current_project()$external_results)) "Genome Browser" else "Overview"
       return(atac_results_explorer_ui(initial_tab))
@@ -25004,6 +25063,26 @@ server <- function(input, output, session) {
       selectInput("scrna_preintegration_umap", if (single_input) "Initial UMAP view" else "Pre-integration view", choices = files, selected = selected, selectize = FALSE),
       image_or_file_ui(selected, "760px")
     )
+  })
+  observeEvent(input$open_imported_map, {
+    updateTabsetPanel(session, "web_main_tabs", selected = "Results Explorer")
+    updateTabsetPanel(session, "scrna_results_tabs", selected = "Interactive UMAP")
+  }, ignoreInit = TRUE)
+  output$scrna_imported_map_preview <- renderUI({
+    req(import_layout()$ready)
+    p <- current_project()
+    root <- file.path(p$data_dir, "scrna")
+    images <- list.files(file.path(root, "figures"), pattern = "^00_input_umap.*[.]png$", full.names = TRUE)
+    if (length(images) && BASE64_AVAILABLE) return(image_or_file_ui(images[[1]], "460px"))
+    plotOutput("scrna_imported_map_points", height = "420px")
+  })
+  output$scrna_imported_map_points <- renderPlot({
+    path <- file.path(current_project()$data_dir, "scrna", "tables", "input_umap_coordinates.tsv")
+    validate(need(file.exists(path), "Saved UMAP coordinates are unavailable."))
+    x <- scrna_load_map_rows(path, character(), c("cell", "UMAP_1", "UMAP_2"))
+    if (NROW(x) > 75000L) x <- x[round(seq(1, NROW(x), length.out = 75000L)), , drop = FALSE]
+    ggplot2::ggplot(x, ggplot2::aes(UMAP_1, UMAP_2)) + ggplot2::geom_point(size = .45, colour = "#006f79") +
+      ggplot2::coord_equal() + scrna_figure_theme()
   })
   output$scrna_umap_output_ui <- renderUI({
     progress_refresh()
@@ -25347,11 +25426,15 @@ server <- function(input, output, session) {
     if (!all(c("UMAP_1", "UMAP_2") %in% columns)) {
       return(div(class = "empty-box", "This completed run predates the interactive embedding table. Re-run the scRNA workflow with the current CodeSpringLab version to add it; the static UMAP figures remain available below."))
     }
+    colors <- c("Metadata" = "metadata",
+      if (length(scrna_numeric_fields(p, selected_view))) c("Score" = "score"),
+      if (length(activity_files())) c("Regulon activity" = "regulon"),
+      if (!is.null(scrna_processed_object_info(p)) || file.exists(file.path(scrna_output_dir(p), "checkpoints", "04_clustered_scanpy.h5ad")) || file.exists(file.path(scrna_output_dir(p), "checkpoints", "04_clustered_seurat.rds"))) c("Gene expression" = "marker"))
     tagList(
       if (length(embedding_views) > 1L) selectInput("scrna_embedding_view", "Embedding", choices = embedding_views, selected = selected_view, selectize = FALSE),
       div(class = "scrna-color-switch",
-        radioButtons("scrna_embedding_color_mode", "Color by", choices = c("Metadata" = "metadata", "Score" = "score", "Regulon activity" = "regulon", "Gene expression" = "marker"),
-          selected = isolate(input$scrna_embedding_color_mode) %||% "metadata", inline = TRUE)),
+        radioButtons("scrna_embedding_color_mode", "Color by", choices = colors,
+          selected = selected_choice(isolate(input$scrna_embedding_color_mode), colors, "metadata"), inline = TRUE)),
       conditionalPanel("input.scrna_embedding_color_mode == 'marker'", uiOutput("scrna_embedding_marker_gene_ui")),
       conditionalPanel("input.scrna_embedding_color_mode == 'score'", uiOutput("scrna_score_ui")),
       conditionalPanel("input.scrna_embedding_color_mode == 'regulon'", uiOutput("scrna_map_scenic_run_ui"), uiOutput("scrna_map_regulon_ui")),
@@ -25366,11 +25449,7 @@ server <- function(input, output, session) {
         radioButtons("scrna_embedding_coordinate_mode", "Layout after filtering",
           choices = c("Keep whole grid" = "global", "Zoom to selected cells" = "selected"),
           selected = selected_choice(isolate(input$scrna_embedding_coordinate_mode), c("global", "selected"), "global")),
-        uiOutput("scrna_embedding_display_note")),
-      div(class = "scrna-export-panel",
-        radioButtons("scrna_export_scope", "Export figure", choices = c("Current view" = "view", "All matching cells" = "full"),
-                     selected = isolate(input$scrna_export_scope) %||% "view", inline = TRUE),
-        uiOutput("scrna_export_actions"), uiOutput("scrna_export_history"))
+        uiOutput("scrna_embedding_display_note"))
 
     )
   })
@@ -25382,10 +25461,12 @@ server <- function(input, output, session) {
     field_choices <- stats::setNames(fields, gsub("_", " ", fields, fixed = TRUE))
     field <- selected_choice(isolate(input$scrna_embedding_filter_field), field_choices, fields[[1]])
     div(class = "scrna-cell-filter",
-      selectInput("scrna_embedding_filter_field", if (identical(input$scrna_embedding_color_mode, "metadata")) "Color and filter by" else "Filter cells by", choices = field_choices, selected = field, selectize = FALSE),
+      selectizeInput("scrna_embedding_filter_field", width = "100%",
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = if (identical(input$scrna_embedding_color_mode, "metadata")) "Color and filter by" else "Filter cells by", choices = field_choices, selected = field),
       uiOutput("scrna_embedding_filter_values_ui"))
   })
   scrna_filter_choices <- reactive({
+    scrna_embedding_stamp()
     p <- current_project(); req(is_scrna_project(p))
     view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     scrna_embedding_filter_value_choices(p, input$scrna_embedding_filter_field %||% "", view)
@@ -25426,9 +25507,11 @@ server <- function(input, output, session) {
   output$scrna_embedding_widget_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     scrna_embedding_stamp()
-    if (!length(scrna_embedding_view_choices(p))) return(div(class = "scrna-map-empty", icon("braille"), h4("No embedding yet"),
-      tags$p("Run Input inspection to open a saved UMAP, or Normalize, PCA & UMAP to build one from counts.")))
-    if (!PLOTLY_AVAILABLE) return(div(class = "empty-box", "Open Saved UMAP figures below to view the available plots."))
+    if (!length(scrna_embedding_view_choices(p)) || !PLOTLY_AVAILABLE) {
+      images <- scrna_result_file_choices(p, "umap.*[.]png$")
+      if (length(images)) return(image_or_file_ui(unname(images)[[1]], "600px"))
+      return(div(class = "scrna-map-empty", h4("No UMAP available")))
+    }
     plotly::plotlyOutput("scrna_embedding_plot", height = "61vh")
   })
   output$scrna_embedding_display_note <- renderUI({
@@ -25519,7 +25602,6 @@ server <- function(input, output, session) {
   })
   scenic_runs <- scenic_server(input, output, session, current_project)
   activity_files <- reactive({
-    req(identical(input$scrna_embedding_color_mode, "regulon"))
     dirs <- scenic_runs()
     paths <- file.path(dirs, "activities.tsv.gz")
     stats::setNames(paths[file.exists(paths)], basename(dirs[file.exists(paths)]))
@@ -25527,7 +25609,8 @@ server <- function(input, output, session) {
   output$scrna_map_scenic_run_ui <- renderUI({
     paths <- activity_files()
     if (!length(paths)) return(tags$p("Complete a SCENIC run in Run Pipeline to display regulon activity."))
-    selectInput("scrna_map_scenic_run", "Completed SCENIC run", choices = paths,
+    selectizeInput("scrna_map_scenic_run", width = "100%",
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = "Completed SCENIC run", choices = paths,
       selected = selected_choice(isolate(input$scrna_map_scenic_run), paths, paths[[1]]))
   })
   activity_path <- reactive({
@@ -25538,7 +25621,8 @@ server <- function(input, output, session) {
   output$scrna_map_regulon_ui <- renderUI({
     choices <- setdiff(scrna_table_columns(activity_path()), "cell")
     req(length(choices))
-    selectInput("scrna_map_regulon", "Regulon (AUCell activity)", choices = choices,
+    selectizeInput("scrna_map_regulon", width = "100%",
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = "Regulon (AUCell activity)", choices = choices,
       selected = selected_choice(isolate(input$scrna_map_regulon), choices, choices[[1]]))
   })
   activity_scores <- reactive({
@@ -25549,7 +25633,8 @@ server <- function(input, output, session) {
     scrna_embedding_stamp()
     fields <- scrna_numeric_fields(current_project(), input$scrna_embedding_view %||% "integrated")
     if (!length(fields)) return(tags$p("No numeric cell metadata are available."))
-    selectInput("scrna_map_score", "Signature score or numeric metadata", choices = fields, selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
+    selectizeInput("scrna_map_score", width = "100%",
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = "Signature score or numeric metadata", choices = fields, selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
   })
   map_field <- reactive({
     if (identical(input$scrna_embedding_color_mode, "regulon")) return(req(input$scrna_map_regulon))
@@ -25666,6 +25751,7 @@ server <- function(input, output, session) {
       modeBarButtonsToRemove = c("toImage", "sendDataToCloud"))
   })
   scrna_figure_settings <- reactive({
+    scrna_embedding_stamp()
     p <- current_project()
     view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     req(nzchar(view))
@@ -25674,6 +25760,8 @@ server <- function(input, output, session) {
     if (marker) validate(need(nzchar(gene), "Choose a marker gene before exporting."))
     field <- if (marker) "" else map_field()
     list(view = view, field = field, gene = gene, filters = scrna_active_embedding_filters(),
+      point_scale = input$scrna_save_point_scale %||% 1, legend_position = input$scrna_save_legend %||% "match",
+      title = trimws(input$scrna_save_title %||% ""), style = input$scrna_save_style %||% "grid", size = input$scrna_save_size %||% "landscape",
       discrete = !(input$scrna_embedding_color_mode %||% "metadata") %in% c("score", "regulon") && field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
       point_size = input$scrna_embedding_point_size %||% 2, opacity = input$scrna_embedding_opacity %||% 0.72,
       legend = isTRUE(input$scrna_embedding_legend %||% TRUE),
@@ -25685,6 +25773,14 @@ server <- function(input, output, session) {
     expression <- if (nzchar(settings$gene)) scrna_dashboard_marker_values(current_project(), settings$gene)
     scrna_export_plot(scrna_map_data(), settings, expression)
   })
+  output$scrna_save_preview <- renderImage({
+    settings <- scrna_figure_settings()
+    path <- tempfile(fileext = ".png")
+    ggplot2::ggsave(path, scrna_embedding_publication_plot(), width = scrna_figure_width(settings),
+      height = 7, units = "in", dpi = 100, bg = "white")
+    list(src = path, contentType = "image/png", alt = "UMAP export preview",
+      style = "width:100%;height:auto;display:block;")
+  }, deleteFile = TRUE)
   scrna_export_root <- reactive({
     p <- current_project(); req(is_scrna_project(p))
     if (isTRUE(p$external_results)) {
@@ -25813,12 +25909,12 @@ server <- function(input, output, session) {
   output$download_scrna_embedding_pdf <- downloadHandler(
     filename = function() umap_export_name("pdf"),
     content = function(file) ggplot2::ggsave(file, scrna_embedding_publication_plot(),
-      device = grDevices::pdf, width = 8.5, height = 7, units = "in", useDingbats = FALSE)
+      device = grDevices::pdf, width = scrna_figure_width(scrna_figure_settings()), height = 7, units = "in", useDingbats = FALSE)
   )
   output$download_scrna_embedding_png <- downloadHandler(
     filename = function() umap_export_name("png"),
     content = function(file) ggplot2::ggsave(file, scrna_embedding_publication_plot(),
-      device = "png", width = 8.5, height = 7, units = "in", dpi = 300, bg = "white")
+      device = "png", width = scrna_figure_width(scrna_figure_settings()), height = 7, units = "in", dpi = 300, bg = "white")
   )
   if (PLOTLY_AVAILABLE) output$scrna_selected_cells <- render_csl_table({
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())

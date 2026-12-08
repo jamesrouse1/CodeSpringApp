@@ -132,9 +132,26 @@ scenic_map_values <- function(cells, scores, regulon) {
   scores[[regulon]][idx]
 }
 
+scrna_figure_width <- function(settings) {
+  if (identical(settings$size, "square")) 7 else if (identical(settings$size, "wide")) 12 else 8.5
+}
+
 scrna_export_plot <- function(x, settings, expression = NULL) {
+  if (identical(settings$legend_position, "right") || identical(settings$legend_position, "bottom")) settings$legend <- TRUE
+  plot <- scrna_export_base(x, settings, expression)
+  if (length(settings$legend_position) && settings$legend_position %in% c("right", "bottom", "none"))
+    plot <- plot + ggplot2::theme(legend.position = settings$legend_position)
+  if (length(settings$title) && nzchar(settings$title)) plot <- plot + ggplot2::labs(title = settings$title)
+  if (identical(settings$style, "plain")) plot <- plot + ggplot2::theme(axis.text = ggplot2::element_blank(),
+    axis.ticks = ggplot2::element_blank(), axis.title = ggplot2::element_blank())
+  if (length(settings$style) && settings$style %in% c("plain", "axes")) plot <- plot + ggplot2::theme(panel.grid = ggplot2::element_blank(), panel.grid.major = ggplot2::element_blank())
+  plot
+}
+
+scrna_export_base <- function(x, settings, expression = NULL) {
   if (!NROW(x)) stop("No cells match this export.")
   point_size <- scrna_embedding_publication_point_size(NROW(x), settings$point_size)
+  if (length(settings$point_scale)) point_size <- point_size * settings$point_scale
   opacity <- settings$opacity
   global_ranges <- settings$ranges
   field_label <- gsub("_", " ", settings$field, fixed = TRUE)
@@ -193,8 +210,8 @@ scrna_run_figure_export <- function(directory) {
   stage <- tempfile("render-", tmpdir = directory)
   if (!dir.create(stage)) stop("Could not create the figure output directory.")
   on.exit(unlink(stage, recursive = TRUE), add = TRUE)
-  ggplot2::ggsave(file.path(stage, "umap.png"), figure, width = 8.5, height = 7, units = "in", dpi = 300, bg = "white")
-  ggplot2::ggsave(file.path(stage, "umap.pdf"), figure, width = 8.5, height = 7, units = "in", device = grDevices::pdf, useDingbats = FALSE)
+  ggplot2::ggsave(file.path(stage, "umap.png"), figure, width = scrna_figure_width(settings), height = 7, units = "in", dpi = 300, bg = "white")
+  ggplot2::ggsave(file.path(stage, "umap.pdf"), figure, width = scrna_figure_width(settings), height = 7, units = "in", device = grDevices::pdf, useDingbats = FALSE)
   if (!file.rename(stage, file.path(directory, "figures"))) stop("Could not publish the exported figures.")
 }
 

@@ -31,6 +31,9 @@ RS
   object=.
 fi
 python "$helper" prepare "$object" expression.loom "$profile" "$tf"
+echo "Checking reference compatibility" > stage
+pyscenic --version
+python "$helper" validate expression.loom "$tf" "$rankings" "$motifs"
 threads=${SLURM_CPUS_PER_TASK:-20}
 echo "GRNBoost2" > stage
 # pySCENIC's multiprocessing driver runs the same GRNBoost2 estimator without
