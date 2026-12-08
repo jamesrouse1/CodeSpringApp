@@ -181,37 +181,32 @@ if [[ ! "$IDLE_SHUTDOWN_SECONDS" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-install_r_package_if_missing() {
-  local pkg="$1"
-  if R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e "quit(status = if (requireNamespace('$pkg', quietly = TRUE)) 0 else 1)" >/dev/null 2>&1; then
-    return 0
-  fi
-
-  printf '\033[33mInstalling required R package %s into your user library...\033[0m\n' "$pkg" >&2
-  R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e 'pkg <- commandArgs(TRUE)[1]; lib <- Sys.getenv("R_LIBS_USER"); if (!nzchar(lib)) lib <- file.path(path.expand("~"), "R", paste0(R.version$platform, "-library"), paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")); lib <- path.expand(lib); dir.create(lib, recursive = TRUE, showWarnings = FALSE); .libPaths(c(lib, .libPaths())); install.packages(pkg, lib = lib, repos = "https://cloud.r-project.org"); if (!requireNamespace(pkg, quietly = TRUE)) stop("Could not install required R package: ", pkg)' "$pkg"
-}
-
-# Plotly is an enhancement for the interactive single-cell explorer.  Never
-# block a working app just because a compute node cannot reach CRAN or lacks a
-# compiler for this optional package; the Results Explorer transparently keeps
-# its publication-ready static UMAPs available in that case.
-install_optional_r_package_if_missing() {
-  local pkg="$1"
-  if R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e "quit(status = if (requireNamespace('$pkg', quietly = TRUE)) 0 else 1)" >/dev/null 2>&1; then
-    return 0
-  fi
-  printf '\033[33mOptional R package %s is not installed; attempting a user-library install...\033[0m\n' "$pkg" >&2
-  if ! R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript -e 'pkg <- commandArgs(TRUE)[1]; lib <- Sys.getenv("R_LIBS_USER"); if (!nzchar(lib)) lib <- file.path(path.expand("~"), "R", paste0(R.version$platform, "-library"), paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")); lib <- path.expand(lib); dir.create(lib, recursive = TRUE, showWarnings = FALSE); .libPaths(c(lib, .libPaths())); install.packages(pkg, lib = lib, repos = "https://cloud.r-project.org"); if (!requireNamespace(pkg, quietly = TRUE)) stop("Could not install optional R package: ", pkg)' "$pkg"; then
-    printf '\033[33mContinuing without optional package %s. The app will use its static scRNA UMAP view.\033[0m\n' "$pkg"
-  fi
-}
-
 printf 'Checking server R packages...\n' >&2
-install_r_package_if_missing "DT"
-install_r_package_if_missing "base64enc"
-install_r_package_if_missing "ggplot2"
-install_r_package_if_missing "pheatmap"
-install_optional_r_package_if_missing "plotly"
+R_MAKEVARS_USER="$R_MAKEVARS_FILE" Rscript - <<'RS'
+packages <- c("DT", "base64enc", "ggplot2", "pheatmap", "plotly")
+missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+install_missing <- function(pkg) {
+  lib <- Sys.getenv("R_LIBS_USER")
+  if (!nzchar(lib)) {
+    version <- paste(R.version$major, strsplit(R.version$minor, ".", fixed = TRUE)[[1]][1], sep = ".")
+    lib <- file.path(path.expand("~"), "R", paste0(R.version$platform, "-library"), version)
+  }
+  lib <- path.expand(strsplit(lib, .Platform$path.sep, fixed = TRUE)[[1]][1])
+  dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+  .libPaths(c(lib, .libPaths()))
+  message("Installing ", pkg, " into your R user library...")
+  install.packages(pkg, lib = lib, repos = "https://cloud.r-project.org")
+  if (!requireNamespace(pkg, quietly = TRUE)) stop("Could not load ", pkg, " after installation.")
+}
+for (pkg in missing) {
+  if (pkg == "plotly") {
+    tryCatch(install_missing(pkg), error = function(e)
+      message(conditionMessage(e), " Continuing with the static scRNA UMAP view."))
+  } else {
+    install_missing(pkg)
+  }
+}
+RS
 
 current_user() {
   id -un 2>/dev/null || true
@@ -269,6 +264,17 @@ cleanup_previous_codespring_app_ports() {
   done
   shopt -u nullglob
 
+  # On Linux, a kernel socket snapshot avoids an lsof process scan when
+  # nothing in this user's port block needs cleaning up.
+  local listeners
+  if command -v ss >/dev/null 2>&1 && listeners=$(ss -H -ltn 2>/dev/null); then
+    if ! awk -v low="$START_PORT" -v high="$MAX_PORT" '
+      { port = $4; sub(/^.*:/, "", port); if (port + 0 >= low && port + 0 <= high) busy = 1 }
+      END { exit !busy }' <<< "$listeners"; then
+      return 0
+    fi
+  fi
+
   if command -v lsof >/dev/null 2>&1; then
     while IFS= read -r pid; do
       stop_pid_if_ours "$pid" "port range $START_PORT-$MAX_PORT" || true
@@ -282,11 +288,13 @@ cleanup_previous_codespring_app_ports
 port_is_busy() {
   local port="$1"
 
-  if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then
-    return 0
+  local listeners
+  if command -v ss >/dev/null 2>&1 && listeners=$(ss -H -ltn 2>/dev/null); then
+    awk -v port="$port" '$4 ~ (":" port "$") { busy = 1 } END { exit !busy }' <<< "$listeners"
+    return $?
   fi
 
-  if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "(^|:)$port$"; then
+  if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then
     return 0
   fi
 
@@ -339,11 +347,16 @@ for candidate in $(seq "$PORT" "$MAX_PORT"); do
     CSL_FETCHNGS_RUNTIME_ROOT="$FETCHNGS_RUNTIME_ROOT" \
     CSL_SCANPY_SIF="${CSL_SCANPY_SIF:-}" \
     CSL_WEB_ACCESS_TOKEN="$ACCESS_TOKEN" CSL_WEB_IDLE_SHUTDOWN_SECONDS="$IDLE_SHUTDOWN_SECONDS" \
-    Rscript -e "shiny::runApp('$APP_DIR', host='$HOST', port=$PORT)" > "$LOG_FILE" 2>&1 &
+    Rscript -e 'args <- commandArgs(TRUE); shiny::runApp(args[1], host = args[2], port = as.integer(args[3]),
+      launch.browser = function(url) file.create(file.path(Sys.getenv("TMPDIR"), "shiny-ready")))' "$APP_DIR" "$HOST" "$PORT" > "$LOG_FILE" 2>&1 &
   APP_PID="$!"
   echo "$APP_PID" > "$LOG_DIR/codespringweb_${PORT}.pid"
 
-  sleep 2
+  # Shiny invokes its browser callback after successfully binding the port.
+  # Each attempt starts with a fresh private temp directory.
+  while [[ ! -f "$APP_TMPDIR/shiny-ready" ]] && kill -0 "$APP_PID" 2>/dev/null; do
+    sleep 0.2
+  done
   if kill -0 "$APP_PID" 2>/dev/null; then
     break
   fi
