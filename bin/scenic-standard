@@ -76,15 +76,20 @@ def install(root, species):
     print(f"Installed {target}")
 
 
+def reference_paths(root, species):
+    refs = root / species / RELEASE
+    tf, motif, wide, promoter = [refs / name for name, _, _ in resources(species)]
+    for path in (tf, motif, wide, promoter, refs / MANIFEST):
+        if not path.is_file() or not os.access(str(path), os.R_OK):
+            raise ValueError(f"Cannot read {path}. Check permissions or run scenic-standard install {species}.")
+    return tf, wide, motif, promoter
+
+
 def submit(root, species, source, output):
     source, output = source.resolve(), output.resolve()
     if not source.is_file() or source.suffix.lower() not in {".rds", ".h5ad", ".loom"}:
         raise ValueError("Input must be an existing .rds, .h5ad, or .loom file.")
-    refs = root / species / RELEASE
-    tf, motif, wide, promoter = [refs / name for name, _, _ in resources(species)]
-    for path in (tf, motif, wide, promoter, refs / MANIFEST):
-        if not path.is_file():
-            raise ValueError(f"Missing {path}. Run scenic-standard install {species} first.")
+    tf, wide, motif, promoter = reference_paths(root, species)
     if not shutil.which("sbatch"):
         raise ValueError("Slurm sbatch is unavailable in this shell.")
     scripts = Path(__file__).resolve().parent
@@ -93,7 +98,7 @@ def submit(root, species, source, output):
     helper = output / "scenic-loom.py"
     shutil.copy2(str(scripts / worker.name), str(worker))
     shutil.copy2(str(scripts / helper.name), str(helper))
-    shutil.copy2(str(refs / MANIFEST), str(output / MANIFEST))
+    shutil.copy2(str(tf.parent / MANIFEST), str(output / MANIFEST))
     job = subprocess.check_output([
         "sbatch", "--parsable", "--job-name=scenic-" + species, "--chdir=" + str(output),
         "--output=" + str(output / "slurm-%j.log"), str(worker), str(source), str(tf),
@@ -109,6 +114,8 @@ def main():
     sub = parser.add_subparsers(dest="command")
     get = sub.add_parser("install", help="Download or verify the shared references")
     get.add_argument("species", choices=["human", "mouse", "both"])
+    paths = sub.add_parser("paths", help="List the TF list, wide ranking, motif annotations, and promoter ranking")
+    paths.add_argument("species", choices=SPECIES)
     run = sub.add_parser("run", help="Submit GRNBoost2, cisTarget and AUCell to Slurm")
     run.add_argument("species", choices=SPECIES)
     run.add_argument("input", type=Path)
@@ -119,10 +126,13 @@ def main():
         os.umask(0o022)
         for species in (SPECIES if args.species == "both" else [args.species]):
             install(root, species)
+    elif args.command == "paths":
+        for path in reference_paths(root, args.species):
+            print(path)
     elif args.command == "run":
         submit(root, args.species, args.input, args.output)
     else:
-        parser.error("Choose install or run.")
+        parser.error("Choose install, paths, or run.")
 
 
 if __name__ == "__main__":

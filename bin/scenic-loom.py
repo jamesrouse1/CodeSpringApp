@@ -20,7 +20,7 @@ def prepare(source, dest, profile=None, tf=None):
                 genome = data["var/genome"]
                 labels = strings(genome["categories"] if isinstance(genome, h5py.Group) else genome)
                 if any(token in str(label).lower() for label in set(labels) for token in ("mm10", "mm39", "grcm", "mouse")):
-                    raise ValueError("Mouse genome detected. Select custom mouse SCENIC references.")
+                    raise ValueError("Mouse genome detected. Select the Mouse (mm10) profile or matching custom references.")
             cells = strings(data["obs"][data["obs"].attrs["_index"]])
             matrix = data["layers/counts"]
             if isinstance(matrix, h5py.Group):

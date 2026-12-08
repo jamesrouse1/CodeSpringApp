@@ -72,9 +72,32 @@ scenic_group_plot <- function(activities, metadata, field) {
     ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))
 }
 
+scenic_job_references <- function(profile, input) {
+  refs <- if (profile %in% c("human", "mouse")) {
+    paths <- suppressWarnings(system2(file.path(APP_ROOT, "bin", "scenic-standard"),
+      c("paths", profile), stdout = TRUE, stderr = TRUE))
+    if (!is.null(attr(paths, "status"))) stop(paste(paths, collapse = "\n"), call. = FALSE)
+    if (length(paths) != 4L) stop("Could not resolve the four installed SCENIC reference files.")
+    paths
+  } else if (identical(profile, "custom")) {
+    vapply(c("scenic_tf", "scenic_db", "scenic_motifs"), function(key)
+      trimws(input[[key]] %||% ""), character(1), USE.NAMES = FALSE)
+  } else {
+    stop("Choose a species-matched SCENIC reference set.")
+  }
+  if (any(!startsWith(refs, "/") | file.access(refs, 4) != 0 | dir.exists(refs)))
+    stop("Choose readable reference files using absolute server paths.")
+  for (db in refs[intersect(c(2L, 4L), seq_along(refs))]) {
+    if (!identical(readBin(db, "raw", 6L), charToRaw("ARROW1")))
+      stop("Invalid Feather v2 ranking database: ", db)
+  }
+  refs
+}
+
 scenic_controls <- function() {
   tagList(h4("SCENIC regulon activity"), p("Infer regulatory networks with GRNBoost2, prune targets with cisTarget, and score each cell with AUCell."),
-    selectInput("scenic_profile", "Reference files", choices = c("Choose a reference set" = "", "Human" = "human", "Mouse or other custom references" = "custom")),
+    selectInput("scenic_profile", "Reference files", choices = c("Choose a reference set" = "",
+      "Human (hg38)" = "human", "Mouse (mm10)" = "mouse", "Custom references" = "custom")),
     conditionalPanel("input.scenic_profile == 'custom'",
       textInput("scenic_tf", "Transcription factor list"),
       textInput("scenic_db", "Species-matched Feather v2 ranking database"),
@@ -92,19 +115,14 @@ scenic_server <- function(input, output, session, current_project) {
       object <- scrna_processed_object_info(p)
       if (is.null(object)) stop("Complete input inspection or preprocessing to create a processed object.")
       profile <- input$scenic_profile %||% ""
-      if (!profile %in% c("human", "custom")) stop("Choose a species-matched SCENIC reference set.")
-      refs <- if (profile == "human") file.path(Sys.getenv("CSL_SCENIC_HUMAN_REFERENCE_DIR", "/grid/bsr/home/rouse/yunus/scenic/data/scenic_resources"),
-        c("hs_hgnc_tfs.txt", "hg38__refseq-r80__10kb_up_and_down_tss.mc9nr.genes_vs_motifs.rankings.feather",
-          "motifs-v9-nr.hgnc-m0.001-o0.0.tbl")) else vapply(c("scenic_tf", "scenic_db", "scenic_motifs"), function(key) trimws(input[[key]]), character(1))
-      if (any(!startsWith(refs, "/") | file.access(refs, 4) != 0 | dir.exists(refs))) stop("Choose three readable reference files using absolute server paths.")
-      if (!identical(readBin(refs[[2]], "raw", 6L), charToRaw("ARROW1")))
-        stop("Choose a valid Feather v2 gene-versus-motif ranking database.")
+      refs <- scenic_job_references(profile, input)
       parent <- file.path(scrna_output_dir(p), "scenic")
       dir.create(parent, recursive = TRUE, showWarnings = FALSE)
       run <- tempfile(format(Sys.time(), "%Y%m%d-%H%M%S-"), tmpdir = parent)
       if (!dir.create(run)) stop("Could not create the SCENIC output directory.")
       ans <- submit_sbatch(p, "SCENIC", file.path(APP_ROOT, "bin", "run-scrna-scenic"),
-        c(object$path, refs, run, file.path(APP_ROOT, "bin", "scenic-loom.py"), file.path(R.home("bin"), "Rscript"), profile),
+        c(object$path, refs[1:3], run, file.path(APP_ROOT, "bin", "scenic-loom.py"),
+          file.path(R.home("bin"), "Rscript"), profile, refs[-(1:3)]),
         "scenic", sample = basename(run), target = file.path(run, "activities.tsv.gz"), quote_argv = TRUE)
       writeLines(ans, file.path(run, "receipt"))
       ans

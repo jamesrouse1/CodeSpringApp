@@ -19,6 +19,8 @@ ref=/grid/bsr/data/data/bsr_readable_data/references/scenic
 "$ref/bin/scenic-standard" install both
 ```
 
+In CodeSpringApp, select **Human (hg38)** or **Mouse (mm10)** in the SCENIC reference menu. The app and standalone command resolve the same four files from the shared installation. The app submits its bundled worker and writes results into the current project's SCENIC directory. For installations at a different location, set `SCENIC_REFERENCE_ROOT` in the app process environment and the command-line shell.
+
 The command uses Python 3.6+ and curl. Downloads require outbound HTTPS. The compute job uses the same Elzar Anaconda initialization and `scenic_env` as the app. If pySCENIC lives in another environment, export `CSL_SCENIC_ENV` with its name or shared prefix before submission. Set `CSL_SCENIC_CONDA_SH` to override the conda initialization script. For Seurat inputs, an Rscript installation with Seurat and Matrix must be available. Set `CSL_RSCRIPT` to select its executable.
 
 ## Submit a run
