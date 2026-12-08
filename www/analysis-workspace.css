@@ -351,3 +351,25 @@ body > .container-fluid > .row:has(
 .submission-jobs td:nth-child(2) { font-family: ui-monospace, Menlo, monospace; }
 .submission-jobs td:last-child, .submission-note { white-space: pre-line; }
 #run_output:empty { display: none; }
+
+.scrna-plot-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+  align-items: start;
+  gap: 18px;
+  margin-block: 18px;
+}
+.scrna-plot-canvas, .scrna-plot-controls { min-width: 0; }
+.scrna-plot-controls {
+  background: #f5f9f8;
+  border: 1px solid #d2e4de;
+  border-radius: 10px;
+  padding: 16px;
+}
+.scrna-plot-controls h3 { margin-top: 0; }
+.scrna-plot-controls .row { margin-inline: 0; }
+.scrna-plot-controls .row > [class*="col-sm-"] { width: 100%; float: none; padding-inline: 0; }
+.scrna-plot-controls .shiny-input-container { width: 100%; max-width: 100%; }
+@media (max-width: 1000px) {
+  .scrna-plot-workspace { grid-template-columns: minmax(0, 1fr); }
+}

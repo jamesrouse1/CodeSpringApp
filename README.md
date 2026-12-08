@@ -260,9 +260,13 @@ Choose the starting point that matches your data.
 
 | Input | Selection in project setup |
 | --- | --- |
-| Paired 10x gene-expression FASTQs | **Start a new analysis → 10x gene-expression FASTQs**. Alignment and counting uses Cell Ranger. |
-| Filtered Cell Ranger matrix | **Start a new analysis → Filtered 10x matrix**. Browse to a MEX folder or a feature-barcode H5 file on the server. MEX supports plain or gzipped matrix, barcode and feature files, including older two-column gene tables. |
-| Seurat RDS or AnnData H5AD | **Read a processed Seurat or Scanpy object**. Select a server file or upload from your laptop. Count-based processing requires the original RNA counts. |
+| Paired 10x gene-expression FASTQs | **Filtered matrices or FASTQs → 10x gene-expression FASTQs**. Alignment and counting uses Cell Ranger. |
+| Filtered Cell Ranger matrix | **Filtered matrices or FASTQs → Filtered 10x matrix**. Browse to a MEX folder or a feature-barcode H5 file on the server. MEX supports plain or gzipped matrix, barcode and feature files, including older two-column gene tables. |
+| Seurat RDS or AnnData H5AD | **Seurat (.rds) or Scanpy (.h5ad) object**. Select a server file or upload from your laptop. Count-based processing requires the original RNA counts. |
+
+Open **Results Explorer → Interactive UMAP** after inspection to explore coordinates supplied with a single object. For count matrices, run QC and **Normalize, PCA & UMAP** first. The explorer supports metadata and gene coloring, cell selection, and PNG or PDF export. Saved UMAP images are also available for earlier runs.
+
+Review counts, detected genes and mitochondrial fraction by sample before setting QC thresholds. Batch correction starts off. If you enable it, select a technical grouping field and compare the corrected and uncorrected embeddings. Adjust PCs, neighbors, distance metric, minimum distance, spread, clustering resolution and random seed in the pipeline settings.
 
 For multiple samples, choose the parent folder to discover sample inputs or add each path separately. Review the detected names before saving. When Cell Ranger supplies both MEX and H5 for a sample, discovery uses the MEX copy. For combined objects, the manifest ID identifies the input. Existing multi-valued `sample_id` and `capture_id` fields are retained as `input_sample_id` and `input_capture_id` for downstream grouping. Use a separate manifest row per capture for capture-specific doublet detection.
 

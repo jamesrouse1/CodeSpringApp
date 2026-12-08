@@ -13851,7 +13851,7 @@ scrna_fastq_input_rows <- function(path, single_sample_name = "") {
 }
 
 scrna_raw_matrix_path <- function(path) {
-  grepl("(^|/)([^/]+_)?raw_(feature_bc_matrix|gene_bc_matrices)([.]h5)?(/|$)", path, ignore.case = TRUE)
+  grepl("(^|/)([^/]+_)?raw_(feature_bc_matrix|gene_bc_matrices)(_h5)?([.]h5)?(/|$)", path, ignore.case = TRUE)
 }
 
 scrna_filtered_matrix_dirs <- function(path, discover_children = TRUE) {
@@ -13860,18 +13860,21 @@ scrna_filtered_matrix_dirs <- function(path, discover_children = TRUE) {
   if (identical(scrna_detect_input_type(path), "filtered_10x_matrix")) return(path)
   if (!dir.exists(path)) return(character(0))
   if (isTRUE(discover_children)) {
-    files <- list.files(path, pattern = "^matrix[.]mtx([.]gz)?$|filtered_feature_bc_matrix[.]h5$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+    files <- list.files(path, pattern = "^matrix[.]mtx([.]gz)?$|filtered_(feature_bc_matrix|gene_bc_matrices_h5)[.]h5$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
     if (!length(files)) return(character(0))
     candidates <- ifelse(grepl("[.]h5$", files, ignore.case = TRUE), files, dirname(files))
   } else {
-    candidates <- file.path(rep(c(path, file.path(path, "outs")), each = 2),
-                            c("filtered_feature_bc_matrix", "filtered_feature_bc_matrix.h5"))
+    candidates <- file.path(rep(c(path, file.path(path, "outs")), each = 3),
+                            c("filtered_feature_bc_matrix", "filtered_feature_bc_matrix.h5", "filtered_gene_bc_matrices_h5.h5"))
   }
   candidates <- unique(candidates[file.exists(candidates)])
   candidates <- candidates[vapply(candidates, function(x) identical(scrna_detect_input_type(x), "filtered_10x_matrix"), logical(1))]
   # Cell Ranger commonly writes both encodings of one matrix side by side.
   dirs <- candidates[dir.exists(candidates)]
-  sort(c(dirs, candidates[!dir.exists(candidates) & !sub("[.]h5$", "", candidates, ignore.case = TRUE) %in% dirs]))
+  mex_roots <- c(dirs, dirname(dirs))
+  h5 <- candidates[!dir.exists(candidates)]
+  mex_peer <- sub("(_h5)?[.]h5$", "", h5, ignore.case = TRUE)
+  sort(c(dirs, h5[!mex_peer %in% mex_roots]))
 }
 
 scrna_matrix_input_rows <- function(path, single_sample_name = "", discover_children = TRUE) {
@@ -13882,7 +13885,7 @@ scrna_matrix_input_rows <- function(path, single_sample_name = "", discover_chil
     parent <- dirname(dir)
     if (basename(parent) == "filtered_gene_bc_matrices") {
       parent <- dirname(parent)
-    } else if (!stem %in% c("filtered_feature_bc_matrix", "sample_filtered_feature_bc_matrix")) {
+    } else if (!stem %in% c("filtered_feature_bc_matrix", "sample_filtered_feature_bc_matrix", "filtered_gene_bc_matrices_h5")) {
       return(clean_name(sub("_filtered_feature_bc_matrix$", "", stem), "sample"))
     }
     if (basename(parent) %in% c("outs", "count")) parent <- dirname(parent)
@@ -14469,6 +14472,9 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
     harmony_max_iter = numeric_setting(harmony_max_iter, "Maximum Harmony iterations", 1, 100, TRUE)
   ), error = function(e) e)
   if (inherits(checked, "error")) return(record_preflight_failure(project, step_label, conditionMessage(checked), "scrna"))
+  if (checked$umap_min_dist > checked$umap_spread) {
+    return(record_preflight_failure(project, step_label, "UMAP minimum distance must be at most the spread.", "scrna"))
+  }
   if (checked$max_features > 0 && checked$max_features <= checked$min_features) {
     return(record_preflight_failure(project, step_label, "Maximum detected genes must be greater than minimum detected genes, or set it to 0 to disable the upper feature filter.", "scrna"))
   }
@@ -15744,6 +15750,7 @@ scrna_output_dir <- function(project) {
   result_score <- vapply(ready, function(root) {
     evidence <- c(
       file.path(root, "tables", "umap_coordinates.tsv"),
+      file.path(root, "tables", "input_umap_coordinates.tsv"),
       file.path(root, "tables", "initial_umap_coordinates.tsv"),
       file.path(root, "tables", "marker_annotation_cluster_scores.tsv"),
       file.path(root, "objects", "processed_seurat.rds"),
@@ -15933,7 +15940,7 @@ scrna_embedding_candidate_paths <- function(project, view = "integrated") {
     # A single input has no integration step. Prefer its clearer new filename,
     # but retain the legacy name as a fallback for already-completed projects.
     if (NROW(scrna_manifest(project)) <= 1L) c("initial_umap_coordinates.tsv", "preintegration_umap_coordinates.tsv") else c("preintegration_umap_coordinates.tsv", "initial_umap_coordinates.tsv")
-  } else "umap_coordinates.tsv"
+  } else c("umap_coordinates.tsv", "input_umap_coordinates.tsv")
   data_dir <- normalizePath(project$data_dir %||% "", winslash = "/", mustWork = FALSE)
   configured_root <- scrna_output_dir(project)
   canonical_root <- file.path(project$results_root %||% DEFAULT_RESULTS_ROOT, project$name %||% project$label, "data", "scrna")
@@ -15991,7 +15998,8 @@ scrna_embedding_view_choices <- function(project) {
   )
   ready <- vapply(paths, function(path) file.exists(path) && file_size_for(path) > 0, logical(1))
   unintegrated_label <- if (NROW(scrna_manifest(project)) <= 1L) "Initial UMAP" else "Unintegrated UMAP (before correction)"
-  labels <- c(integrated = "Integrated / final UMAP", unintegrated = unintegrated_label)
+  final_label <- if (basename(paths[["integrated"]]) == "input_umap_coordinates.tsv") "UMAP from input object" else "Final UMAP"
+  labels <- c(integrated = final_label, unintegrated = unintegrated_label)
   stats::setNames(names(paths)[ready], labels[names(paths)[ready]])
 }
 
@@ -16535,7 +16543,13 @@ scrna_results_explorer_ui <- function() {
     results_explorer_hero("Single-cell RNA-seq Results Explorer"),
     div(class = "main-tabs", tabsetPanel(
       id = "scrna_results_tabs",
-      tabPanel("Interactive UMAP", br(), h3("Interactive UMAP"), tags$p(class = "muted", "Color every cell by metadata or normalized marker expression. Hover for cell identity and metadata; use lasso or box selection to inspect cells."), uiOutput("scrna_embedding_controls_ui"), uiOutput("scrna_embedding_widget_ui"), uiOutput("scrna_selected_cells_ui"), br(), uiOutput("scrna_processed_object_download_ui")),
+      tabPanel("Interactive UMAP",
+        div(class = "scrna-plot-workspace",
+          div(class = "scrna-plot-canvas", uiOutput("scrna_embedding_widget_ui")),
+          div(class = "scrna-plot-controls", h3("UMAP settings"), uiOutput("scrna_embedding_controls_ui"))),
+        uiOutput("scrna_selected_cells_ui"),
+        tags$details(tags$summary("Saved UMAP figures"), uiOutput("scrna_umap_plot_ui")),
+        uiOutput("scrna_processed_object_download_ui")),
       tabPanel("Violins", br(), h3("Expression Violins"), tags$p(class = "muted", "Compare normalized gene expression or stored signature scores across clusters, cell types, or other categorical metadata."), uiOutput("scrna_violin_controls_ui"), uiOutput("scrna_violin_status_ui"), plotOutput("scrna_expression_violin", height = "680px"), downloadButton("download_scrna_expression_violin", "Download current violin", class = "btn-default")),
       tabPanel("Marker panels", br(), h3("Marker-list panels"), tags$p(class = "muted", "Use these to assess annotation evidence. Dot size is the fraction of cells expressing a marker and color is relative mean normalized expression within that marker. Heatmaps show the same expression summary without the prevalence encoding. Markers remain grouped by their supplied cell-type program."), uiOutput("scrna_marker_panel_ui")),
       tabPanel("Cluster markers", br(), h3("Top cluster-marker heatmap"), tags$p(class = "muted", "Created only when ‘Also calculate marker genes for every cluster’ was selected during annotation. One heatmap shows up to 10 positive markers for every cluster, ordered by cluster and effect size."), uiOutput("scrna_cluster_marker_heatmap_ui")),
@@ -19349,7 +19363,7 @@ server <- function(input, output, session) {
         div(class = "read-source-note",
             tags$strong("Choose where the analysis begins"),
             tags$p("Read a processed object to inspect and continue an existing analysis, or start a new analysis from raw 10x inputs. Heavy processing runs as SLURM jobs and never modifies the source data.")),
-        radioButtons("new_scrna_start_mode", "Starting point", choices = c("Read a processed Seurat or Scanpy object" = "object", "Start a new analysis" = "new"), selected = "new"),
+        radioButtons("new_scrna_start_mode", "Starting point", choices = c("Filtered matrices or FASTQs" = "new", "Seurat (.rds) or Scanpy (.h5ad) object" = "object"), selected = "new"),
         conditionalPanel("input.new_scrna_start_mode == 'object'",
           radioButtons("new_scrna_input_source", "Data location", choices = c("Browse or paste a server path" = "server", "Upload one Seurat/Scanpy object from laptop" = "upload"), selected = "server", inline = TRUE),
           conditionalPanel("input.new_scrna_input_source == 'server'",
@@ -19365,7 +19379,7 @@ server <- function(input, output, session) {
         ),
         conditionalPanel("input.new_scrna_start_mode == 'new'",
               radioButtons("new_scrna_sample_count", "Samples", choices = c("One sample" = "single", "Multiple samples" = "multiple"), selected = "multiple", inline = TRUE),
-              radioButtons("new_scrna_folder_type", "Input data", choices = c("10x gene-expression FASTQs" = "fastq_folder", "Filtered 10x matrix (folder or H5)" = "filtered_10x_matrix"), selected = "fastq_folder", inline = TRUE),
+              radioButtons("new_scrna_folder_type", "Input data", choices = c("Filtered 10x matrix (MEX folder or H5 file)" = "filtered_10x_matrix", "10x gene-expression FASTQs" = "fastq_folder"), selected = "filtered_10x_matrix", inline = TRUE),
               conditionalPanel("input.new_scrna_sample_count == 'multiple'",
                 radioButtons("new_scrna_folder_layout", "Folder layout", choices = c("One folder containing all samples" = "one", "One folder path per sample" = "multiple"), selected = "one", inline = TRUE)
               ),
@@ -19477,7 +19491,7 @@ server <- function(input, output, session) {
 
   output$new_species_ui <- renderUI({
     key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
-    if (identical(key, "scrna") && (!identical(input$new_scrna_start_mode %||% "new", "new") || !identical(input$new_scrna_folder_type %||% "fastq_folder", "fastq_folder"))) return(NULL)
+    if (identical(key, "scrna") && (!identical(input$new_scrna_start_mode %||% "new", "new") || !identical(input$new_scrna_folder_type %||% "filtered_10x_matrix", "fastq_folder"))) return(NULL)
     choices <- c("Mouse" = "mouse", "Human" = "human")
     if (identical(key, "rna")) choices <- c(choices, "Maize" = "maize")
     selected <- isolate(input$new_species) %||% "mouse"
@@ -19487,7 +19501,7 @@ server <- function(input, output, session) {
 
   output$new_genome_version_ui <- renderUI({
     key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
-    if (identical(key, "scrna") && (!identical(input$new_scrna_start_mode %||% "new", "new") || !identical(input$new_scrna_folder_type %||% "fastq_folder", "fastq_folder"))) return(NULL)
+    if (identical(key, "scrna") && (!identical(input$new_scrna_start_mode %||% "new", "new") || !identical(input$new_scrna_folder_type %||% "filtered_10x_matrix", "fastq_folder"))) return(NULL)
     species <- tolower(input$new_species %||% "mouse")
     choices <- if (identical(key, "scrna")) {
       if (identical(species, "human")) c("Human GRCh38 — Cell Ranger 2024-A" = "refdata-gex-GRCh38-2024-A") else c("Mouse GRCm39 — Cell Ranger 2024-A" = "refdata-gex-GRCm39-2024-A")
@@ -22600,7 +22614,7 @@ server <- function(input, output, session) {
     }
     tagList(
       normalization_controls,
-      tags$details(tags$summary("How to adjust normalization"),
+      if (!identical(scrna_ui_engine(), "scanpy")) tags$details(tags$summary("How to adjust normalization"),
         tags$p(class = "muted small-note", "Automatic normalization is the default; use SCTransform when depth varies substantially, otherwise LogNormalize is the simpler choice. For PBMC 3K, LogNormalize is preselected to match the tutorial. UMAP and clustering parameters are set below.")
       )
     )
@@ -22615,34 +22629,39 @@ server <- function(input, output, session) {
       tags$p(class = "muted small-note", "One input sample detected: integration is not applicable. UMAP and clustering will use the PCA representation directly.")
     } else {
       tagList(
-        checkboxInput("scrna_cluster_without_integration", "Run UMAP and clustering without integration", value = isTRUE(input$scrna_cluster_without_integration)),
+        checkboxInput("scrna_correct_batch", "Correct a technical batch effect", value = isTRUE(isolate(input$scrna_correct_batch))),
         conditionalPanel(
-          "!input.scrna_cluster_without_integration",
+          "input.scrna_correct_batch",
           uiOutput("scrna_batch_column_ui"),
-          selectInput("scrna_integration", "Integration method", choices = choices$integration[unname(choices$integration) != "none"], selected = selected_choice(input$scrna_integration, unname(choices$integration[unname(choices$integration) != "none"]), "auto"), selectize = FALSE)
+          selectInput("scrna_integration", "Integration method", choices = choices$integration[unname(choices$integration) != "none"], selected = selected_choice(isolate(input$scrna_integration), unname(choices$integration[unname(choices$integration) != "none"]), "auto"), selectize = FALSE)
         ),
-        tags$p(class = "muted small-note", "Automatic integration treats each input sample as one group by default. Use a broader technical-batch field only when multiple input samples came from the same library or run; never group by biological condition.")
+        tags$p(class = "muted small-note", "Inspect the uncorrected embedding by sample and condition first. Enable correction when a documented technical batch explains unwanted differences. If batch and condition coincide, correction can remove the biological signal.")
       )
     }
     tagList(
       integration_controls,
       tags$h4("UMAP parameters"),
-      radioButtons("scrna_cluster_umap_focus", "Emphasize", choices = c("Local structure (nearby subpopulations)" = "local", "Global structure (broader population relationships)" = "global"), selected = input$scrna_cluster_umap_focus %||% "local", inline = TRUE),
+      radioButtons("scrna_cluster_umap_focus", "Emphasize", choices = c("Local structure (nearby subpopulations)" = "local", "Global structure (broader population relationships)" = "global"), selected = isolate(input$scrna_cluster_umap_focus) %||% "local", inline = TRUE),
       tags$p(class = "muted small-note", if (multiple_inputs) "These settings replace the initial pre-integration values for this final UMAP and clustering run." else "These settings replace the initial UMAP values for this final UMAP and clustering run."),
       fluidRow(
-        column(4, numericInput("scrna_cluster_n_neighbors", "Neighbors", value = input$scrna_cluster_n_neighbors %||% tutorial$n_neighbors %||% 15, min = 2, max = 200, step = 1)),
-        column(4, numericInput("scrna_cluster_umap_min_dist", "Minimum distance", value = input$scrna_cluster_umap_min_dist %||% tutorial$umap_min_dist %||% 0.3, min = 0, max = 2, step = 0.05)),
-        column(4, numericInput("scrna_cluster_n_pcs", "Principal components", value = input$scrna_cluster_n_pcs %||% tutorial$n_pcs %||% 30, min = 5, max = 100, step = 1))
+        column(4, numericInput("scrna_cluster_n_neighbors", "Neighbors", value = isolate(input$scrna_cluster_n_neighbors) %||% tutorial$n_neighbors %||% 15, min = 2, max = 200, step = 1)),
+        column(4, numericInput("scrna_cluster_umap_min_dist", "Minimum distance", value = isolate(input$scrna_cluster_umap_min_dist) %||% tutorial$umap_min_dist %||% 0.3, min = 0, max = 2, step = 0.05)),
+        column(4, numericInput("scrna_cluster_n_pcs", "Principal components", value = isolate(input$scrna_cluster_n_pcs) %||% tutorial$n_pcs %||% 30, min = 5, max = 100, step = 1))
       ),
-      numericInput("scrna_cluster_resolution", "Clustering resolution", value = input$scrna_cluster_resolution %||% tutorial$cluster_resolution %||% 0.6, min = 0.05, max = 5, step = 0.05),
+      numericInput("scrna_cluster_resolution", "Clustering resolution", value = isolate(input$scrna_cluster_resolution) %||% tutorial$cluster_resolution %||% 0.6, min = 0.05, max = 5, step = 0.05),
       tags$p(class = "muted small-note", "Default resolution is 0.6 (PBMC 3K: 0.5). Raise it for more, smaller clusters; lower it for fewer, broader clusters. Review markers and sample composition before choosing a final resolution."),
-      tags$details(tags$summary("Advanced clustering and Harmony settings"),
-        numericInput("scrna_seed", "Random seed", value = input$scrna_seed %||% 1234, min = 1, step = 1),
-        numericInput("scrna_harmony_theta", "Harmony diversity penalty (theta)", value = input$scrna_harmony_theta %||% 2, min = 0, max = 20, step = 0.5),
-        numericInput("scrna_harmony_lambda", "Harmony correction penalty (lambda)", value = input$scrna_harmony_lambda %||% 1, min = 0.001, max = 20, step = 0.25),
-        numericInput("scrna_harmony_max_iter", "Maximum Harmony iterations", value = input$scrna_harmony_max_iter %||% 20, min = 1, max = 100, step = 1),
+      tags$details(tags$summary("Advanced UMAP and integration settings"),
+        selectInput("scrna_umap_metric", "UMAP distance metric", choices = c("euclidean", "cosine", "manhattan", "correlation"),
+          selected = isolate(input$scrna_umap_metric) %||% "euclidean", selectize = FALSE),
+        numericInput("scrna_umap_spread", "UMAP spread", value = isolate(input$scrna_umap_spread) %||% 1, min = 0.1, max = 10, step = 0.1),
+        if (identical(scrna_ui_engine(), "scanpy")) selectInput("scrna_umap_init_pos", "UMAP initialization",
+          choices = c("spectral", "random"), selected = isolate(input$scrna_umap_init_pos) %||% "spectral", selectize = FALSE),
+        numericInput("scrna_seed", "Random seed", value = isolate(input$scrna_seed) %||% 1234, min = 1, step = 1),
+        numericInput("scrna_harmony_theta", "Harmony diversity penalty (theta)", value = isolate(input$scrna_harmony_theta) %||% 2, min = 0, max = 20, step = 0.5),
+        numericInput("scrna_harmony_lambda", "Harmony correction penalty (lambda)", value = isolate(input$scrna_harmony_lambda) %||% 1, min = 0.001, max = 20, step = 0.25),
+        numericInput("scrna_harmony_max_iter", "Maximum Harmony iterations", value = isolate(input$scrna_harmony_max_iter) %||% 20, min = 1, max = 100, step = 1),
         tags$p(class = "muted small-note", "Default seed is 1234; change it only to check stability. Harmony defaults are theta 2, lambda 1, and 20 iterations. Higher theta mixes batches more strongly; higher lambda corrects more conservatively. Increase iterations only if Harmony has not converged. For Scanpy scVI, 400 epochs is the default; more epochs can help difficult fits but takes longer."),
-        if (identical(scrna_ui_engine(), "scanpy")) numericInput("scrna_scvi_max_epochs", "Maximum scVI training epochs", value = input$scrna_scvi_max_epochs %||% 400, min = 10, max = 5000, step = 50) else NULL
+        if (identical(scrna_ui_engine(), "scanpy")) numericInput("scrna_scvi_max_epochs", "Maximum scVI training epochs", value = isolate(input$scrna_scvi_max_epochs) %||% 400, min = 10, max = 5000, step = 50) else NULL
       ),
       uiOutput("scrna_recommendations_ui")
     )
@@ -23049,7 +23068,7 @@ server <- function(input, output, session) {
     if (!is_scrna_project(p)) return(NULL)
     manifest <- scrna_manifest(p)
     metadata <- if (NROW(manifest)) setdiff(names(manifest), c("sample_id", "input_path")) else character(0)
-    choices <- c("Each input sample (recommended default)" = "sample_id", "No integration grouping" = "")
+    choices <- c("Each input sample" = "sample_id", "No integration grouping" = "")
     if (length(metadata)) choices <- c(choices, stats::setNames(metadata, metadata))
     project_key <- as.character(p$id %||% p$name %||% "scrna")
     new_project_view <- !identical(isolate(scrna_batch_default_project()), project_key)
@@ -23072,7 +23091,9 @@ server <- function(input, output, session) {
     batch_values <- if (nzchar(batch_column) && batch_column %in% names(manifest)) unique(trimws(as.character(manifest[[batch_column]]))) else character(0)
     batch_values <- batch_values[nzchar(batch_values)]
     input_kinds <- ifelse(grepl("\\.h5ad$", manifest$input_path, ignore.case = TRUE), "AnnData", ifelse(grepl("\\.rds$", manifest$input_path, ignore.case = TRUE), "Seurat", "10x matrix"))
-    integration_note <- if (length(batch_values) >= 2L) {
+    integration_note <- if (!isTRUE(input$scrna_correct_batch)) {
+      "Batch correction is off. Inspect sample composition and marker expression on the uncorrected UMAP."
+    } else if (length(batch_values) >= 2L) {
       if (identical(engine, "scanpy")) paste0("Use automatic integration (Harmony) for the ", length(batch_values), " values in technical field ‘", batch_column, "’. Choose scVI only when its dedicated runtime is available.") else paste0("Use automatic integration (Harmony) for the ", length(batch_values), " values in technical field ‘", batch_column, "’. Anchor-based RPCA/CCA remain available for smaller datasets.")
     } else {
       "No multi-level technical batch is selected, so keep integration at Automatic/None; do not use biological condition as a batch field."
@@ -23082,7 +23103,7 @@ server <- function(input, output, session) {
       tags$strong("Recommended starting point"),
       tags$p(paste0(NROW(manifest), " input sample", if (NROW(manifest) == 1L) "" else "s", "; ", normalizer)),
       tags$p(integration_note),
-      tags$p("Always compare the integrated and unintegrated views. If condition and integration group are confounded, correction can attenuate real condition-specific states; in that case use a genuine technical-batch field or run without integration.")
+      if (isTRUE(input$scrna_correct_batch)) tags$p("Always compare the integrated and unintegrated views. If condition and integration group are confounded, correction can attenuate real condition-specific states; in that case use a genuine technical-batch field or run without integration.")
     )
   })
 
@@ -23491,7 +23512,7 @@ server <- function(input, output, session) {
     tutorial_umap <- if (pbmc_example) scrna_umap_focus_settings(p, input$scrna_cluster_umap_focus %||% "local") else NULL
     multiple_inputs <- NROW(scrna_manifest(p)) > 1L
     single_biological_sample <- length(scrna_biological_sample_ids(p)) <= 1L
-    integration_choice <- if (!multiple_inputs || isTRUE(input$scrna_cluster_without_integration)) "none" else input$scrna_integration %||% "auto"
+    integration_choice <- if (!multiple_inputs || !isTRUE(input$scrna_correct_batch)) "none" else input$scrna_integration %||% "auto"
     annotation_ui <- isolate(scrna_annotation_ui_state(p))
     annotation_method <- annotation_ui$method %||% input$scrna_annotation_method %||% "markers"
     marker_assignment <- annotation_ui$marker_assignment %||% input$scrna_marker_assignment %||% "automatic"
@@ -24951,7 +24972,7 @@ server <- function(input, output, session) {
   output$scrna_umap_plot_ui <- renderUI({
     progress_refresh()
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
-    files <- scrna_result_file_choices(p, "^0[3-6]_.*\\.png$")
+    files <- scrna_result_file_choices(p, "^0[0-6]_.*umap.*\\.png$")
     if (!length(files)) return(div(class = "empty-box", "UMAP figures have not been created yet."))
     selected <- selected_choice(input$scrna_umap_plot, files, unname(files)[[1]])
     tagList(selectInput("scrna_umap_plot", "Embedding", choices = files, selected = selected, selectize = FALSE), image_or_file_ui(selected, "760px"))
@@ -25259,8 +25280,7 @@ server <- function(input, output, session) {
       # avoid rebuilding its controls at each scheduler-status refresh.
       scrna_embedding_stamp()
       progress_refresh()
-      expected <- scrna_embedding_candidate_paths(p, "integrated")
-      return(div(class = "empty-box", tags$p("Interactive UMAP coordinates are not available yet."), tags$p(class = "muted small-note", paste("Checked:", paste(expected, collapse = " | ")))))
+      return(NULL)
     }
     selected_view <- scrna_selected_embedding_view(p, isolate(input$scrna_embedding_view) %||% "")
     columns <- scrna_embedding_columns(p, selected_view)
@@ -25278,7 +25298,9 @@ server <- function(input, output, session) {
         ),
         column(5,
           checkboxInput("scrna_embedding_legend", "Show legend", value = if (is.null(isolate(input$scrna_embedding_legend))) TRUE else isTRUE(isolate(input$scrna_embedding_legend))),
-          downloadButton("download_scrna_embedding_pdf", "Download publication PDF", class = "btn-default btn-sm"),
+          div(class = "button-row",
+            downloadButton("download_scrna_embedding_png", "PNG", class = "btn-default btn-sm"),
+            downloadButton("download_scrna_embedding_pdf", "PDF", class = "btn-default btn-sm")),
           tags$details(tags$summary("Display"), selectInput("scrna_embedding_display_cells", "Cells rendered", choices = c("Representative 75,000 (faster)" = "75000", "Representative 125,000" = "125000", "All cells" = "all"), selected = selected_choice(isolate(input$scrna_embedding_display_cells), c("75000", "125000", "all"), "75000"), selectize = FALSE), sliderInput("scrna_embedding_point_size", "Point size (auto-adjusted)", min = 1, max = 8, value = isolate(input$scrna_embedding_point_size) %||% 2, step = 0.5), sliderInput("scrna_embedding_opacity", "Opacity", min = 0.1, max = 1, value = isolate(input$scrna_embedding_opacity) %||% 0.72, step = 0.05)))
       ),
       uiOutput("scrna_embedding_filter_ui"),
@@ -25355,7 +25377,10 @@ server <- function(input, output, session) {
   })
   output$scrna_embedding_widget_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
-    if (!PLOTLY_AVAILABLE) return(div(class = "empty-box", "Interactive UMAP support is not installed on this app server yet. The publication-ready UMAP figures are available below."))
+    scrna_embedding_stamp()
+    if (!length(scrna_embedding_view_choices(p))) return(div(class = "empty-box", h3("UMAP"),
+      tags$p("Run input inspection to use a saved embedding, or run Normalize, PCA & UMAP to create one from counts.")))
+    if (!PLOTLY_AVAILABLE) return(div(class = "empty-box", "Open Saved UMAP figures below to view the available plots."))
     plotly::plotlyOutput("scrna_embedding_plot", height = "700px")
   })
   output$scrna_embedding_display_note <- renderUI({
@@ -25460,7 +25485,7 @@ server <- function(input, output, session) {
     point_size <- max(1, min(8, point_size)); opacity <- max(0.1, min(1, opacity))
     display_choice <- input$scrna_embedding_display_cells %||% "75000"
     max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
-    if (!is.finite(max_points) || max_points < 1L) max_points <- 75000L
+    if (is.na(max_points) || max_points < 1L) max_points <- 75000L
     filters <- scrna_active_embedding_filters()
     if (length(filters)) validate(need(length(filters[[1]]), "No metadata values are selected. Select one or more values to display cells."))
     x <- scrna_embedding_table(p, columns = c(color_column, names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
@@ -25530,7 +25555,7 @@ server <- function(input, output, session) {
     if (identical(color_mode, "metadata")) validate(need(nzchar(color_column), "Choose a populated metadata field before downloading a UMAP."))
     display_choice <- input$scrna_embedding_display_cells %||% "75000"
     max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
-    if (!is.finite(max_points) || max_points < 1L) max_points <- 75000L
+    if (is.na(max_points) || max_points < 1L) max_points <- 75000L
     filters <- scrna_active_embedding_filters()
     if (length(filters)) validate(need(length(filters[[1]]), "No metadata values are selected. Select one or more values before downloading the UMAP."))
     x <- scrna_embedding_table(p, columns = c(color_column, names(filters)), max_points = max_points, view = embedding_view, filters = filters)
@@ -25575,14 +25600,19 @@ server <- function(input, output, session) {
     base + ggplot2::geom_point(data = x, ggplot2::aes(color = .data$.color_value), size = point_size, alpha = opacity) +
       ggplot2::scale_color_manual(values = palette, name = color_column)
   })
+  umap_export_name <- function(extension) {
+    color <- if (identical(input$scrna_embedding_color_mode, "marker")) scrna_embedding_selected_gene() else input$scrna_embedding_filter_field
+    paste0("umap__", clean_name(color %||% "metadata"), ".", extension)
+  }
   output$download_scrna_embedding_pdf <- downloadHandler(
-    filename = function() {
-      selected_view <- if (identical(input$scrna_embedding_color_mode %||% "metadata", "marker")) scrna_embedding_selected_gene() %||% "marker" else input$scrna_embedding_filter_field %||% "metadata"
-      paste0("umap__", clean_name(selected_view, "view"), ".pdf")
-    },
-    content = function(file) {
-      ggplot2::ggsave(file, scrna_embedding_publication_plot(), device = grDevices::pdf, width = 8.5, height = 7, units = "in", useDingbats = FALSE)
-    }
+    filename = function() umap_export_name("pdf"),
+    content = function(file) ggplot2::ggsave(file, scrna_embedding_publication_plot(),
+      device = grDevices::pdf, width = 8.5, height = 7, units = "in", useDingbats = FALSE)
+  )
+  output$download_scrna_embedding_png <- downloadHandler(
+    filename = function() umap_export_name("png"),
+    content = function(file) ggplot2::ggsave(file, scrna_embedding_publication_plot(),
+      device = "png", width = 8.5, height = 7, units = "in", dpi = 300, bg = "white")
   )
   if (PLOTLY_AVAILABLE) output$scrna_selected_cells <- render_csl_table({
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())

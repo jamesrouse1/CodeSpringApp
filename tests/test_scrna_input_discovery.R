@@ -21,8 +21,13 @@ local({
   h5 <- file.path(dirname(raw), "filtered_feature_bc_matrix.h5")
   file.create(h5, paste0(raw, ".h5"))
   make_mex(file.path(root, "donor_c"))
+  legacy_folder <- file.path(root, "donor_d", "outs")
+  dir.create(legacy_folder, recursive = TRUE)
+  legacy_h5 <- file.path(legacy_folder, "filtered_gene_bc_matrices_h5.h5")
+  file.create(legacy_h5, file.path(legacy_folder, "raw_gene_bc_matrices_h5.h5"))
+  stopifnot(identical(env$scrna_matrix_input_rows(legacy_h5)$sample_id, "donor_d"))
   rows <- env$validate_scrna_manifest(env$scrna_matrix_input_rows(root))
-  stopifnot(identical(sort(rows$sample_id), c("donor_a", "donor_b", "donor_c")),
+  stopifnot(identical(sort(rows$sample_id), c("donor_a", "donor_b", "donor_c", "donor_d")),
             all(rows$input_type == "filtered_10x_matrix"),
             normalizePath(h5) %in% rows$input_path,
             identical(env$scrna_matrix_input_rows(dirname(dirname(mex)), discover_children = FALSE)$input_path, normalizePath(mex)),
