@@ -24,7 +24,9 @@ scrna_processed_object_info <- function(project) list(path = file.path(root, "co
 scrna_embedding_filter_fields <- function(project) character()
 dir.create(file.path(root, "bin"))
 sbatch <- file.path(root, "bin", "sbatch")
-writeLines(c("#!/bin/sh", 'echo "Submitted batch job 4271"'), sbatch)
+writeLines(c("#!/bin/sh",
+  'for arg do case "$arg" in --time=4320) echo "sbatch: error: QOSMaxWallDurationPerJobLimit" >&2; exit 1;; esac; done',
+  'echo "Submitted batch job 4271"'), sbatch)
 Sys.chmod(sbatch, "0755")
 Sys.setenv(PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = .Platform$path.sep),
            SCENIC_REFERENCE_ROOT = root)
@@ -48,6 +50,8 @@ testServer(function(input, output, session) scenic_server(input, output, session
     read.delim(JOBS_PATH)$step == "SCENIC")
   run <- list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive = FALSE)
   stopifnot(length(run) == 1)
+  stopifnot(!grepl("--time=", tail(read.delim(manifest)$command, 1), fixed = TRUE),
+    !any(grepl("^#SBATCH.*(--time|-t )", readLines("bin/run-scrna-scenic"))))
   # Simulate a previously accepted submission whose manifest write failed.
   unlink(file.path(run, "receipt"))
   stopifnot(identical(scenic_submission_id(p, run, ""), "4271"))
@@ -61,6 +65,14 @@ testServer(function(input, output, session) scenic_server(input, output, session
     length(xml2::xml_find_all(card(), "//li[@class='stopped']")) == 1)
   file.create(file.path(run, "activities.tsv.gz"))
   stopifnot(length(xml2::xml_find_all(card(), "//li[@class='done']")) == 5)
+  session$setInputs(scenic_time_minutes = "4320", submit_scenic = 2L)
+  stopifnot(grepl("Slurm rejected 4320 minutes", output$scenic_receipt, fixed = TRUE))
+  session$setInputs(scenic_time_minutes = "240", submit_scenic = 3L)
+  stopifnot(grepl("Job ID: 4271", output$scenic_receipt, fixed = TRUE),
+    grepl("--time=240", tail(read.delim(manifest)$command, 1), fixed = TRUE))
+  session$setInputs(scenic_time_minutes = "-1", submit_scenic = 4L)
+  stopifnot(grepl("positive whole number", output$scenic_receipt, fixed = TRUE),
+    length(list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive = FALSE)) == 3L)
 })
 unlink(root, recursive = TRUE)
 cat("SCENIC submission, recovery, and progress checks passed.\n")

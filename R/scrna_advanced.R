@@ -152,6 +152,7 @@ scenic_controls <- function() {
       textInput("scenic_tf", "Transcription factor list"),
       textInput("scenic_db", "Species-matched Feather v2 ranking database"),
       textInput("scenic_motifs", "Matching motif annotations")),
+    textInput("scenic_time_minutes", "Job time limit in minutes (optional)", placeholder = "Use the partition default"),
     actionButton("submit_scenic", "Submit SCENIC job"), textOutput("scenic_receipt"),
     uiOutput("scenic_run_progress"), uiOutput("scenic_results"))
 }
@@ -165,6 +166,10 @@ scenic_server <- function(input, output, session, current_project) {
       object <- scrna_processed_object_info(p)
       if (is.null(object)) stop("Complete input inspection or preprocessing to create a processed object.")
       profile <- input$scenic_profile %||% ""
+      minutes <- trimws(input$scenic_time_minutes %||% "")
+      if (nzchar(minutes) && (!grepl("^[1-9][0-9]*$", minutes) || is.na(suppressWarnings(as.integer(minutes)))))
+        stop("Enter a positive whole number of minutes or leave the time limit blank.")
+      time_option <- if (nzchar(minutes)) paste0("--time=", minutes) else character()
       refs <- scenic_job_references(profile, input)
       parent <- file.path(scrna_output_dir(p), "scenic")
       dir.create(parent, recursive = TRUE, showWarnings = FALSE)
@@ -175,12 +180,18 @@ scenic_server <- function(input, output, session, current_project) {
       ans <- tryCatch(submit_sbatch(p, "SCENIC", file.path(APP_ROOT, "bin", "run-scrna-scenic"),
         c(object$path, refs[1:3], run, file.path(APP_ROOT, "bin", "scenic-loom.py"),
           file.path(R.home("bin"), "Rscript"), profile, refs[-(1:3)]),
-        "scenic", sample = basename(run), target = file.path(run, "activities.tsv.gz"), reference = reference, quote_argv = TRUE),
+        "scenic", sample = basename(run), target = file.path(run, "activities.tsv.gz"), reference = reference,
+        sbatch_options = time_option, quote_argv = TRUE),
         error = function(e) {
           job <- scenic_submission_id(p, run, "")
           if (nzchar(job)) return(paste0("Job ID: ", job, "\nSlurm accepted the job. Job history update failed: ", conditionMessage(e)))
           paste("Submission unconfirmed.", conditionMessage(e))
         })
+      if (startsWith(ans, "ERROR:") && grepl("QOSMaxWallDurationPerJobLimit", ans, fixed = TRUE)) {
+        limit <- if (nzchar(minutes)) paste(minutes, "minutes") else "the default time limit"
+        ans <- paste0("ERROR: Slurm rejected ", limit, " for this account on cpuq. ",
+          "Enter a shorter job time limit in minutes and resubmit. No job was created.")
+      }
       writeLines(ans, file.path(run, "receipt"))
       if (startsWith(ans, "Submitted") && nzchar(parse_sbatch_job_id(ans)))
         paste("Submitted · Job ID:", parse_sbatch_job_id(ans)) else ans

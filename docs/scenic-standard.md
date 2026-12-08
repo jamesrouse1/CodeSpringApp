@@ -31,7 +31,7 @@ Use a QC-filtered cell population, raw RNA counts, and species-matched gene symb
 "$ref/bin/scenic-standard" run mouse /path/to/object.h5ad /path/to/project/scenic-run-01
 ```
 
-The submission prints the Slurm job ID. The default request is 20 CPUs and 128 GB for up to 72 hours on cpuq. In the output directory, `stage` shows progress and `slurm-<jobid>.log` contains job output. If submission or execution fails, inspect the error and use a new output directory for the next attempt.
+The submission prints the Slurm job ID. The default request is 20 CPUs and 128 GB on cpuq, using the partition’s default time limit. To request a specific duration allowed by your account, use the optional job time limit in the app or append `--time-minutes 240` to the command above for four hours. In the output directory, `stage` shows progress and `slurm-<jobid>.log` contains job output. If submission or execution fails, inspect the error and use a new output directory for the next attempt.
 
 | Stage | Settings | Output |
 | --- | --- | --- |
