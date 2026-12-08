@@ -563,6 +563,7 @@ if (!file.exists(SAREK_CLINVAR_HELPERS)) stop("Sarek ClinVar helpers are missing
 if (!file.exists(SAREK_MANIFEST_SHINY)) stop("Sarek Shiny module is missing: ", SAREK_MANIFEST_SHINY)
 if (!file.exists(CUTRUN_NFCORE_HELPERS)) stop("CUT&RUN nf-core helpers are missing: ", CUTRUN_NFCORE_HELPERS)
 source(file.path(APP_ROOT, "R", "scrna_umap.R"), local = TRUE)
+source(file.path(APP_ROOT, "R", "scrna_advanced.R"), local = TRUE)
 source(SAREK_MANIFEST_HELPERS, local = FALSE)
 source(SAREK_BAM_INSPECTOR_HELPERS, local = FALSE)
 source(SAREK_NEXTFLOW_INPUT_HELPERS, local = FALSE)
@@ -5885,8 +5886,8 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
     source_details <- c(
       if (NROW(detected)) "Source object state detected" else "Inspect the source object on HPC",
       if (existing_processed_ready) "Existing processed embedding retained; reconstruction is optional" else if (NROW(detected)) "QC can be rerun from raw counts for a reproducible checkpoint" else "",
-      if (detected_any("pca_detected")) "PCA detected in the source object; CodeSpring will create its own checkpoint" else "",
-      if (detected_any("umap_detected") || detected_any("clusters_detected")) "UMAP/clusters detected in the source object; CodeSpring will create its own checkpoint" else "",
+      if (detected_any("pca_detected")) "PCA available from the input object" else "",
+      if (detected_any("umap_detected") || detected_any("clusters_detected")) "Embedding or clusters available from the input object" else "",
       if ("annotation_columns_detected" %in% names(detected) && any(nzchar(trimws(as.character(detected$annotation_columns_detected))), na.rm = TRUE)) "Existing annotation field detected and available for retention" else ""
     )
     status_one <- function(step, marker_path) {
@@ -5896,7 +5897,6 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
         }, logical(1)))
       } else file.exists(marker_path) ||
         (existing_processed_ready && identical(step, "Normalize, PCA & UMAP")) ||
-        (existing_processed_ready && identical(step, "Annotate & markers") && "annotation_columns_detected" %in% names(detected) && any(nzchar(trimws(as.character(detected$annotation_columns_detected))))) ||
         (identical(step, "Annotate & markers") && file.exists(file.path(out_dir, "_COMPLETE")))
       hit <- if (NROW(jobs) && all(c("step", "slurm_state") %in% names(jobs))) jobs[canonical_job_step(jobs$step) == canonical_job_step(step), , drop = FALSE] else data.frame()
       if (NROW(hit)) {
@@ -13786,10 +13786,17 @@ scrna_detected_input_state <- function(project) {
   detected_flag <- function(column) {
     column %in% names(detected) && any(tolower(trimws(as.character(detected[[column]]))) %in% c("true", "t", "yes", "y", "1"), na.rm = TRUE)
   }
+  present <- function(field) {
+    if (!field %in% names(detected)) return(FALSE)
+    values <- tolower(trimws(as.character(detected[[field]])))
+    any(!is.na(values) & !values %in% c("", "none", "false", "na"))
+  }
   annotations <- if ("annotation_columns_detected" %in% names(detected)) unique(trimws(as.character(detected$annotation_columns_detected))) else character(0)
-  annotations <- annotations[nzchar(annotations)]
+  annotations <- annotations[!is.na(annotations) & nzchar(annotations)]
   list(
     inspected = NROW(detected) > 0L,
+    counts = present("rna_count_layers_detected"),
+    normalized = present("rna_normalized_layers_detected") || detected_flag("sct_detected"),
     pca = detected_flag("pca_detected"),
     umap = detected_flag("umap_detected"),
     clusters = detected_flag("clusters_detected"),
@@ -15524,7 +15531,12 @@ run_step_meta <- function(project = NULL) {
 pipeline_stepper_ui <- function(project, status = NULL) {
   if (is.null(status) || !NROW(status)) status <- project_status(project)
   meta <- run_step_meta(project)
-  div(class = "pipeline-stepper", lapply(seq_len(NROW(meta)), function(i) {
+  imported <- is_scrna_project(project) && scrna_source_is_processed_object(project)
+  if (imported) {
+    done <- status$step[status$status == "Complete"]
+    meta <- meta[order(!meta$step %in% done), , drop = FALSE]
+  }
+  cards <- lapply(seq_len(NROW(meta)), function(i) {
     hit <- match(meta$step[i], status$step)
     st <- status$status[hit] %||% "Not started"
     mode <- status$input[hit] %||% ""
@@ -15538,13 +15550,21 @@ pipeline_stepper_ui <- function(project, status = NULL) {
         title = paste("Open", meta$step[i], "progress"),
         onclick = sprintf("window.cslOpenPipelineStep && window.cslOpenPipelineStep(%s);", jsonlite::toJSON(panel_id, auto_unbox = TRUE)),
         onkeydown = sprintf("if(event.key==='Enter'||event.key===' '){event.preventDefault();window.cslOpenPipelineStep && window.cslOpenPipelineStep(%s);}", jsonlite::toJSON(panel_id, auto_unbox = TRUE)),
-        div(class = "step-index", meta$order[i]),
+        div(class = "step-index", if (imported && identical(st, "Complete")) icon("check") else meta$order[i]),
         div(class = "step-main",
             tags$strong(meta$step[i]),
             tags$span(status_label(st)),
             if (nzchar(detail)) tags$em(detail) else if (nzchar(mode)) tags$em(mode) else NULL)
     )
-  }))
+  })
+  if (imported && scrna_existing_processed_ready(project)) {
+    pending <- status$step[status$status == "Not started"]
+    optional <- meta$step %in% pending
+    return(tagList(div(class = "pipeline-stepper", cards[!optional]),
+      if (any(optional)) tags$details(class = "scrna-control-section", tags$summary("Optional analysis and reprocessing steps"),
+        div(class = "pipeline-stepper", cards[optional]))))
+  }
+  div(class = "pipeline-stepper", cards)
 }
 
 tool_panel <- function(step, status, description, controls, button_id, button_label, progress_df = data.frame(), status_step = step, show_sample_progress = TRUE, show_job_actions = TRUE, button_ui = NULL) {
@@ -17796,7 +17816,7 @@ ui <- fluidPage(
                  verbatimTextOutput("run_output")),
         tabPanel("Progress", icon = icon("bars-progress"), br(),
                  div(class = "progress-header-row",
-                     div(h2(class = "workspace-page-title", "Pipeline progress"), tags$p(class = "muted", "Steps are shown in workflow order. The sample matrix below updates as outputs appear.")),
+                     div(h2(class = "workspace-page-title", "Pipeline progress"), tags$p(class = "muted", "The sample matrix updates as outputs appear.")),
                      actionButton("refresh_progress", "Refresh now", class = "btn-primary")
                  ),
                  textOutput("progress_updated"),
@@ -21803,10 +21823,8 @@ server <- function(input, output, session) {
       )
     }
 
-    pipeline_stepper_ui(
-      p,
-      progress_status()
-    )
+    tagList(if (is_scrna_project(p)) scrna_import_badges(p), pipeline_stepper_ui(p, progress_status()),
+      if (is_scrna_project(p)) uiOutput("scenic_progress"))
   })
 
   output$sample_progress_matrix_ui <- renderUI({
@@ -21942,13 +21960,13 @@ server <- function(input, output, session) {
       processed_source <- scrna_source_is_processed_object(p)
       existing_state <- scrna_detected_input_state(p)
       reuse_existing <- scrna_existing_processed_ready(p)
-      show_rebuild <- isTRUE(isolate(input$scrna_show_rebuild_steps))
+      show_rebuild <- isTRUE(input$scrna_show_rebuild_steps)
       return(div(class = "run-grid scrna-run-grid",
+        if (processed_source) scrna_import_badges(p),
         uiOutput("scrna_scanpy_runtime_ui"),
         if (processed_source && existing_state$inspected) div(class = "read-source-note",
           tags$strong(if (reuse_existing) "Processed object detected" else "Object inspection complete"),
           tags$p(if (reuse_existing) "The existing UMAP and clusters are retained in the project. Continue with annotation, scoring, differential expression, or pathway analysis; reconstruction steps are hidden unless requested." else "The object state was recorded. Required continuation steps remain visible because a complete reusable UMAP and cluster assignment were not both detected."),
-          if (length(existing_state$annotations)) tags$p(class = "muted small-note", paste("Detected annotation metadata:", paste(existing_state$annotations, collapse = "; "))) else NULL,
           if (reuse_existing) checkboxInput("scrna_show_rebuild_steps", "Show optional QC, normalization, and reclustering controls", value = show_rebuild) else NULL
         ) else NULL,
         if (has_fastq_inputs || !reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("filter"), "Input and quality control") else NULL,
@@ -21958,11 +21976,13 @@ server <- function(input, output, session) {
         if (!reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("braille"), "Embedding and clustering") else NULL,
         if (!reuse_existing || show_rebuild) tool_panel("PCA preview", status, "Generate an elbow plot to guide your choice of principal components.", tagList(tags$p(class = "muted small-note", "The preview calculates up to 50 PCs with the selected normalization. It does not create a final UMAP, clustering, or processed object."), uiOutput("scrna_pca_output_ui")), "run_scrna_pca_preview", "Create PCA elbow plot", show_sample_progress = FALSE) else NULL,
         if (!reuse_existing || show_rebuild) tool_panel("Normalize, PCA & UMAP", status, "Set normalization, components, batch correction, and clustering parameters.", tagList(uiOutput("scrna_pca_elbow_compact_ui"), uiOutput("scrna_preprocess_settings_ui"), uiOutput("scrna_cluster_settings_ui"), uiOutput("scrna_preintegration_umap_ui"), uiOutput("scrna_umap_output_ui")), "run_scrna_cluster", "Run normalization, PCA & UMAP", show_sample_progress = FALSE) else NULL,
-        h3(class = "scrna-stage-heading", icon("tags"), "Cell identity and comparisons"),
+        h3(class = "scrna-stage-heading", icon("tags"), if (reuse_existing) "Optional downstream analyses" else "Cell identity and comparisons"),
         tool_panel("Annotate & markers", status, "Label cell populations and save the annotations with the processed object.", uiOutput("scrna_annotation_settings_ui"), "run_scrna_annotate", "Run annotation", show_sample_progress = FALSE, button_ui = uiOutput("scrna_annotation_run_button_ui")),
         tool_panel("Signature scoring", status, "Score gene sets and add a per-cell score to the processed object.", tagList(uiOutput("scrna_signature_settings_ui"), uiOutput("scrna_run_signature_umap_ui")), "run_scrna_score", "Run signature scoring", show_sample_progress = FALSE),
         tool_panel("Differential expression", status, "Use pseudobulk DESeq2 for independent biological replicates, or cell-level Wilcoxon for populations within one sample.", uiOutput("scrna_differential_settings_ui"), "run_scrna_differential", "Run differential expression", show_sample_progress = FALSE),
-        tool_panel("Pathway analysis", status, "Run ranked fgsea on a completed differential-expression comparison.", uiOutput("scrna_pathway_settings_ui"), "run_scrna_pathway", "Run pathway analysis", show_sample_progress = FALSE)
+        tool_panel("Pathway analysis", status, "Run ranked fgsea on a completed differential-expression comparison.", uiOutput("scrna_pathway_settings_ui"), "run_scrna_pathway", "Run pathway analysis", show_sample_progress = FALSE),
+        selectInput("scrna_advanced", "Advanced analysis", choices = c("Choose an analysis" = "", "SCENIC regulon activity" = "scenic"), selected = isolate(input$scrna_advanced) %||% ""),
+        conditionalPanel("input.scrna_advanced == 'scenic'", scenic_controls())
       ))
     }
     if (is_chip_project(p)) {
@@ -25330,9 +25350,10 @@ server <- function(input, output, session) {
     tagList(
       if (length(embedding_views) > 1L) selectInput("scrna_embedding_view", "Embedding", choices = embedding_views, selected = selected_view, selectize = FALSE),
       div(class = "scrna-color-switch",
-        radioButtons("scrna_embedding_color_mode", "Color by", choices = c("Metadata" = "metadata", "Gene expression" = "marker"),
+        radioButtons("scrna_embedding_color_mode", "Color by", choices = c("Metadata" = "metadata", "Score" = "score", "Gene expression" = "marker"),
           selected = isolate(input$scrna_embedding_color_mode) %||% "metadata", inline = TRUE)),
       conditionalPanel("input.scrna_embedding_color_mode == 'marker'", uiOutput("scrna_embedding_marker_gene_ui")),
+      conditionalPanel("input.scrna_embedding_color_mode == 'score'", uiOutput("scrna_score_ui")),
       uiOutput("scrna_embedding_filter_ui"),
       tags$details(class = "scrna-control-section", tags$summary("Display settings"),
         checkboxInput("scrna_embedding_legend", "Show legend", value = isolate(input$scrna_embedding_legend) %||% TRUE),
@@ -25356,11 +25377,11 @@ server <- function(input, output, session) {
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     fields <- scrna_embedding_filter_fields(p, embedding_view)
-    if (!length(fields)) return(tags$p(class = "muted small-note", "All cells share one metadata color until group annotations are available."))
+    if (!length(fields)) return(tags$p(class = "muted small-note", "No categorical metadata field is available for filtering."))
     field_choices <- stats::setNames(fields, gsub("_", " ", fields, fixed = TRUE))
     field <- selected_choice(isolate(input$scrna_embedding_filter_field), field_choices, fields[[1]])
     div(class = "scrna-cell-filter",
-      selectInput("scrna_embedding_filter_field", "Metadata column", choices = field_choices, selected = field, selectize = FALSE),
+      selectInput("scrna_embedding_filter_field", if (identical(input$scrna_embedding_color_mode, "metadata")) "Color and filter by" else "Filter cells by", choices = field_choices, selected = field, selectize = FALSE),
       uiOutput("scrna_embedding_filter_values_ui"))
   })
   scrna_filter_choices <- reactive({
@@ -25495,6 +25516,18 @@ server <- function(input, output, session) {
             tags$p(class = "muted small-note", "The table shows up to 2,000 exact selections. Download the full metadata table for complete export."),
             table_output("scrna_selected_cells"))
   })
+  scenic_server(input, output, session, current_project)
+  output$scrna_score_ui <- renderUI({
+    req(identical(input$scrna_embedding_color_mode, "score"))
+    scrna_embedding_stamp()
+    fields <- scrna_numeric_fields(current_project(), input$scrna_embedding_view %||% "integrated")
+    if (!length(fields)) return(tags$p("No numeric cell metadata are available."))
+    selectInput("scrna_map_score", "Signature score or numeric metadata", choices = fields, selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
+  })
+  map_field <- reactive({
+    if (identical(input$scrna_embedding_color_mode, "score")) return(req(input$scrna_map_score))
+    input$scrna_embedding_filter_field %||% ""
+  })
   scrna_map_data <- reactive({
     p <- current_project(); req(is_scrna_project(p))
     scrna_embedding_stamp()
@@ -25504,7 +25537,7 @@ server <- function(input, output, session) {
     max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
     if (is.na(max_points) || max_points < 1L) max_points <- 75000L
     filters <- scrna_active_embedding_filters()
-    scrna_embedding_table(p, columns = c(names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
+    scrna_embedding_table(p, columns = c(map_field(), names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
   })
   output$scrna_map_context <- renderText({
     p <- current_project(); req(is_scrna_project(p))
@@ -25527,7 +25560,7 @@ server <- function(input, output, session) {
     embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     validate(need(nzchar(embedding_view), "Interactive UMAP coordinates are not available yet."))
     color_mode <- input$scrna_embedding_color_mode %||% "metadata"
-    color_column <- if (identical(color_mode, "metadata")) trimws(as.character(input$scrna_embedding_filter_field %||% "")) else ""
+    color_column <- if (identical(color_mode, "marker")) "" else map_field()
     point_size <- suppressWarnings(as.numeric(input$scrna_embedding_point_size %||% 2))
     opacity <- suppressWarnings(as.numeric(input$scrna_embedding_opacity %||% 0.72))
     if (!is.finite(point_size)) point_size <- 2
@@ -25608,9 +25641,9 @@ server <- function(input, output, session) {
     marker <- identical(input$scrna_embedding_color_mode, "marker")
     gene <- if (marker) scrna_embedding_selected_gene() else ""
     if (marker) validate(need(nzchar(gene), "Choose a marker gene before exporting."))
-    field <- if (marker) "" else input$scrna_embedding_filter_field %||% ""
+    field <- if (marker) "" else map_field()
     list(view = view, field = field, gene = gene, filters = scrna_active_embedding_filters(),
-      discrete = field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
+      discrete = !identical(input$scrna_embedding_color_mode, "score") && field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
       point_size = input$scrna_embedding_point_size %||% 2, opacity = input$scrna_embedding_opacity %||% 0.72,
       legend = isTRUE(input$scrna_embedding_legend %||% TRUE),
       ranges = if (identical(input$scrna_embedding_coordinate_mode %||% "global", "global"))
@@ -25742,7 +25775,7 @@ server <- function(input, output, session) {
       })
   })
   umap_export_name <- function(extension) {
-    color <- if (identical(input$scrna_embedding_color_mode, "marker")) scrna_embedding_selected_gene() else input$scrna_embedding_filter_field
+    color <- if (identical(input$scrna_embedding_color_mode, "marker")) scrna_embedding_selected_gene() else map_field()
     paste0("umap__", clean_name(color %||% "metadata"), ".", extension)
   }
   output$download_scrna_embedding_pdf <- downloadHandler(

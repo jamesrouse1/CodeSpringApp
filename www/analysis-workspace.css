@@ -476,3 +476,5 @@ body > .container-fluid > .row:has(
 .scrna-metadata-tools .form-group { margin: 0; }
 .scrna-export-panel { border-top: 1px solid var(--sc-line); margin-top: 14px; padding-top: 14px; }
 .scrna-export-panel #scrna_export_history:not(:empty) { border-top: 1px solid var(--sc-line); margin-top: 14px; padding-top: 14px; }
+.scrna-import-badges {display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
+.scrna-import-badges span {border-radius:.45rem;background:#e4f4ec;color:#19583c;padding:.35rem .65rem;font-weight:600}

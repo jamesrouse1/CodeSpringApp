@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#SBATCH --cpus-per-task=20
+#SBATCH --mem=128G
+#SBATCH --time=3-00:00:00
+#SBATCH --partition=cpuq
+set -eo pipefail
+object=$1
+tf=$2
+rankings=$3
+motifs=$4
+run=$5
+helper=$6
+rscript=$7
+profile=$8
+cd "$run"
+trap 'echo "SCENIC stopped during $(cat stage). See Logs for the job output." > failed' ERR
+echo "Preparing counts" > stage
+source "${CSL_SCENIC_CONDA_SH:-/grid/it/data/elzar/easybuild/software/Anaconda3/2024.02-1/etc/profile.d/conda.sh}"
+conda activate "${CSL_SCENIC_ENV:-scenic_env}"
+if [[ "$object" == *.rds ]]; then
+  "$rscript" --vanilla - "$object" <<'RS'
+suppressPackageStartupMessages(library(Seurat))
+object <- readRDS(commandArgs(TRUE)[1])
+rna <- object[["RNA"]]
+counts <- if (inherits(rna, "Assay5")) LayerData(JoinLayers(rna), layer = "counts") else GetAssayData(rna, slot = "counts")
+stopifnot(nrow(counts) > 0, ncol(counts) > 0)
+Matrix::writeMM(counts, "counts.mtx")
+writeLines(rownames(counts), "genes")
+writeLines(colnames(counts), "cells")
+RS
+  object=.
+fi
+python "$helper" prepare "$object" expression.loom "$profile" "$tf"
+threads=${SLURM_CPUS_PER_TASK:-20}
+echo "GRNBoost2" > stage
+pyscenic grn expression.loom "$tf" -o adjacencies.tsv --method grnboost2 --seed 777 --num_workers "$threads"
+echo "cisTarget" > stage
+pyscenic ctx adjacencies.tsv "$rankings" --annotations_fname "$motifs" --expression_mtx_fname expression.loom --output regulons.csv --all_modules --rank_threshold 7500 --auc_threshold 0.03 --nes_threshold 2.5 --min_genes 10 --mask_dropouts --num_workers "$threads"
+echo "AUCell" > stage
+pyscenic aucell expression.loom regulons.csv --output activities.csv --seed 777 --num_workers 10
+python "$helper" activities activities.csv activities.partial.gz
+mv activities.partial.gz activities.tsv.gz
+echo "Complete" > stage

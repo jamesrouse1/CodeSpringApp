@@ -1,0 +1,63 @@
+"""Exchange raw counts and per-cell regulon activities with pySCENIC."""
+import sys
+from pathlib import Path
+
+import h5py
+import loompy
+import numpy as np
+from scipy import sparse, io
+
+
+def strings(dataset):
+    return dataset.asstr()[:]
+
+
+def prepare(source, dest, profile=None, tf=None):
+    with h5py.File(source) if source.is_file() else sparse_input(source) as data:
+        if source.is_file():
+            genes = strings(data["var"][data["var"].attrs["_index"]])
+            if str(profile) == "human" and "genome" in data["var"]:
+                genome = data["var/genome"]
+                labels = strings(genome["categories"] if isinstance(genome, h5py.Group) else genome)
+                if any(token in str(label).lower() for label in set(labels) for token in ("mm10", "mm39", "grcm", "mouse")):
+                    raise ValueError("Mouse genome detected. Select custom mouse SCENIC references.")
+            cells = strings(data["obs"][data["obs"].attrs["_index"]])
+            matrix = data["layers/counts"]
+            if isinstance(matrix, h5py.Group):
+                kind = matrix.attrs["encoding-type"]
+                reader = {"csr_matrix": sparse.csr_matrix, "csc_matrix": sparse.csc_matrix}[kind]
+                matrix = reader(tuple(matrix[k][:] for k in ("data", "indices", "indptr")),
+                                shape=tuple(matrix.attrs["shape"])).tocsr()
+        else:
+            matrix, genes, cells = data
+        if tf and not set(tf.read_text().splitlines()).intersection(genes):
+            raise ValueError("No transcription factor names match the input gene identifiers.")
+        if len(set(genes)) != len(genes) or len(set(cells)) != len(cells):
+            raise ValueError("SCENIC requires unique gene and cell identifiers.")
+        with loompy.new(str(dest)) as loom:
+            for i in range(0, len(cells), 256):
+                block = matrix[i:i + 256].T
+                loom.add_columns(block.toarray() if sparse.issparse(block) else block, {"CellID": cells[i:i + 256]}, row_attrs={"Gene": genes})
+
+
+def sparse_input(folder):
+    from contextlib import nullcontext
+    names = lambda file: np.asarray((folder / file).read_text().splitlines())
+    return nullcontext((io.mmread(folder / "counts.mtx").T.tocsr(), names("genes"), names("cells")))
+
+
+def activities(source, dest):
+    import csv
+    import gzip
+    with source.open(newline="") as inp, gzip.open(dest, "wt") as out:
+        reader = csv.reader(inp)
+        header = next(reader)
+        if len(header) < 2:
+            raise ValueError("AUCell returned no regulons.")
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(["cell", *header[1:]])
+        writer.writerows(reader)
+
+
+if __name__ == "__main__":
+    {"prepare": prepare, "activities": activities}[sys.argv[1]](*map(Path, sys.argv[2:]))
