@@ -16087,7 +16087,24 @@ scrna_embedding_publication_point_size <- function(n_cells, requested = 2) {
   max(0.12, min(1.5, interactive_size * 0.25))
 }
 
-scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, point_size, opacity = 0.72, show_legend = TRUE) {
+scrna_figure_theme <- function() {
+  ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(
+      text = ggplot2::element_text(colour = "#193545"),
+      plot.title = ggplot2::element_text(face = "bold", size = 16),
+      plot.subtitle = ggplot2::element_text(colour = "#4D6570", size = 11, margin = ggplot2::margin(t = 3, b = 10)),
+      axis.title = ggplot2::element_text(size = 11),
+      axis.text = ggplot2::element_text(colour = "#425966"),
+      panel.grid.minor = ggplot2::element_blank(),
+      panel.grid.major = ggplot2::element_line(colour = "#E8EEEF", linewidth = 0.3),
+      plot.background = ggplot2::element_rect(fill = "white", colour = NA),
+      plot.margin = ggplot2::margin(12, 16, 12, 12),
+      legend.title = ggplot2::element_text(face = "bold", size = 10),
+      legend.key.height = grid::unit(0.45, "cm")
+    )
+}
+
+scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, point_size, opacity = 0.72, show_legend = TRUE, ranges = list(x = NULL, y = NULL)) {
   x$.color_value <- suppressWarnings(as.numeric(values))
   x <- x[is.finite(x$.color_value), , drop = FALSE]
   if (!NROW(x)) return(NULL)
@@ -16096,17 +16113,11 @@ scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, po
   x <- x[order(x$.color_value), , drop = FALSE]
   ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2, color = .data$.color_value)) +
     ggplot2::geom_point(size = point_size, alpha = opacity, stroke = 0) +
-    ggplot2::scale_color_viridis_c(name = legend_title, option = "C") +
-    ggplot2::coord_equal() +
+    ggplot2::scale_colour_gradientn(name = legend_title, colours = scrna_expression_palette()) +
+    ggplot2::coord_fixed(xlim = ranges$x, ylim = ranges$y) +
     ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
-    ggplot2::theme_classic(base_size = 13) +
-    ggplot2::theme(
-      plot.title = ggplot2::element_text(face = "bold", hjust = 0),
-      axis.title = ggplot2::element_text(face = "bold"),
-      legend.position = if (isTRUE(show_legend)) "right" else "none",
-      legend.title = ggplot2::element_text(face = "bold"),
-      legend.key.height = grid::unit(0.42, "cm")
-    )
+    scrna_figure_theme() +
+    ggplot2::theme(legend.position = if (isTRUE(show_legend)) "right" else "none")
 }
 
 scrna_embedding_filter_fields <- function(project, view = "integrated") {
@@ -16503,7 +16514,7 @@ scrna_discrete_palette <- function(n) {
   # distinct, while the jpplot gradient is reserved for numeric values.
   colors <- c(
     "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#6A3D9A",
-    "#56B4E9", "#B15928", "#E31A1C", "#1B9E77", "#7570B3", "#E7298A",
+    "#56B4E9", "#805433", "#AC384C", "#435466", "#7570B3", "#E7298A",
     "#66A61E", "#A6761D", "#1F78B4", "#FF7F00", "#33A02C", "#984EA3",
     "#A65628", "#F781BF", "#17BECF", "#BCBD22", "#8C564B", "#4D4D4D"
   )
@@ -16512,6 +16523,13 @@ scrna_discrete_palette <- function(n) {
     colors <- c(colors, extra)
   }
   colors[seq_len(n)]
+}
+
+# Derive colors from the complete metadata field so filtering a population
+# cannot change the meaning of the remaining colors in the map or export.
+scrna_group_colors <- function(displayed, choices) {
+  groups <- sort(unique(c(as.character(displayed), unname(choices))))
+  stats::setNames(scrna_discrete_palette(length(groups)), groups)
 }
 
 scrna_violin_upper_limit <- function(values, groups, percentile = 0.98) {
@@ -16538,26 +16556,55 @@ scrna_expression_colorscale <- function() {
   lapply(seq_along(colors), function(i) list((i - 1) / (length(colors) - 1), colors[[i]]))
 }
 
-scrna_results_explorer_ui <- function() {
-  div(class = "native-results-host cutrun-results-host scrna-results-host", div(class = "app-shell cutrun-results-shell",
-    results_explorer_hero("Single-cell RNA-seq Results Explorer"),
-    div(class = "main-tabs", tabsetPanel(
-      id = "scrna_results_tabs",
-      tabPanel("Interactive UMAP",
-        div(class = "scrna-plot-workspace",
-          div(class = "scrna-plot-canvas", uiOutput("scrna_embedding_widget_ui")),
-          div(class = "scrna-plot-controls", h3("UMAP settings"), uiOutput("scrna_embedding_controls_ui"))),
-        uiOutput("scrna_selected_cells_ui"),
-        tags$details(tags$summary("Saved UMAP figures"), uiOutput("scrna_umap_plot_ui")),
-        uiOutput("scrna_processed_object_download_ui")),
-      tabPanel("Violins", br(), h3("Expression Violins"), tags$p(class = "muted", "Compare normalized gene expression or stored signature scores across clusters, cell types, or other categorical metadata."), uiOutput("scrna_violin_controls_ui"), uiOutput("scrna_violin_status_ui"), plotOutput("scrna_expression_violin", height = "680px"), downloadButton("download_scrna_expression_violin", "Download current violin", class = "btn-default")),
-      tabPanel("Marker panels", br(), h3("Marker-list panels"), tags$p(class = "muted", "Use these to assess annotation evidence. Dot size is the fraction of cells expressing a marker and color is relative mean normalized expression within that marker. Heatmaps show the same expression summary without the prevalence encoding. Markers remain grouped by their supplied cell-type program."), uiOutput("scrna_marker_panel_ui")),
-      tabPanel("Cluster markers", br(), h3("Top cluster-marker heatmap"), tags$p(class = "muted", "Created only when ‘Also calculate marker genes for every cluster’ was selected during annotation. One heatmap shows up to 10 positive markers for every cluster, ordered by cluster and effect size."), uiOutput("scrna_cluster_marker_heatmap_ui")),
-      tabPanel("Differential expression", br(), h3("Differential expression"), tags$p(class = "muted", "Inspect completed comparisons only. Use pseudobulk DESeq2 for replicated projects and cell-level Wilcoxon for comparisons within a single sample."), uiOutput("scrna_de_result_controls_ui"), uiOutput("scrna_de_result_plots_ui"), table_output("scrna_de_result_table"), br(), tags$details(tags$summary("Completed comparison manifest"), table_output("scrna_de_manifest"))),
-      tabPanel("Pathway analysis", br(), h3("Ranked pathway analysis"), tags$p(class = "muted", "Inspect completed fgsea results, ranked from the matching differential-expression comparison."), uiOutput("scrna_pathway_result_controls_ui"), uiOutput("scrna_pathway_result_plot_ui"), br(), table_output("scrna_pathway_result_table")),
-      tabPanel("QC", br(), h3("Quality Control"), uiOutput("scrna_qc_plot_ui"), br(), h4("QC summary by sample"), table_output("scrna_qc_summary"), br(), h4("Doublet calls by capture"), table_output("scrna_doublet_summary"), br(), tags$details(tags$summary("Individual doublet calls"), table_output("scrna_doublet_calls")))
-    ))
-  ))
+scrna_results_explorer_ui <- function(project = NULL) {
+  figure_heading <- function(title, description, action = NULL) {
+    div(class = "scrna-figure-heading",
+      div(h3(title), tags$p(description)), action)
+  }
+  div(class = "native-results-host cutrun-results-host scrna-results-host",
+    div(class = "app-shell cutrun-results-shell",
+      tags$header(class = "scrna-explorer-heading",
+        h2("Single-cell RNA-seq explorer"),
+        if (!is.null(project)) span(class = "scrna-project-name", icon("folder-open"), project$label %||% project$name)),
+      div(class = "main-tabs", tabsetPanel(
+        id = "scrna_results_tabs",
+        tabPanel("Interactive UMAP",
+          div(class = "scrna-plot-workspace",
+            tags$section(class = "scrna-plot-canvas",
+              div(class = "scrna-canvas-heading", h3("Cell map"), textOutput("scrna_map_context", inline = TRUE)),
+              uiOutput("scrna_embedding_widget_ui"),
+              uiOutput("scrna_map_footer")),
+            tags$aside(class = "scrna-plot-controls",
+              h3(icon("sliders"), "Plot settings"), uiOutput("scrna_embedding_controls_ui"))),
+          uiOutput("scrna_selected_cells_ui"),
+          tags$details(class = "scrna-resource-row", tags$summary("Saved UMAP figures"), uiOutput("scrna_umap_plot_ui")),
+          tags$details(class = "scrna-resource-row", tags$summary("Processed object"), uiOutput("scrna_processed_object_download_ui"))),
+        tabPanel("Violins",
+          figure_heading("Expression distributions", "Compare a gene or signature across cell populations.",
+            downloadButton("download_scrna_expression_violin", "Download PNG", class = "btn-default btn-sm")),
+          div(class = "scrna-figure-tools", uiOutput("scrna_violin_controls_ui"), uiOutput("scrna_violin_status_ui")),
+          div(class = "scrna-figure-sheet", plotOutput("scrna_expression_violin", height = "64vh"))),
+        tabPanel("Marker panels",
+          figure_heading("Marker panels", "Compare the supplied marker programs across clusters or cell-type annotations."),
+          uiOutput("scrna_marker_panel_ui")),
+        tabPanel("Cluster markers",
+          figure_heading("Cluster marker heatmap", "Up to ten positive markers per cluster, ordered by effect size."),
+          uiOutput("scrna_cluster_marker_heatmap_ui")),
+        tabPanel("Differential expression",
+          figure_heading("Differential expression", "Explore gene-level results for a completed comparison."),
+          uiOutput("scrna_de_result_controls_ui"), uiOutput("scrna_de_result_plots_ui"), table_output("scrna_de_result_table"),
+          tags$details(class = "scrna-resource-row", tags$summary("Completed comparison manifest"), table_output("scrna_de_manifest"))),
+        tabPanel("Pathway analysis",
+          figure_heading("Pathway enrichment", "Explore ranked fgsea results for a differential-expression comparison."),
+          uiOutput("scrna_pathway_result_controls_ui"), uiOutput("scrna_pathway_result_plot_ui"), table_output("scrna_pathway_result_table")),
+        tabPanel("QC",
+          figure_heading("Quality control", "Review filtering by sample and doublet calls by capture."),
+          uiOutput("scrna_qc_plot_ui"), h4("QC summary by sample"), table_output("scrna_qc_summary"),
+          h4("Doublet calls by capture"), table_output("scrna_doublet_summary"),
+          tags$details(class = "scrna-resource-row", tags$summary("Individual doublet calls"), table_output("scrna_doublet_calls")))
+      ))
+    )
+  )
 }
 
 pdf_first_page_data_uri <- function(path, dpi = 180) {
@@ -19360,10 +19407,13 @@ server <- function(input, output, session) {
       ),
       if (!scrna_example_selected) conditionalPanel(
         "input.new_project_mode == 'new' && input.new_project_analysis == 'scRNA-seq'",
-        div(class = "read-source-note",
-            tags$strong("Choose where the analysis begins"),
-            tags$p("Read a processed object to inspect and continue an existing analysis, or start a new analysis from raw 10x inputs. Heavy processing runs as SLURM jobs and never modifies the source data.")),
-        radioButtons("new_scrna_start_mode", "Starting point", choices = c("Filtered matrices or FASTQs" = "new", "Seurat (.rds) or Scanpy (.h5ad) object" = "object"), selected = "new"),
+        class = "scrna-setup",
+        div(class = "rna-start scrna-start",
+          radioButtons("new_scrna_start_mode", "Starting data",
+            choiceNames = list(
+              tagList(icon("layer-group"), tags$strong("10x matrices or FASTQs"), tags$small("Use a filtered MEX folder, H5 counts, or raw sequencing reads.")),
+              tagList(icon("cube"), tags$strong("Seurat or Scanpy object"), tags$small("Continue from an RDS or H5AD file with original RNA counts."))),
+            choiceValues = c("new", "object"), selected = "new")),
         conditionalPanel("input.new_scrna_start_mode == 'object'",
           radioButtons("new_scrna_input_source", "Data location", choices = c("Browse or paste a server path" = "server", "Upload one Seurat/Scanpy object from laptop" = "upload"), selected = "server", inline = TRUE),
           conditionalPanel("input.new_scrna_input_source == 'server'",
@@ -19386,8 +19436,8 @@ server <- function(input, output, session) {
               checkboxInput("new_scrna_use_manifest", "Use an existing sample-design file instead", value = FALSE),
               conditionalPanel("!input.new_scrna_use_manifest",
                 div(class = "read-source-note",
-                  tags$strong("Add input data"),
-                  tags$p("Choose a server path. For multiple samples in one folder, review the detected sample names before saving.")),
+                  tags$strong("Sample discovery"),
+                  tags$p("Choose a server path, then review the detected sample names before saving.")),
                 div(class = "new-project-path-control",
                   textInput("new_scrna_matrix_path", "Input path", value = "", placeholder = "Absolute path on the server"),
                   actionButton("browse_new_scrna_matrix_path", "Browse folders", class = "btn-default"),
@@ -19412,7 +19462,7 @@ server <- function(input, output, session) {
               )
         ),
         scrna_results_location_control,
-        tags$p(class = "muted small-note", "Engine selection is automatic: Scanpy for H5AD and Seurat for RDS, filtered matrices, or Cell Ranger outputs. Annotation files are requested only at the annotation step.")
+        tags$p(class = "muted small-note", "H5AD projects use Scanpy. RDS, 10x matrices, and Cell Ranger outputs use Seurat.")
       ),
       conditionalPanel(
         "input.new_project_mode == 'new' && input.new_project_analysis != 'scRNA-seq'",
@@ -21908,7 +21958,7 @@ server <- function(input, output, session) {
       existing_state <- scrna_detected_input_state(p)
       reuse_existing <- scrna_existing_processed_ready(p)
       show_rebuild <- isTRUE(isolate(input$scrna_show_rebuild_steps))
-      return(div(class = "run-grid",
+      return(div(class = "run-grid scrna-run-grid",
         uiOutput("scrna_scanpy_runtime_ui"),
         if (processed_source && existing_state$inspected) div(class = "read-source-note",
           tags$strong(if (reuse_existing) "Processed object detected" else "Object inspection complete"),
@@ -21916,15 +21966,18 @@ server <- function(input, output, session) {
           if (length(existing_state$annotations)) tags$p(class = "muted small-note", paste("Detected annotation metadata:", paste(existing_state$annotations, collapse = "; "))) else NULL,
           if (reuse_existing) checkboxInput("scrna_show_rebuild_steps", "Show optional QC, normalization, and reclustering controls", value = show_rebuild) else NULL
         ) else NULL,
-        if (has_fastq_inputs) tool_panel("Alignment & counting", status, "Align and quantify each 10x gene-expression FASTQ sample with Cell Ranger before single-cell QC.", uiOutput("scrna_cellranger_settings_ui"), "run_scrna_cellranger", "Run alignment & counting", show_sample_progress = TRUE) else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("Input inspection", status, "Validate the raw-count input, create an unfiltered QC preview, and report any existing analysis state only when the input is an RDS or H5AD object.", tagList(uiOutput("scrna_inspect_settings_ui"), uiOutput("scrna_input_state_ui"), tags$p(class = "muted small-note", "The input is read only. This first job creates the unfiltered QC plots and auto-fills editable, distribution-aware starting cutoffs for review.")), "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE) else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("QC & doublets", status, "Review the unfiltered QC plots below, choose biologically appropriate cutoffs, then filter cells and record predicted doublets.", tagList(uiOutput("scrna_pre_qc_plot_ui"), uiOutput("scrna_qc_settings_ui"), uiOutput("scrna_post_qc_plot_ui"), tags$p(class = "muted small-note", "The same applied cutoffs are drawn on the before- and after-filter plots. Doublet calls are saved whether or not predicted doublets are removed.")), "run_scrna_qc", "Run QC & doublets", show_sample_progress = FALSE) else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("PCA preview", status, "Use the post-QC cells to create an elbow plot before choosing principal components for the final analysis.", tagList(tags$p(class = "muted small-note", "The preview calculates up to 50 PCs with the selected normalization. It does not create a final UMAP, clustering, or processed object."), uiOutput("scrna_pca_output_ui")), "run_scrna_pca_preview", "Create PCA elbow plot", show_sample_progress = FALSE) else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("Normalize, PCA & UMAP", status, "Choose principal components from the elbow plot, then normalize, calculate the final PCA, optionally correct a technical batch, and create UMAP clusters.", tagList(uiOutput("scrna_pca_elbow_compact_ui"), uiOutput("scrna_preprocess_settings_ui"), uiOutput("scrna_cluster_settings_ui"), uiOutput("scrna_preintegration_umap_ui"), uiOutput("scrna_umap_output_ui")), "run_scrna_cluster", "Run normalization, PCA & UMAP", show_sample_progress = FALSE) else NULL,
-        tool_panel("Annotate & markers", status, "Use the project's saved post-UMAP object to add a named annotation metadata field.", uiOutput("scrna_annotation_settings_ui"), "run_scrna_annotate", "Run annotation", show_sample_progress = FALSE, button_ui = uiOutput("scrna_annotation_run_button_ui")),
-        tool_panel("Signature scoring", status, "Score one or more named gene signatures on normalized expression and store every score as reusable cell metadata in the processed object.", tagList(uiOutput("scrna_signature_settings_ui"), uiOutput("scrna_run_signature_umap_ui")), "run_scrna_score", "Run signature scoring", show_sample_progress = FALSE),
-        tool_panel("Differential expression", status, "Use pseudobulk DESeq2 when independent biological samples are available; one-sample projects use cell-level Wilcoxon comparisons between annotated populations.", uiOutput("scrna_differential_settings_ui"), "run_scrna_differential", "Run differential expression", show_sample_progress = FALSE),
-        tool_panel("Pathway analysis", status, "Choose any completed differential-expression comparison and run ranked fgsea.", uiOutput("scrna_pathway_settings_ui"), "run_scrna_pathway", "Run pathway analysis", show_sample_progress = FALSE)
+        if (has_fastq_inputs || !reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("filter"), "Input and quality control") else NULL,
+        if (has_fastq_inputs) tool_panel("Alignment & counting", status, "Generate a filtered count matrix for each FASTQ sample with Cell Ranger.", uiOutput("scrna_cellranger_settings_ui"), "run_scrna_cellranger", "Run alignment & counting", show_sample_progress = TRUE) else NULL,
+        if (!reuse_existing || show_rebuild) tool_panel("Input inspection", status, "Validate RNA counts, preview cell quality, and identify saved analyses in a Seurat or Scanpy object.", tagList(uiOutput("scrna_inspect_settings_ui"), uiOutput("scrna_input_state_ui"), tags$p(class = "muted small-note", "The input is read only. This first job creates the unfiltered QC plots and auto-fills editable, distribution-aware starting cutoffs for review.")), "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE) else NULL,
+        if (!reuse_existing || show_rebuild) tool_panel("QC & doublets", status, "Review the QC distributions, set filtering thresholds, and flag predicted doublets.", tagList(uiOutput("scrna_pre_qc_plot_ui"), uiOutput("scrna_qc_settings_ui"), uiOutput("scrna_post_qc_plot_ui"), tags$p(class = "muted small-note", "The same applied cutoffs are drawn on the before- and after-filter plots. Doublet calls are saved whether or not predicted doublets are removed.")), "run_scrna_qc", "Run QC & doublets", show_sample_progress = FALSE) else NULL,
+        if (!reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("braille"), "Embedding and clustering") else NULL,
+        if (!reuse_existing || show_rebuild) tool_panel("PCA preview", status, "Generate an elbow plot to guide your choice of principal components.", tagList(tags$p(class = "muted small-note", "The preview calculates up to 50 PCs with the selected normalization. It does not create a final UMAP, clustering, or processed object."), uiOutput("scrna_pca_output_ui")), "run_scrna_pca_preview", "Create PCA elbow plot", show_sample_progress = FALSE) else NULL,
+        if (!reuse_existing || show_rebuild) tool_panel("Normalize, PCA & UMAP", status, "Set normalization, components, batch correction, and clustering parameters.", tagList(uiOutput("scrna_pca_elbow_compact_ui"), uiOutput("scrna_preprocess_settings_ui"), uiOutput("scrna_cluster_settings_ui"), uiOutput("scrna_preintegration_umap_ui"), uiOutput("scrna_umap_output_ui")), "run_scrna_cluster", "Run normalization, PCA & UMAP", show_sample_progress = FALSE) else NULL,
+        h3(class = "scrna-stage-heading", icon("tags"), "Cell identity and comparisons"),
+        tool_panel("Annotate & markers", status, "Label cell populations and save the annotations with the processed object.", uiOutput("scrna_annotation_settings_ui"), "run_scrna_annotate", "Run annotation", show_sample_progress = FALSE, button_ui = uiOutput("scrna_annotation_run_button_ui")),
+        tool_panel("Signature scoring", status, "Score gene sets and add a per-cell score to the processed object.", tagList(uiOutput("scrna_signature_settings_ui"), uiOutput("scrna_run_signature_umap_ui")), "run_scrna_score", "Run signature scoring", show_sample_progress = FALSE),
+        tool_panel("Differential expression", status, "Use pseudobulk DESeq2 for independent biological replicates, or cell-level Wilcoxon for populations within one sample.", uiOutput("scrna_differential_settings_ui"), "run_scrna_differential", "Run differential expression", show_sample_progress = FALSE),
+        tool_panel("Pathway analysis", status, "Run ranked fgsea on a completed differential-expression comparison.", uiOutput("scrna_pathway_settings_ui"), "run_scrna_pathway", "Run pathway analysis", show_sample_progress = FALSE)
       ))
     }
     if (is_chip_project(p)) {
@@ -24657,7 +24710,7 @@ server <- function(input, output, session) {
     if (is_cutrun_project(current_project())) {
       return(cutrun_results_explorer_ui())
     }
-    if (is_scrna_project(current_project())) return(scrna_results_explorer_ui())
+    if (is_scrna_project(current_project())) return(scrna_results_explorer_ui(current_project()))
     if (is_atac_project(current_project())) {
       initial_tab <- if (isTRUE(current_project()$external_results)) "Genome Browser" else "Overview"
       return(atac_results_explorer_ui(initial_tab))
@@ -24989,7 +25042,6 @@ server <- function(input, output, session) {
     figure_choices <- scrna_marker_panel_choices(files)
     selected <- selected_choice(input$scrna_marker_panel, figure_choices, unname(figure_choices)[[1]])
     tagList(
-      tags$p(class = "muted small-note", "Check the cluster view first, then switch to final cell-type labels. The complete marker list remains together; scroll within the viewer to inspect every marker at a readable size."),
       div(class = "scrna-marker-panel-controls",
         if (length(available_groups) > 1L) div(class = "scrna-marker-panel-control scrna-marker-panel-toggle",
           tags$span(class = "scrna-marker-panel-control-label", "Group figures by"),
@@ -25000,7 +25052,10 @@ server <- function(input, output, session) {
           radioButtons("scrna_marker_panel", NULL, choices = figure_choices, selected = selected, inline = TRUE)
         )
       ),
-      tags$p(class = "muted small-note", "Scroll within the figure to inspect the full marker list."),
+      div(class = "scrna-marker-key",
+        if (grepl("_dotplot_", basename(selected), fixed = TRUE))
+          span(tags$b("Dot size"), "Fraction of cells expressing the marker"),
+        span(tags$b("Color"), "Relative mean expression within each marker")),
       div(class = "scrna-marker-panel-scroll", image_or_file_ui(selected, "900px"))
     )
   })
@@ -25255,12 +25310,12 @@ server <- function(input, output, session) {
     colors <- stats::setNames(scrna_discrete_palette(length(levels)), levels)
     y_upper <- scrna_violin_upper_limit(x$value, x$group, 0.98)
     plot <- ggplot2::ggplot(x, ggplot2::aes(x = group, y = value, fill = group)) +
-      ggplot2::geom_violin(scale = "width", trim = TRUE, linewidth = 0.35, color = "#374151") +
+      ggplot2::geom_violin(scale = "width", trim = TRUE, linewidth = 0.35, color = "#364D58", alpha = 0.82) +
       ggplot2::geom_boxplot(width = 0.12, outlier.shape = NA, fill = "white", alpha = 0.78, linewidth = 0.3) +
       ggplot2::scale_fill_manual(values = colors, guide = "none") +
-      ggplot2::labs(title = info$label, x = info$group_label, y = info$y_label) +
-      ggplot2::theme_classic(base_size = 12) +
-      ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"), axis.text.x = ggplot2::element_text(angle = if (length(levels) > 6L) 45 else 0, hjust = if (length(levels) > 6L) 1 else 0.5))
+      ggplot2::labs(title = info$label, x = tools::toTitleCase(gsub("_", " ", info$group_label, fixed = TRUE)), y = info$y_label) +
+      scrna_figure_theme() +
+      ggplot2::theme(panel.grid.major.x = ggplot2::element_blank(), axis.text.x = ggplot2::element_text(angle = if (length(levels) > 6L) 45 else 0, hjust = if (length(levels) > 6L) 1 else 0.5))
     if (is.finite(y_upper) && y_upper > min(x$value, na.rm = TRUE)) plot <- plot + ggplot2::coord_cartesian(ylim = c(NA_real_, y_upper), expand = FALSE)
     plot
   })
@@ -25280,76 +25335,63 @@ server <- function(input, output, session) {
       # avoid rebuilding its controls at each scheduler-status refresh.
       scrna_embedding_stamp()
       progress_refresh()
-      return(NULL)
+      return(tags$p(class = "muted", "Plot settings become available when the project has UMAP coordinates."))
     }
     selected_view <- scrna_selected_embedding_view(p, isolate(input$scrna_embedding_view) %||% "")
     columns <- scrna_embedding_columns(p, selected_view)
     if (!all(c("UMAP_1", "UMAP_2") %in% columns)) {
       return(div(class = "empty-box", "This completed run predates the interactive embedding table. Re-run the scRNA workflow with the current CodeSpringLab version to add it; the static UMAP figures remain available below."))
     }
-    choices <- scrna_embedding_color_choices(p, selected_view)
-    if (!length(choices)) return(div(class = "empty-box", "The embedding table has coordinates but no cell-level annotation columns to color."))
     tagList(
-      if (length(embedding_views) > 1L) selectInput("scrna_embedding_view", "UMAP coordinates", choices = embedding_views, selected = selected_view, selectize = FALSE) else NULL,
-      fluidRow(
-        column(7,
-          radioButtons("scrna_embedding_color_mode", "Color UMAP by", choices = c("Selected metadata column" = "metadata", "Marker expression" = "marker"), selected = isolate(input$scrna_embedding_color_mode) %||% "metadata", inline = TRUE),
-          conditionalPanel("input.scrna_embedding_color_mode == 'marker'", uiOutput("scrna_embedding_marker_gene_ui"))
-        ),
-        column(5,
-          checkboxInput("scrna_embedding_legend", "Show legend", value = if (is.null(isolate(input$scrna_embedding_legend))) TRUE else isTRUE(isolate(input$scrna_embedding_legend))),
-          div(class = "button-row",
-            downloadButton("download_scrna_embedding_png", "PNG", class = "btn-default btn-sm"),
-            downloadButton("download_scrna_embedding_pdf", "PDF", class = "btn-default btn-sm")),
-          tags$details(tags$summary("Display"), selectInput("scrna_embedding_display_cells", "Cells rendered", choices = c("Representative 75,000 (faster)" = "75000", "Representative 125,000" = "125000", "All cells" = "all"), selected = selected_choice(isolate(input$scrna_embedding_display_cells), c("75000", "125000", "all"), "75000"), selectize = FALSE), sliderInput("scrna_embedding_point_size", "Point size (auto-adjusted)", min = 1, max = 8, value = isolate(input$scrna_embedding_point_size) %||% 2, step = 0.5), sliderInput("scrna_embedding_opacity", "Opacity", min = 0.1, max = 1, value = isolate(input$scrna_embedding_opacity) %||% 0.72, step = 0.05)))
-      ),
+      if (length(embedding_views) > 1L) selectInput("scrna_embedding_view", "Embedding", choices = embedding_views, selected = selected_view, selectize = FALSE),
+      div(class = "scrna-color-switch",
+        radioButtons("scrna_embedding_color_mode", "Color by", choices = c("Metadata" = "metadata", "Gene expression" = "marker"),
+          selected = isolate(input$scrna_embedding_color_mode) %||% "metadata", inline = TRUE)),
+      conditionalPanel("input.scrna_embedding_color_mode == 'marker'", uiOutput("scrna_embedding_marker_gene_ui")),
       uiOutput("scrna_embedding_filter_ui"),
-      uiOutput("scrna_embedding_selection_status_ui"),
-      uiOutput("scrna_embedding_display_note")
+      tags$details(class = "scrna-control-section", tags$summary("Display settings"),
+        checkboxInput("scrna_embedding_legend", "Show legend", value = isolate(input$scrna_embedding_legend) %||% TRUE),
+        selectInput("scrna_embedding_display_cells", "Cells to render",
+          choices = c("Up to 75,000 cells" = "75000", "Up to 125,000 cells" = "125000", "All cells" = "all"),
+          selected = selected_choice(isolate(input$scrna_embedding_display_cells), c("75000", "125000", "all"), "75000"), selectize = FALSE),
+        sliderInput("scrna_embedding_point_size", "Point size (auto-adjusted)", min = 1, max = 8, value = isolate(input$scrna_embedding_point_size) %||% 2, step = 0.5),
+        sliderInput("scrna_embedding_opacity", "Opacity", min = 0.1, max = 1, value = isolate(input$scrna_embedding_opacity) %||% 0.72, step = 0.05),
+        radioButtons("scrna_embedding_coordinate_mode", "Layout after filtering",
+          choices = c("Keep whole grid" = "global", "Zoom to selected cells" = "selected"),
+          selected = selected_choice(isolate(input$scrna_embedding_coordinate_mode), c("global", "selected"), "global")),
+        uiOutput("scrna_embedding_display_note")),
+      div(class = "scrna-export-row", tags$strong("Export figure"),
+        div(downloadButton("download_scrna_embedding_png", "PNG", class = "btn-default btn-sm"),
+            downloadButton("download_scrna_embedding_pdf", "PDF", class = "btn-default btn-sm")))
     )
   })
   output$scrna_embedding_filter_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     fields <- scrna_embedding_filter_fields(p, embedding_view)
-    if (!length(fields)) return(NULL)
+    if (!length(fields)) return(tags$p(class = "muted small-note", "All cells share one metadata color until group annotations are available."))
     field_choices <- stats::setNames(fields, gsub("_", " ", fields, fixed = TRUE))
-    requested_field <- trimws(as.character(input$scrna_embedding_filter_field %||% ""))
-    field <- if (requested_field %in% fields) requested_field else fields[[1]]
-    div(
-      class = "scrna-metadata-filter",
-      div(class = "scrna-metadata-filter-heading",
-          tags$strong("Color and filter cells by metadata"),
-          tags$span("Choose the metadata column used for UMAP colors, then include or exclude any of its values.")),
-      fluidRow(
-        column(4, selectInput("scrna_embedding_filter_field", "Metadata column", choices = field_choices, selected = field, selectize = FALSE)),
-        column(8, uiOutput("scrna_embedding_filter_values_ui"))
-      ),
-      div(
-        class = "scrna-embedding-layout-choice",
-        radioButtons(
-          "scrna_embedding_coordinate_mode",
-          "Layout after filtering",
-          choices = c("Keep whole grid" = "global", "Zoom to selected cells" = "selected"),
-          selected = selected_choice(isolate(input$scrna_embedding_coordinate_mode), c("global", "selected"), "global"),
-          inline = TRUE
-        ),
-        tags$p(class = "muted small-note", "Keep whole grid preserves the full-dataset axes. Zoom to selected cells automatically fits the axes around the currently included cells. Both use the original UMAP coordinates and update instantly.")
-      )
-    )
+    field <- selected_choice(isolate(input$scrna_embedding_filter_field), field_choices, fields[[1]])
+    div(class = "scrna-cell-filter",
+      selectInput("scrna_embedding_filter_field", "Metadata column", choices = field_choices, selected = field, selectize = FALSE),
+      uiOutput("scrna_embedding_filter_values_ui"))
+  })
+  scrna_filter_choices <- reactive({
+    p <- current_project(); req(is_scrna_project(p))
+    view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
+    scrna_embedding_filter_value_choices(p, input$scrna_embedding_filter_field %||% "", view)
   })
   output$scrna_embedding_filter_values_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
-    embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     field <- trimws(as.character(input$scrna_embedding_filter_field %||% ""))
     if (!nzchar(field)) return(tags$p(class = "muted small-note", "No categorical metadata column is available for coloring and filtering."))
-    choices <- scrna_embedding_filter_value_choices(p, field, embedding_view)
+    choices <- scrna_filter_choices()
     if (!length(choices)) return(tags$p(class = "muted small-note", "This metadata column has no populated values."))
     tagList(
-      checkboxGroupInput("scrna_embedding_filter_values", "Included values", choices = choices, selected = unname(choices), inline = TRUE),
+      checkboxGroupInput("scrna_embedding_filter_values", "Visible groups", choices = choices, selected = unname(choices)),
       div(class = "button-row",
-          actionButton("scrna_embedding_filter_select_all", "Select all values", class = "btn-default btn-sm"),
-          actionButton("scrna_embedding_filter_clear_all", "Deselect all values", class = "btn-default btn-sm"))
+          actionButton("scrna_embedding_filter_select_all", "Select all", class = "btn-default btn-sm"),
+          actionButton("scrna_embedding_filter_clear_all", "Clear", class = "btn-default btn-sm"))
     )
   })
   scrna_active_embedding_filters <- reactive({
@@ -25357,15 +25399,12 @@ server <- function(input, output, session) {
   })
   observeEvent(input$scrna_embedding_filter_select_all, {
     p <- current_project(); if (!is_scrna_project(p)) return()
-    embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
-    choices <- scrna_embedding_filter_value_choices(p, input$scrna_embedding_filter_field %||% "", embedding_view)
-    updateCheckboxGroupInput(session, "scrna_embedding_filter_values", choices = choices, selected = unname(choices), inline = TRUE)
+    choices <- scrna_filter_choices()
+    updateCheckboxGroupInput(session, "scrna_embedding_filter_values", selected = unname(choices))
   }, ignoreInit = TRUE)
   observeEvent(input$scrna_embedding_filter_clear_all, {
     p <- current_project(); if (!is_scrna_project(p)) return()
-    embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
-    choices <- scrna_embedding_filter_value_choices(p, input$scrna_embedding_filter_field %||% "", embedding_view)
-    updateCheckboxGroupInput(session, "scrna_embedding_filter_values", choices = choices, selected = character(0), inline = TRUE)
+    updateCheckboxGroupInput(session, "scrna_embedding_filter_values", selected = character(0))
   }, ignoreInit = TRUE)
   output$scrna_embedding_marker_gene_ui <- renderUI({
     # Reading a legacy processed object to recreate its gene list can take
@@ -25378,10 +25417,10 @@ server <- function(input, output, session) {
   output$scrna_embedding_widget_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     scrna_embedding_stamp()
-    if (!length(scrna_embedding_view_choices(p))) return(div(class = "empty-box", h3("UMAP"),
-      tags$p("Run input inspection to use a saved embedding, or run Normalize, PCA & UMAP to create one from counts.")))
+    if (!length(scrna_embedding_view_choices(p))) return(div(class = "scrna-map-empty", icon("braille"), h4("No embedding yet"),
+      tags$p("Run Input inspection to open a saved UMAP, or Normalize, PCA & UMAP to build one from counts.")))
     if (!PLOTLY_AVAILABLE) return(div(class = "empty-box", "Open Saved UMAP figures below to view the available plots."))
-    plotly::plotlyOutput("scrna_embedding_plot", height = "700px")
+    plotly::plotlyOutput("scrna_embedding_plot", height = "61vh")
   })
   output$scrna_embedding_display_note <- renderUI({
     choice <- input$scrna_embedding_display_cells %||% "75000"
@@ -25457,19 +25496,43 @@ server <- function(input, output, session) {
     if (length(cells)) {
       return(tags$span(class = "scrna-selection-status active", paste(format(length(cells), big.mark = ","), "cells selected")))
     }
-    tags$span(class = "scrna-selection-status", "No cells selected")
+    tags$span(class = "scrna-selection-status", "Lasso or box-select cells to inspect them")
   })
   if (PLOTLY_AVAILABLE) output$scrna_selected_cells_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     scrna_embedding_selection_reset()
     cells <- scrna_embedding_manual_selection()
     cells <- cells[nzchar(cells)]
-    if (!length(cells)) {
-      return(tags$p(class = "muted small-note", "Use the lasso or box-select tool in the UMAP toolbar to inspect selected cells."))
-    }
+    if (!length(cells)) return(NULL)
     tagList(br(), h4(paste0("Selected cells (", length(cells), ")")),
             tags$p(class = "muted small-note", "The table shows up to 2,000 exact selections. Download the full metadata table for complete export."),
             table_output("scrna_selected_cells"))
+  })
+  scrna_map_data <- reactive({
+    p <- current_project(); req(is_scrna_project(p))
+    scrna_embedding_stamp()
+    embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
+    req(nzchar(embedding_view))
+    display_choice <- input$scrna_embedding_display_cells %||% "75000"
+    max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
+    if (is.na(max_points) || max_points < 1L) max_points <- 75000L
+    filters <- scrna_active_embedding_filters()
+    scrna_embedding_table(p, columns = c(names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
+  })
+  output$scrna_map_context <- renderText({
+    p <- current_project(); req(is_scrna_project(p))
+    scrna_embedding_stamp()
+    views <- scrna_embedding_view_choices(p)
+    if (!length(views)) return("")
+    view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
+    names(views)[match(view, views)]
+  })
+  output$scrna_map_footer <- renderUI({
+    req(PLOTLY_AVAILABLE)
+    cells <- scrna_map_data()
+    div(class = "scrna-map-footer",
+      span(icon("braille"), tags$strong(format(NROW(cells), big.mark = ",")), "cells shown"),
+      uiOutput("scrna_embedding_selection_status_ui", inline = TRUE))
   })
   if (PLOTLY_AVAILABLE) output$scrna_embedding_plot <- plotly::renderPlotly({
     p <- current_project()
@@ -25477,19 +25540,15 @@ server <- function(input, output, session) {
     validate(need(nzchar(embedding_view), "Interactive UMAP coordinates are not available yet."))
     color_mode <- input$scrna_embedding_color_mode %||% "metadata"
     color_column <- if (identical(color_mode, "metadata")) trimws(as.character(input$scrna_embedding_filter_field %||% "")) else ""
-    if (identical(color_mode, "metadata")) validate(need(nzchar(color_column), "The embedding table has no cell-level annotation columns to color."))
     point_size <- suppressWarnings(as.numeric(input$scrna_embedding_point_size %||% 2))
     opacity <- suppressWarnings(as.numeric(input$scrna_embedding_opacity %||% 0.72))
     if (!is.finite(point_size)) point_size <- 2
     if (!is.finite(opacity)) opacity <- 0.72
     point_size <- max(1, min(8, point_size)); opacity <- max(0.1, min(1, opacity))
-    display_choice <- input$scrna_embedding_display_cells %||% "75000"
-    max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
-    if (is.na(max_points) || max_points < 1L) max_points <- 75000L
     filters <- scrna_active_embedding_filters()
-    if (length(filters)) validate(need(length(filters[[1]]), "No metadata values are selected. Select one or more values to display cells."))
-    x <- scrna_embedding_table(p, columns = c(color_column, names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
-    validate(need(NROW(x), "No cells match the active metadata filter."))
+    if (length(filters)) validate(need(length(filters[[1]]) > 0L, "Select a visible group to display its cells."))
+    x <- scrna_map_data()
+    validate(need(NROW(x) > 0L, "No cells match the active metadata filter."))
     coordinate_mode <- input$scrna_embedding_coordinate_mode %||% "global"
     global_ranges <- if (identical(coordinate_mode, "global")) scrna_embedding_global_ranges(p, embedding_view) else list(x = NULL, y = NULL)
     point_size <- max(point_size, scrna_embedding_auto_point_size(NROW(x)))
@@ -25504,7 +25563,7 @@ server <- function(input, output, session) {
       x$.marker_expression <- expression_data$expression[cell_index]
       value <- x$.marker_expression
     } else {
-      value <- x[[color_column]]
+      value <- if (nzchar(color_column)) x[[color_column]] else rep("All cells", NROW(x))
     }
     hover_columns <- intersect(c("cell", "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), names(x))
     # Build hover labels column-wise; this avoids an expensive row-wise apply
@@ -25519,32 +25578,40 @@ server <- function(input, output, session) {
     if (!force_discrete && (is.numeric(value) || is.integer(value))) {
       x$.codespring_color <- value
       color_title <- if (identical(color_mode, "marker")) marker_gene else color_column
-      plot <- plotly::plot_ly(x, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", mode = "markers", source = "scrna_embedding", key = ~cell, text = hover, hoverinfo = "text", marker = list(color = x$.codespring_color, colorscale = scrna_expression_colorscale(), showscale = TRUE, colorbar = list(title = color_title), size = point_size, opacity = opacity))
+      plot <- plotly::plot_ly(x, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", mode = "markers", source = "scrna_embedding", key = ~cell, text = hover, hoverinfo = "text", marker = list(color = x$.codespring_color, colorscale = scrna_expression_colorscale(), showscale = isTRUE(input$scrna_embedding_legend %||% TRUE), colorbar = list(title = list(text = color_title, side = "right"), thickness = 12, len = 0.72, outlinewidth = 0), size = point_size, opacity = opacity))
     } else {
       values <- as.character(value); values[is.na(values) | !nzchar(values)] <- "Unassigned"
       validate(need(length(unique(values)) <= 80L, paste0("‘", color_column, "’ has ", length(unique(values)), " distinct values and is not suitable for categorical coloring. Choose a sample, condition, cluster, or cell-type field instead.")))
       x$.codespring_color <- values
       groups <- split(x, x$.codespring_color, drop = TRUE)
-      colors <- scrna_discrete_palette(length(groups))
+      colors <- scrna_group_colors(names(groups), scrna_filter_choices())
       plot <- plotly::plot_ly(source = "scrna_embedding")
       for (i in seq_along(groups)) {
         label <- names(groups)[[i]]
         group <- groups[[i]]
         group_hover <- hover[match(group$cell, x$cell)]
-        plot <- plotly::add_markers(plot, data = group, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", name = label, key = ~cell, text = group_hover, hoverinfo = "text", marker = list(color = colors[[i]], size = point_size, opacity = opacity))
+        plot <- plotly::add_markers(plot, data = group, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", name = label, key = ~cell, text = group_hover, hoverinfo = "text", marker = list(color = colors[[label]], size = point_size, opacity = opacity))
       }
     }
     plot <- plotly::event_register(plot, "plotly_selected")
-    plotly::layout(plot,
-      xaxis = list(title = "UMAP 1", zeroline = FALSE, range = global_ranges$x),
-      yaxis = list(title = "UMAP 2", zeroline = FALSE, scaleanchor = "x", scaleratio = 1, range = global_ranges$y),
-      showlegend = isTRUE(input$scrna_embedding_legend),
-      legend = list(x = 1.02, xanchor = "left", y = 1, yanchor = "top", itemsizing = "constant", font = list(size = 13)),
-      hovermode = "closest",
-      # Reserve a fixed legend column: categorical label lengths can then
-      # never change the dimensions of the UMAP panel itself.
-      margin = list(l = 65, r = 230, t = 30, b = 65)
+    width <- session$clientData$output_scrna_embedding_plot_width %||% 900
+    narrow <- width < 680
+    axis <- list(zeroline = FALSE, gridcolor = "#E8EEEF", showline = FALSE, constrain = "domain",
+      tickfont = list(size = 11, color = "#4D6471"))
+    chart <- plotly::layout(plot,
+      xaxis = c(axis, list(title = "UMAP 1", range = global_ranges$x)),
+      yaxis = c(axis, list(title = "UMAP 2", scaleanchor = "x", scaleratio = 1, range = global_ranges$y)),
+      showlegend = isTRUE(input$scrna_embedding_legend %||% TRUE),
+      legend = list(x = if (narrow) 0 else 1.02, xanchor = "left",
+        y = if (narrow) -0.19 else 1, yanchor = "top", orientation = if (narrow) "h" else "v",
+        itemsizing = "constant", font = list(size = 12)),
+      paper_bgcolor = "white", plot_bgcolor = "white",
+      font = list(family = "Inter, Helvetica Neue, Arial, sans-serif", color = "#223E4C"),
+      hoverlabel = list(bgcolor = "#193545", bordercolor = "#193545", font = list(color = "white")),
+      hovermode = "closest", margin = list(l = 54, r = 18, t = 22, b = 48)
     )
+    plotly::config(chart, responsive = TRUE, displaylogo = FALSE,
+      modeBarButtonsToRemove = c("toImage", "sendDataToCloud"))
   })
   scrna_embedding_publication_plot <- reactive({
     p <- current_project()
@@ -25552,14 +25619,10 @@ server <- function(input, output, session) {
     validate(need(nzchar(embedding_view), "Interactive UMAP coordinates are not available yet."))
     color_mode <- input$scrna_embedding_color_mode %||% "metadata"
     color_column <- if (identical(color_mode, "metadata")) trimws(as.character(input$scrna_embedding_filter_field %||% "")) else ""
-    if (identical(color_mode, "metadata")) validate(need(nzchar(color_column), "Choose a populated metadata field before downloading a UMAP."))
-    display_choice <- input$scrna_embedding_display_cells %||% "75000"
-    max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
-    if (is.na(max_points) || max_points < 1L) max_points <- 75000L
     filters <- scrna_active_embedding_filters()
-    if (length(filters)) validate(need(length(filters[[1]]), "No metadata values are selected. Select one or more values before downloading the UMAP."))
-    x <- scrna_embedding_table(p, columns = c(color_column, names(filters)), max_points = max_points, view = embedding_view, filters = filters)
-    validate(need(NROW(x), "No cells match the active metadata filter."))
+    if (length(filters)) validate(need(length(filters[[1]]) > 0L, "Select a visible group to display its cells."))
+    x <- scrna_map_data()
+    validate(need(NROW(x) > 0L, "No cells match the active metadata filter."))
     coordinate_mode <- input$scrna_embedding_coordinate_mode %||% "global"
     global_ranges <- if (identical(coordinate_mode, "global")) scrna_embedding_global_ranges(p, embedding_view) else list(x = NULL, y = NULL)
     point_size <- suppressWarnings(as.numeric(input$scrna_embedding_point_size %||% 2))
@@ -25568,37 +25631,38 @@ server <- function(input, output, session) {
     opacity <- suppressWarnings(as.numeric(input$scrna_embedding_opacity %||% 0.72))
     if (!is.finite(opacity)) opacity <- 0.72
     opacity <- max(0.1, min(1, opacity))
-    title <- if (identical(embedding_view, "unintegrated")) "UMAP before integration" else "UMAP"
+    title <- if (identical(embedding_view, "unintegrated")) "Initial UMAP" else "UMAP"
+    field_label <- gsub("_", " ", color_column, fixed = TRUE)
+    if (identical(color_mode, "marker")) {
+      title <- paste(title, "of", scrna_embedding_selected_gene(), "expression")
+    } else if (nzchar(field_label)) {
+      title <- paste(title, "by", field_label)
+    }
+    caption <- ggplot2::labs(subtitle = paste(format(NROW(x), big.mark = ","), "cells"))
     base <- ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2)) +
       ggplot2::coord_fixed(xlim = global_ranges$x, ylim = global_ranges$y, ratio = 1) +
       ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
-      ggplot2::theme_classic(base_size = 13) +
-      ggplot2::theme(
-        plot.title = ggplot2::element_text(face = "bold", hjust = 0),
-        axis.title = ggplot2::element_text(face = "bold"),
-        legend.position = if (isTRUE(input$scrna_embedding_legend)) "right" else "none",
-        legend.title = ggplot2::element_text(face = "bold"),
-        legend.key.height = grid::unit(0.42, "cm")
-      )
+      caption + scrna_figure_theme() +
+      ggplot2::theme(legend.position = if (isTRUE(input$scrna_embedding_legend %||% TRUE)) "right" else "none")
     if (identical(color_mode, "marker")) {
       marker_gene <- scrna_embedding_selected_gene()
       validate(need(nzchar(marker_gene), "Search for a marker gene and select it from the list."))
       expression <- scrna_dashboard_marker_values(p, marker_gene)
       validate(need(!is.null(expression), paste("Marker expression could not be read.", scrna_dashboard_expression_error() %||% "")))
       index <- match(x$cell, expression$cell)
-      validate(need(!anyNA(index)), "The marker-expression values do not match this UMAP. Re-run Normalize & PCA and UMAP.")
-      return(scrna_continuous_embedding_ggplot(x, expression$expression[index], title, marker_gene, point_size, opacity, isTRUE(input$scrna_embedding_legend)))
+      validate(need(!anyNA(index), "The marker-expression values do not match this UMAP. Re-run Normalize & PCA and UMAP."))
+      return(scrna_continuous_embedding_ggplot(x, expression$expression[index], title, marker_gene, point_size, opacity, isTRUE(input$scrna_embedding_legend %||% TRUE), global_ranges) + caption)
     }
-    value <- x[[color_column]]
+    value <- if (nzchar(color_column)) x[[color_column]] else rep("All cells", NROW(x))
     force_discrete <- color_column %in% scrna_discrete_metadata_fields(p)
     if (!force_discrete && (is.numeric(value) || is.integer(value))) {
-      return(scrna_continuous_embedding_ggplot(x, value, title, color_column, point_size, opacity, isTRUE(input$scrna_embedding_legend)))
+      return(scrna_continuous_embedding_ggplot(x, value, title, field_label, point_size, opacity, isTRUE(input$scrna_embedding_legend %||% TRUE), global_ranges) + caption)
     }
     labels <- as.character(value); labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
     x$.color_value <- labels
-    levels <- sort(unique(labels)); palette <- scrna_discrete_palette(length(levels)); names(palette) <- levels
+    palette <- scrna_group_colors(labels, scrna_filter_choices())
     base + ggplot2::geom_point(data = x, ggplot2::aes(color = .data$.color_value), size = point_size, alpha = opacity) +
-      ggplot2::scale_color_manual(values = palette, name = color_column)
+      ggplot2::scale_color_manual(values = palette, name = tools::toTitleCase(field_label))
   })
   umap_export_name <- function(extension) {
     color <- if (identical(input$scrna_embedding_color_mode, "marker")) scrna_embedding_selected_gene() else input$scrna_embedding_filter_field

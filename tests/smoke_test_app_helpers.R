@@ -519,7 +519,7 @@ initial_embedding <- app_env$scrna_embedding_table(embedding_project, max_points
 assert(identical(initial_embedding$UMAP_1, c(-10, -20)), "single-input projects prefer the initial UMAP filename while retaining legacy pre-integration output support")
 assert(grepl("scrna_embedding_stamp()", app_text, fixed = TRUE), "interactive UMAP watches coordinate outputs independently of scheduler state")
 assert(!grepl('restore_scrna_embedding', app_text, fixed = TRUE), "the explorer never asks users to rebuild an existing UMAP")
-assert(grepl('itemsizing = "constant"', app_text, fixed = TRUE) && grepl('legend = list(x = 1.02', app_text, fixed = TRUE), "interactive UMAP keeps categorical legend symbols visible and reserves a fixed legend column")
+assert(grepl('itemsizing = "constant"', app_text, fixed = TRUE) && grepl('orientation = if (narrow) "h" else "v"', app_text, fixed = TRUE), "interactive UMAP keeps categorical legend symbols visible and moves the legend below narrow plots")
 assert(grepl("After integration / final clustering UMAP", app_text, fixed = TRUE), "run section labels the final post-integration UMAP")
 assert(identical(unintegrated_embedding$UMAP_1, c(-1, -2)) && identical(as.character(unintegrated_embedding$cluster), c("0", "1")), "unintegrated UMAP retains its coordinates and joins final annotations by exact cell ID")
 assert(identical(as.character(unintegrated_embedding$cell_type), c("Monocyte", "HSC")) && "cell_type" %in% app_env$scrna_embedding_color_choices(embedding_project, "unintegrated"), "interactive UMAP discovers completed reference-transfer labels without requiring annotation to be rerun")
@@ -537,11 +537,12 @@ assert(
     NROW(empty_embedding_filter) == 0L &&
     !grepl("Select all displayed cells", app_text, fixed = TRUE) &&
     !grepl('selectInput("scrna_embedding_color"', app_text, fixed = TRUE) &&
-    grepl("Color and filter cells by metadata", app_text, fixed = TRUE) &&
-    grepl("Deselect all values", app_text, fixed = TRUE) &&
+    grepl('checkboxGroupInput("scrna_embedding_filter_values", "Visible groups"', app_text, fixed = TRUE) &&
+    grepl('actionButton("scrna_embedding_filter_clear_all"', app_text, fixed = TRUE) &&
     grepl("Keep whole grid", app_text, fixed = TRUE) &&
     grepl("Zoom to selected cells", app_text, fixed = TRUE) &&
-    grepl("Both use the original UMAP coordinates and update instantly", app_text, fixed = TRUE) &&
+    identical(app_env$scrna_group_colors("treated", embedding_filter_values),
+              app_env$scrna_group_colors(c("control", "treated"), embedding_filter_values)) &&
     !grepl("scrna_recalculate_embedding", app_text, fixed = TRUE) &&
     global_ranges$x[[1]] < 10 && global_ranges$x[[2]] > 20,
   "interactive UMAP supports CELLxGENE-style metadata value filters and explicit displayed-cell selection"
