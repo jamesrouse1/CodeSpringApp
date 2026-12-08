@@ -116,6 +116,22 @@ scrna_load_map_rows <- function(path, metadata_paths, keep, requested_cells = ch
   x
 }
 
+scenic_activity_column <- function(path, regulon) {
+  headers <- strsplit(readLines(path, n = 1L, warn = FALSE), "\t", fixed = TRUE)[[1]]
+  if (!all(c("cell", regulon) %in% headers) || anyDuplicated(headers)) stop("Choose a regulon from this SCENIC run.")
+  classes <- rep("NULL", length(headers))
+  classes[match(c("cell", regulon), headers)] <- c("character", "numeric")
+  scores <- utils::read.delim(path, colClasses = classes, check.names = FALSE, quote = "")
+  if (anyDuplicated(scores$cell)) stop("The SCENIC run contains duplicate cell IDs.")
+  scores
+}
+
+scenic_map_values <- function(cells, scores, regulon) {
+  idx <- match(cells, scores$cell)
+  if (anyNA(idx)) stop("The selected SCENIC run does not cover all displayed cells.")
+  scores[[regulon]][idx]
+}
+
 scrna_export_plot <- function(x, settings, expression = NULL) {
   if (!NROW(x)) stop("No cells match this export.")
   point_size <- scrna_embedding_publication_point_size(NROW(x), settings$point_size)
@@ -165,6 +181,10 @@ scrna_run_figure_export <- function(directory) {
   columns <- unique(c("cell", "UMAP_1", "UMAP_2", settings$field, names(settings$filters)))
   x <- scrna_load_map_rows(request$coordinates, request$metadata, columns, filters = settings$filters)
   if (NROW(x) != request$count) stop("The number of matching cells changed. Request a new export.")
+  if (!is.null(request$activity_path)) {
+    scores <- scenic_activity_column(request$activity_path, settings$field)
+    x[[settings$field]] <- scenic_map_values(x$cell, scores, settings$field)
+  }
   expression <- if (nzchar(settings$gene)) {
     utils::read.delim(request$expression, stringsAsFactors = FALSE, colClasses = c(cell = "character", expression = "numeric"))
   }

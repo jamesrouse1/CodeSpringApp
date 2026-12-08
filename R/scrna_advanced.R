@@ -103,7 +103,9 @@ scenic_server <- function(input, output, session, current_project) {
     if (!length(dirs)) return(NULL)
     selected <- selected_choice(isolate(input$scenic_run), dirs, dirs[[1]])
     fields <- scrna_embedding_filter_fields(current_project())
-    tagList(selectInput("scenic_run", "Analysis run", choices = stats::setNames(dirs, basename(dirs)), selected = selected),
+    tagList(if (any(file.exists(file.path(dirs, "activities.tsv.gz"))))
+        tags$p("For a per-cell UMAP, open Results Explorer and choose Color by → Regulon activity."),
+      selectInput("scenic_run", "Analysis run", choices = stats::setNames(dirs, basename(dirs)), selected = selected),
       if (length(fields)) selectInput("scenic_group", "Group activity plot by", choices = fields,
         selected = selected_choice(isolate(input$scenic_group), fields, fields[[1]])) else tags$p("No grouping column is available in this embedding."))
   })
@@ -118,4 +120,5 @@ scenic_server <- function(input, output, session, current_project) {
     meta <- scrna_embedding_table(current_project(), columns = field, max_points = Inf)
     scenic_group_plot(utils::read.delim(path, check.names = FALSE, colClasses = c(cell = "character")), meta, field)
   })
+  runs
 }

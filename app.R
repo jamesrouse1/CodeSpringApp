@@ -25350,10 +25350,11 @@ server <- function(input, output, session) {
     tagList(
       if (length(embedding_views) > 1L) selectInput("scrna_embedding_view", "Embedding", choices = embedding_views, selected = selected_view, selectize = FALSE),
       div(class = "scrna-color-switch",
-        radioButtons("scrna_embedding_color_mode", "Color by", choices = c("Metadata" = "metadata", "Score" = "score", "Gene expression" = "marker"),
+        radioButtons("scrna_embedding_color_mode", "Color by", choices = c("Metadata" = "metadata", "Score" = "score", "Regulon activity" = "regulon", "Gene expression" = "marker"),
           selected = isolate(input$scrna_embedding_color_mode) %||% "metadata", inline = TRUE)),
       conditionalPanel("input.scrna_embedding_color_mode == 'marker'", uiOutput("scrna_embedding_marker_gene_ui")),
       conditionalPanel("input.scrna_embedding_color_mode == 'score'", uiOutput("scrna_score_ui")),
+      conditionalPanel("input.scrna_embedding_color_mode == 'regulon'", uiOutput("scrna_map_scenic_run_ui"), uiOutput("scrna_map_regulon_ui")),
       uiOutput("scrna_embedding_filter_ui"),
       tags$details(class = "scrna-control-section", tags$summary("Display settings"),
         checkboxInput("scrna_embedding_legend", "Show legend", value = isolate(input$scrna_embedding_legend) %||% TRUE),
@@ -25516,7 +25517,33 @@ server <- function(input, output, session) {
             tags$p(class = "muted small-note", "The table shows up to 2,000 exact selections. Download the full metadata table for complete export."),
             table_output("scrna_selected_cells"))
   })
-  scenic_server(input, output, session, current_project)
+  scenic_runs <- scenic_server(input, output, session, current_project)
+  activity_files <- reactive({
+    req(identical(input$scrna_embedding_color_mode, "regulon"))
+    dirs <- scenic_runs()
+    paths <- file.path(dirs, "activities.tsv.gz")
+    stats::setNames(paths[file.exists(paths)], basename(dirs[file.exists(paths)]))
+  })
+  output$scrna_map_scenic_run_ui <- renderUI({
+    paths <- activity_files()
+    if (!length(paths)) return(tags$p("Complete a SCENIC run in Run Pipeline to display regulon activity."))
+    selectInput("scrna_map_scenic_run", "Completed SCENIC run", choices = paths,
+      selected = selected_choice(isolate(input$scrna_map_scenic_run), paths, paths[[1]]))
+  })
+  activity_path <- reactive({
+    path <- input$scrna_map_scenic_run
+    req(length(path) == 1L, path %in% activity_files())
+    path
+  })
+  output$scrna_map_regulon_ui <- renderUI({
+    choices <- setdiff(scrna_table_columns(activity_path()), "cell")
+    req(length(choices))
+    selectInput("scrna_map_regulon", "Regulon (AUCell activity)", choices = choices,
+      selected = selected_choice(isolate(input$scrna_map_regulon), choices, choices[[1]]))
+  })
+  activity_scores <- reactive({
+    scenic_activity_column(activity_path(), req(input$scrna_map_regulon))
+  })
   output$scrna_score_ui <- renderUI({
     req(identical(input$scrna_embedding_color_mode, "score"))
     scrna_embedding_stamp()
@@ -25525,6 +25552,7 @@ server <- function(input, output, session) {
     selectInput("scrna_map_score", "Signature score or numeric metadata", choices = fields, selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
   })
   map_field <- reactive({
+    if (identical(input$scrna_embedding_color_mode, "regulon")) return(req(input$scrna_map_regulon))
     if (identical(input$scrna_embedding_color_mode, "score")) return(req(input$scrna_map_score))
     input$scrna_embedding_filter_field %||% ""
   })
@@ -25537,7 +25565,10 @@ server <- function(input, output, session) {
     max_points <- if (identical(display_choice, "all")) Inf else suppressWarnings(as.numeric(display_choice))
     if (is.na(max_points) || max_points < 1L) max_points <- 75000L
     filters <- scrna_active_embedding_filters()
-    scrna_embedding_table(p, columns = c(map_field(), names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
+    x <- scrna_embedding_table(p, columns = c(map_field(), names(filters), "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), max_points = max_points, view = embedding_view, filters = filters)
+    if (identical(input$scrna_embedding_color_mode, "regulon"))
+      x[[map_field()]] <- scenic_map_values(x$cell, activity_scores(), map_field())
+    x
   })
   output$scrna_map_context <- renderText({
     p <- current_project(); req(is_scrna_project(p))
@@ -25643,7 +25674,7 @@ server <- function(input, output, session) {
     if (marker) validate(need(nzchar(gene), "Choose a marker gene before exporting."))
     field <- if (marker) "" else map_field()
     list(view = view, field = field, gene = gene, filters = scrna_active_embedding_filters(),
-      discrete = !identical(input$scrna_embedding_color_mode, "score") && field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
+      discrete = !(input$scrna_embedding_color_mode %||% "metadata") %in% c("score", "regulon") && field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
       point_size = input$scrna_embedding_point_size %||% 2, opacity = input$scrna_embedding_opacity %||% 0.72,
       legend = isTRUE(input$scrna_embedding_legend %||% TRUE),
       ranges = if (identical(input$scrna_embedding_coordinate_mode %||% "global", "global"))
@@ -25696,8 +25727,9 @@ server <- function(input, output, session) {
       }
       root <- scrna_export_root()
       dir.create(root, recursive = TRUE, showWarnings = FALSE)
-      request <- list(settings = settings, count = attr(scrna_map_data(), "matching_cells"), coordinates = coords,
-        metadata = metadata, expression = expression, files = scrna_map_fingerprint(unique(c(coords, metadata, expression))), libraries = .libPaths())
+      activity <- if (identical(input$scrna_embedding_color_mode, "regulon")) activity_path()
+      request <- list(settings = settings, activity_path = activity, count = attr(scrna_map_data(), "matching_cells"), coordinates = coords,
+        metadata = metadata, expression = expression, files = scrna_map_fingerprint(unique(c(coords, metadata, expression, activity))), libraries = .libPaths())
       directory <- tempfile(paste0(format(Sys.time(), "%Y%m%d-%H%M%S"), "-"), tmpdir = root)
       if (!dir.create(directory)) stop("Could not create an export request.")
       id <- basename(directory)
