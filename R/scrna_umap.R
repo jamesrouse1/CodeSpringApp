@@ -1,0 +1,188 @@
+# Shared by the Shiny explorer and its Slurm figure worker.
+
+scrna_embedding_auto_point_size <- function(n_cells) {
+  n_cells <- suppressWarnings(as.numeric(n_cells))
+  if (!is.finite(n_cells) || n_cells < 1) return(2.25)
+  max(1.6, min(6, 2.8 * sqrt(50000 / n_cells)))
+}
+
+scrna_embedding_publication_point_size <- function(n_cells, requested = 2) {
+  requested <- suppressWarnings(as.numeric(requested))
+  if (!is.finite(requested)) requested <- 2
+  interactive_size <- max(requested, scrna_embedding_auto_point_size(n_cells))
+  max(0.12, min(1.5, interactive_size * 0.25))
+}
+
+scrna_figure_theme <- function() {
+  ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(
+      text = ggplot2::element_text(colour = "#193545"),
+      plot.title = ggplot2::element_text(face = "bold", size = 16),
+      plot.subtitle = ggplot2::element_text(colour = "#4D6570", size = 11, margin = ggplot2::margin(t = 3, b = 10)),
+      axis.title = ggplot2::element_text(size = 11),
+      axis.text = ggplot2::element_text(colour = "#425966"),
+      panel.grid.minor = ggplot2::element_blank(),
+      panel.grid.major = ggplot2::element_line(colour = "#E8EEEF", linewidth = 0.3),
+      plot.background = ggplot2::element_rect(fill = "white", colour = NA),
+      plot.margin = ggplot2::margin(12, 16, 12, 12),
+      legend.title = ggplot2::element_text(face = "bold", size = 10),
+      legend.key.height = grid::unit(0.45, "cm")
+    )
+}
+
+scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, point_size, opacity = 0.72, show_legend = TRUE, ranges = list(x = NULL, y = NULL)) {
+  x$.color_value <- suppressWarnings(as.numeric(values))
+  x <- x[is.finite(x$.color_value), , drop = FALSE]
+  if (!NROW(x)) return(NULL)
+  # Low values are drawn first so the biologically strongest cells remain
+  # visible without changing the embedding or separating it into panels.
+  x <- x[order(x$.color_value), , drop = FALSE]
+  ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2, color = .data$.color_value)) +
+    ggplot2::geom_point(size = point_size, alpha = opacity, stroke = 0) +
+    ggplot2::scale_colour_gradientn(name = legend_title, colours = scrna_expression_palette()) +
+    ggplot2::coord_fixed(xlim = ranges$x, ylim = ranges$y) +
+    ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
+    scrna_figure_theme() +
+    ggplot2::theme(legend.position = if (isTRUE(show_legend)) "right" else "none")
+}
+
+scrna_discrete_palette <- function(n) {
+  n <- suppressWarnings(as.integer(n))
+  if (is.na(n) || n < 1L) return(character(0))
+  # Categorical metadata must not imply an ordering. This deliberately
+  # shuffled qualitative palette keeps adjacent factor levels visually
+  # distinct, while the jpplot gradient is reserved for numeric values.
+  colors <- c(
+    "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#6A3D9A",
+    "#56B4E9", "#805433", "#AC384C", "#435466", "#7570B3", "#E7298A",
+    "#66A61E", "#A6761D", "#1F78B4", "#FF7F00", "#33A02C", "#984EA3",
+    "#A65628", "#F781BF", "#17BECF", "#BCBD22", "#8C564B", "#4D4D4D"
+  )
+  if (n > length(colors)) {
+    extra <- grDevices::hcl.colors(n - length(colors), palette = "Dynamic")
+    colors <- c(colors, extra)
+  }
+  colors[seq_len(n)]
+}
+
+scrna_group_colors <- function(displayed, choices) {
+  groups <- sort(unique(c(as.character(displayed), unname(choices))))
+  stats::setNames(scrna_discrete_palette(length(groups)), groups)
+}
+
+scrna_expression_palette <- function() {
+  # Exact fixed anchors from jpplot.cmapjp(): the upper 75% of RdYlBu_r,
+  # beginning at light blue and ending at deep red. Explicit hex values keep
+  # the R/Plotly dashboard consistent with the Scanpy jpplot colormap.
+  c("#90C3DD", "#C2E4EF", "#ECF7E1", "#FEF4AF", "#FDD484", "#FBA25B", "#F0653F", "#D42D26", "#A50026")
+}
+
+scrna_load_map_rows <- function(path, metadata_paths, keep, requested_cells = character(), filters = list()) {
+  required <- c("cell", "UMAP_1", "UMAP_2")
+  headers <- strsplit(readLines(path, n = 1L, warn = FALSE), "\t", fixed = TRUE)[[1L]]
+  path_keep <- intersect(keep, headers)
+  classes <- stats::setNames(rep("NULL", length(headers)), headers)
+  classes[path_keep] <- NA_character_
+  if ("cell" %in% path_keep) classes["cell"] <- "character"
+  x <- tryCatch(utils::read.delim(path, check.names = FALSE, stringsAsFactors = FALSE, colClasses = classes), error = function(e) data.frame())
+  if (!NROW(x) || !all(required %in% names(x))) return(data.frame())
+  for (metadata_path in metadata_paths) {
+    metadata_headers <- strsplit(readLines(metadata_path, n = 1L, warn = FALSE), "\t", fixed = TRUE)[[1L]]
+    metadata_keep <- unique(c("cell", setdiff(intersect(keep, metadata_headers), required)))
+    if (length(metadata_keep) <= 1L || !"cell" %in% metadata_headers) next
+    metadata_classes <- stats::setNames(rep("NULL", length(metadata_headers)), metadata_headers)
+    metadata_classes[metadata_keep] <- NA_character_
+    metadata_classes["cell"] <- "character"
+    metadata <- tryCatch(utils::read.delim(metadata_path, check.names = FALSE, stringsAsFactors = FALSE, colClasses = metadata_classes), error = function(e) data.frame())
+    if (!NROW(metadata) || !"cell" %in% names(metadata)) next
+    index <- match(as.character(x$cell), as.character(metadata$cell))
+    for (column in setdiff(metadata_keep, "cell")) x[[column]] <- metadata[[column]][index]
+  }
+  x$UMAP_1 <- suppressWarnings(as.numeric(x$UMAP_1)); x$UMAP_2 <- suppressWarnings(as.numeric(x$UMAP_2))
+  x <- x[is.finite(x$UMAP_1) & is.finite(x$UMAP_2), , drop = FALSE]
+  if (length(requested_cells)) x <- x[x$cell %in% requested_cells, , drop = FALSE]
+  if (length(filters)) {
+    for (column in names(filters)) {
+      selected <- unique(as.character(filters[[column]]))
+      if (!column %in% names(x) || !length(selected)) {
+        x <- x[FALSE, , drop = FALSE]
+        break
+      }
+      labels <- trimws(as.character(x[[column]]))
+      labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
+      x <- x[labels %in% selected, , drop = FALSE]
+    }
+  }
+  x
+}
+
+scrna_export_plot <- function(x, settings, expression = NULL) {
+  if (!NROW(x)) stop("No cells match this export.")
+  point_size <- scrna_embedding_publication_point_size(NROW(x), settings$point_size)
+  opacity <- settings$opacity
+  global_ranges <- settings$ranges
+  field_label <- gsub("_", " ", settings$field, fixed = TRUE)
+  title <- if (identical(settings$view, "unintegrated")) "Initial UMAP" else "UMAP"
+  if (nzchar(settings$gene)) title <- paste(title, "of", settings$gene, "expression")
+  else if (nzchar(field_label)) title <- paste(title, "by", field_label)
+  caption <- ggplot2::labs(subtitle = paste(format(NROW(x), big.mark = ","), "cells"))
+  if (nzchar(settings$gene)) {
+    index <- match(x$cell, expression$cell)
+    if (anyNA(index) || is.null(expression)) stop("Marker-expression values are missing for cells in this embedding.")
+    return(scrna_continuous_embedding_ggplot(x, expression$expression[index], title, settings$gene,
+      point_size, opacity, settings$legend, global_ranges) + caption)
+  }
+  value <- if (nzchar(settings$field)) x[[settings$field]] else rep("All cells", NROW(x))
+  if (is.null(value)) stop("The selected metadata column is missing from the embedding.")
+  if (!settings$discrete && is.numeric(value)) {
+    return(scrna_continuous_embedding_ggplot(x, value, title, field_label, point_size, opacity, settings$legend, global_ranges) + caption)
+  }
+  labels <- as.character(value)
+  labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
+  x$.color_value <- labels
+  palette <- scrna_group_colors(labels, settings$groups)
+  base <- ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2)) +
+    ggplot2::coord_fixed(xlim = global_ranges$x, ylim = global_ranges$y, ratio = 1) +
+    ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
+    caption + scrna_figure_theme() +
+    ggplot2::theme(legend.position = if (settings$legend) "right" else "none")
+  base + ggplot2::geom_point(ggplot2::aes(color = .data$.color_value), size = point_size, alpha = opacity) +
+    ggplot2::scale_color_manual(values = palette, name = tools::toTitleCase(field_label))
+}
+
+scrna_map_fingerprint <- function(paths) {
+  info <- file.info(paths)
+  if (anyNA(info$size)) stop("A source table is missing. Reopen the map and request a new export.")
+  data.frame(path = paths, bytes = info$size, modified = as.numeric(info$mtime))
+}
+
+scrna_run_figure_export <- function(directory) {
+  request <- readRDS(file.path(directory, "request.rds"))
+  .libPaths(unique(c(request$libraries, .libPaths())))
+  current <- function() identical(scrna_map_fingerprint(request$files$path), request$files)
+  if (!current()) stop("Source data changed after this request. Request a new export.")
+  settings <- request$settings
+  columns <- unique(c("cell", "UMAP_1", "UMAP_2", settings$field, names(settings$filters)))
+  x <- scrna_load_map_rows(request$coordinates, request$metadata, columns, filters = settings$filters)
+  if (NROW(x) != request$count) stop("The number of matching cells changed. Request a new export.")
+  expression <- if (nzchar(settings$gene)) {
+    utils::read.delim(request$expression, stringsAsFactors = FALSE, colClasses = c(cell = "character", expression = "numeric"))
+  }
+  if (!current()) stop("Source data changed while reading the figure. Request a new export.")
+  figure <- scrna_export_plot(x, settings, expression)
+  stage <- tempfile("render-", tmpdir = directory)
+  if (!dir.create(stage)) stop("Could not create the figure output directory.")
+  on.exit(unlink(stage, recursive = TRUE), add = TRUE)
+  ggplot2::ggsave(file.path(stage, "umap.png"), figure, width = 8.5, height = 7, units = "in", dpi = 300, bg = "white")
+  ggplot2::ggsave(file.path(stage, "umap.pdf"), figure, width = 8.5, height = 7, units = "in", device = grDevices::pdf, useDingbats = FALSE)
+  if (!file.rename(stage, file.path(directory, "figures"))) stop("Could not publish the exported figures.")
+}
+
+if (sys.nframe() == 0L) {
+  args <- commandArgs(trailingOnly = TRUE)
+  stopifnot(length(args) == 1L)
+  tryCatch(scrna_run_figure_export(args[[1]]), error = function(e) {
+    writeLines(conditionMessage(e), file.path(args[[1]], "failed.txt"))
+    stop(e)
+  })
+}

@@ -166,7 +166,7 @@ assert(
   !app_env$scrna_uses_input_manifest(list(analysis_key = "scrna", scrna_input_mode = "single")) &&
     app_env$scrna_uses_input_manifest(list(analysis_key = "scrna", scrna_input_mode = "multiple")) &&
     grepl("Read a processed Seurat or Scanpy object", app_text, fixed = TRUE) &&
-    grepl("One folder containing all samples", app_text, fixed = TRUE) &&
+    grepl("One folder or file per line", app_text, fixed = TRUE) &&
     grepl("new_scrna_inputs_editor_ui", app_text, fixed = TRUE) &&
     grepl("Use an existing sample-design file instead", app_text, fixed = TRUE),
   "scRNA setup separates processed objects from new single- or multi-sample analyses"
@@ -2517,7 +2517,7 @@ assert(
   grepl('tabPanel("Samples & Design"', app_text, fixed = TRUE) &&
     grepl('updateTabsetPanel(session, "web_main_tabs", selected = "Samples & Design")', server_source, fixed = TRUE) &&
     grepl('output$new_scrna_inputs_editor_ui <- renderUI', server_source, fixed = TRUE) &&
-    grepl('design_form_table_ui(samples, prefix = "new_scrna_form"', server_source, fixed = TRUE),
+    grepl('scrna_sample_editor(samples, "new_scrna_form")', server_source, fixed = TRUE),
   "detected scRNA samples open in the top-level RNA-style form editor"
 )
 assert(

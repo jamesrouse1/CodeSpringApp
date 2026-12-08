@@ -562,6 +562,7 @@ if (!file.exists(SAREK_EXPLORER_HELPERS)) stop("Sarek explorer helpers are missi
 if (!file.exists(SAREK_CLINVAR_HELPERS)) stop("Sarek ClinVar helpers are missing: ", SAREK_CLINVAR_HELPERS)
 if (!file.exists(SAREK_MANIFEST_SHINY)) stop("Sarek Shiny module is missing: ", SAREK_MANIFEST_SHINY)
 if (!file.exists(CUTRUN_NFCORE_HELPERS)) stop("CUT&RUN nf-core helpers are missing: ", CUTRUN_NFCORE_HELPERS)
+source(file.path(APP_ROOT, "R", "scrna_umap.R"), local = TRUE)
 source(SAREK_MANIFEST_HELPERS, local = FALSE)
 source(SAREK_BAM_INSPECTOR_HELPERS, local = FALSE)
 source(SAREK_NEXTFLOW_INPUT_HELPERS, local = FALSE)
@@ -3872,7 +3873,7 @@ apply_design_form_values <- function(df, values, prefix = "design_form") {
   df
 }
 
-design_form_table_ui <- function(df, prefix = "design_form", columns = NULL) {
+design_form_table_ui <- function(df, prefix = "design_form", columns = NULL, read_only = character()) {
   if (!NROW(df)) return(div(class = "empty-box", "No editable rows are available."))
   columns <- columns %||% design_matrix_columns(df)
   columns <- intersect(as.character(columns), names(df))
@@ -3886,7 +3887,9 @@ design_form_table_ui <- function(df, prefix = "design_form", columns = NULL) {
       tags$tbody(lapply(seq_len(NROW(df)), function(row) {
         tags$tr(lapply(columns, function(column) {
           value <- df[[column]][row] %||% ""
-          control <- if (identical(column, "include")) {
+          control <- if (column %in% read_only) {
+            tags$strong(as.character(value))
+          } else if (identical(column, "include")) {
             checkboxInput(design_form_input_id(row, column, prefix), label = NULL, value = as_design_bool(value))
           } else if (identical(column, "status")) {
             tags$span(class = "design-row-status", as.character(value))
@@ -3898,6 +3901,15 @@ design_form_table_ui <- function(df, prefix = "design_form", columns = NULL) {
       }))
     )
   )
+}
+
+scrna_sample_editor <- function(samples, prefix) {
+  source_fields <- intersect(c("input_type", "input_path", "fastq_sample"), names(samples))
+  metadata <- setdiff(names(samples), source_fields)
+  tagList(
+    design_form_table_ui(samples, prefix = prefix, columns = metadata),
+    if (NROW(samples)) tags$details(class = "scrna-resource-row", tags$summary("Input files and folders"),
+      design_form_table_ui(samples, prefix = prefix, columns = c("sample_id", source_fields), read_only = "sample_id")))
 }
 
 design_matrix_ui <- function(df, project = NULL) {
@@ -11339,7 +11351,7 @@ submit_screen_message <- function(step, sample = "", job_id = "", input_mode = "
   paste(lines, collapse = "\n")
 }
 
-submit_sbatch <- function(project, step, script, args, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0), dependency_condition = "afterok", sbatch_options = character(0)) {
+submit_sbatch <- function(project, step, script, args, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0), dependency_condition = "afterok", sbatch_options = character(0), quote_argv = FALSE) {
   log_dir <- file.path(dirname(project$data_dir), "log")
   dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
   tool_slug <- clean_name(log_name, clean_name(step, "job"))
@@ -11386,7 +11398,7 @@ submit_sbatch <- function(project, step, script, args, log_name, input_mode = ""
   on.exit(setwd(old_wd), add = TRUE)
   dir.create(wd, recursive = TRUE, showWarnings = FALSE)
   setwd(wd)
-  out <- tryCatch(system2(cmd[1], cmd[-1], stdout = TRUE, stderr = TRUE), error = function(e) conditionMessage(e))
+  out <- tryCatch(system2(cmd[1], if (quote_argv) shQuote(cmd[-1]) else cmd[-1], stdout = TRUE, stderr = TRUE), error = function(e) conditionMessage(e))
   out_text <- paste(out, collapse = "\n")
   job_id <- parse_sbatch_job_id(out_text)
   writeLines(c("", "sbatch response:", out_text, paste("job_id:", job_id %||% "")), submit_log, sep = "\n", useBytes = TRUE)
@@ -13728,7 +13740,7 @@ submit_cutrun_macs2_jobs <- function(project, qvalue = "0.01", peak_type = "auto
 scrna_manifest <- function(project) {
   path <- project$scrna_input_manifest %||% project$design_matrix_path %||% ""
   if (!nzchar(path) || !file.exists(path)) return(data.frame())
-  tryCatch(utils::read.delim(path, check.names = FALSE, stringsAsFactors = FALSE), error = function(e) data.frame())
+  tryCatch(utils::read.delim(path, check.names = FALSE, colClasses = "character", quote = ""), error = function(e) data.frame())
 }
 
 scrna_is_pbmc3k_example <- function(project) {
@@ -13813,28 +13825,37 @@ scrna_fastq_pairs <- function(path) {
   if (!dir.exists(path)) return(data.frame(r1 = character(0), r2 = character(0), stringsAsFactors = FALSE))
   files <- list.files(path, full.names = TRUE, recursive = FALSE)
   files <- files[grepl("\\.(fastq|fq)\\.gz$", files, ignore.case = TRUE)]
-  r1 <- sort(files[grepl("_R1(_|\\.)", basename(files), ignore.case = TRUE)])
-  if (!length(r1)) return(data.frame(r1 = character(0), r2 = character(0), stringsAsFactors = FALSE))
-  r2 <- vapply(r1, function(file) {
-    candidate <- sub("_R1_", "_R2_", file, ignore.case = TRUE)
-    if (identical(candidate, file)) candidate <- sub("_R1\\.", "_R2.", file, ignore.case = TRUE)
-    candidate
-  }, character(1))
-  data.frame(r1 = r1, r2 = r2, stringsAsFactors = FALSE)
+  r1 <- sort(files[grepl("_R1(_[0-9]+)?[.](fastq|fq)[.]gz$", basename(files), ignore.case = TRUE)])
+  mate <- sub("_R1((_[0-9]+)?[.](fastq|fq)[.]gz)$", "_R2\\1", basename(r1), ignore.case = TRUE)
+  matched <- match(tolower(mate), tolower(basename(files)))
+  r2 <- ifelse(is.na(matched), file.path(path, mate), files[matched])
+  data.frame(r1 = r1, r2 = as.character(r2), stringsAsFactors = FALSE)
+}
+
+scrna_fastq_prefix <- function(file) {
+  sub("(_S[0-9]+)?(_L[0-9]+)?_R[12](_[0-9]+)?[.](fastq|fq)[.]gz$", "",
+      basename(file), ignore.case = TRUE)
 }
 
 scrna_fastq_sample_names <- function(path) {
-  pairs <- scrna_fastq_pairs(path)
-  if (!NROW(pairs)) return(character(0))
-  names <- basename(pairs$r1)
-  names <- sub("_S[0-9]+_L[0-9]+_R1_.*$", "", names, ignore.case = TRUE)
-  names <- sub("_L[0-9]+_R1_.*$", "", names, ignore.case = TRUE)
-  unique(names[nzchar(names)])
+  unique(scrna_fastq_prefix(scrna_fastq_pairs(path)$r1))
 }
 
-scrna_fastq_input_rows <- function(path, single_sample_name = "") {
-  path <- normalizePath(path.expand(trimws(as.character(path %||% ""))), winslash = "/", mustWork = FALSE)
-  prefixes <- scrna_fastq_sample_names(path)
+scrna_fastq_input_rows <- function(path, single_sample_name = "", selected_prefix = NULL) {
+  path <- normalizePath(path.expand(trimws(as.character(path %||% ""))), winslash = "/", mustWork = TRUE)
+  pairs <- scrna_fastq_pairs(path)
+  prefixes <- scrna_fastq_prefix(pairs$r1)
+  if (!is.null(selected_prefix)) {
+    pairs <- pairs[prefixes %in% selected_prefix, , drop = FALSE]
+    prefixes <- scrna_fastq_prefix(pairs$r1)
+  }
+  missing <- pairs$r2[!file.exists(pairs$r2)]
+  if (length(missing)) stop("Missing FASTQ mate: ", missing[[1]])
+  reverse_files <- list.files(path, pattern = "_R2(_[0-9]+)?[.](fastq|fq)[.]gz$", full.names = TRUE, ignore.case = TRUE)
+  if (!is.null(selected_prefix)) reverse_files <- reverse_files[scrna_fastq_prefix(reverse_files) %in% selected_prefix]
+  orphan <- setdiff(reverse_files, pairs$r2)
+  if (length(orphan)) stop("Missing R1 mate for ", orphan[[1]])
+  prefixes <- unique(prefixes)
   if (!length(prefixes)) stop("No matched 10x R1/R2 FASTQ sample prefixes were detected in: ", path)
   custom <- trimws(as.character(single_sample_name %||% ""))
   sample_ids <- if (length(prefixes) == 1L && nzchar(custom)) clean_name(custom, "sample") else clean_name(prefixes, "sample")
@@ -13854,15 +13875,36 @@ scrna_raw_matrix_path <- function(path) {
   grepl("(^|/)([^/]+_)?raw_(feature_bc_matrix|gene_bc_matrices)(_h5)?([.]h5)?(/|$)", path, ignore.case = TRUE)
 }
 
+# A run folder can contain several unrelated HDF5 files (e.g. molecule_info).
+# Inspect nonstandard filenames before including them in a recursive scan.
+scrna_is_10x_h5 <- function(path) {
+  if (!requireNamespace("hdf5r", quietly = TRUE)) return(FALSE)
+  tryCatch({
+    f <- hdf5r::H5File$new(path, mode = "r")
+    on.exit(f$close_all())
+    any(vapply(names(f), function(name) {
+      group <- f[[name]]
+      inherits(group, "H5Group") && all(c("barcodes", "data", "indices", "indptr", "shape") %in% names(group)) &&
+        any(c("features", "genes") %in% names(group))
+    }, logical(1)))
+  }, error = function(e) FALSE)
+}
+
 scrna_filtered_matrix_dirs <- function(path, discover_children = TRUE) {
   path <- normalizePath(path.expand(trimws(as.character(path %||% ""))), winslash = "/", mustWork = FALSE)
   if (!file.exists(path) || scrna_raw_matrix_path(path)) return(character(0))
-  if (identical(scrna_detect_input_type(path), "filtered_10x_matrix")) return(path)
-  if (!dir.exists(path)) return(character(0))
+  if (!dir.exists(path) || !isTRUE(discover_children)) {
+    if (identical(scrna_detect_input_type(path), "filtered_10x_matrix")) return(path)
+    if (!dir.exists(path)) return(character(0))
+  }
   if (isTRUE(discover_children)) {
-    files <- list.files(path, pattern = "^matrix[.]mtx([.]gz)?$|filtered_(feature_bc_matrix|gene_bc_matrices_h5)[.]h5$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+    files <- list.files(path, pattern = "^matrix[.]mtx([.]gz)?$|[.]h5$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+    files <- files[!scrna_raw_matrix_path(files)]
     if (!length(files)) return(character(0))
-    candidates <- ifelse(grepl("[.]h5$", files, ignore.case = TRUE), files, dirname(files))
+    h5 <- grepl("[.]h5$", files, ignore.case = TRUE)
+    named <- grepl("filtered_(feature_bc_matrix|gene_bc_matrices_h5)[.]h5$", files, ignore.case = TRUE)
+    other <- files[h5 & !named]
+    candidates <- c(dirname(files[!h5]), files[named], other[vapply(other, scrna_is_10x_h5, logical(1))])
   } else {
     candidates <- file.path(rep(c(path, file.path(path, "outs")), each = 3),
                             c("filtered_feature_bc_matrix", "filtered_feature_bc_matrix.h5", "filtered_gene_bc_matrices_h5.h5"))
@@ -13885,7 +13927,7 @@ scrna_matrix_input_rows <- function(path, single_sample_name = "", discover_chil
     parent <- dirname(dir)
     if (basename(parent) == "filtered_gene_bc_matrices") {
       parent <- dirname(parent)
-    } else if (!stem %in% c("filtered_feature_bc_matrix", "sample_filtered_feature_bc_matrix", "filtered_gene_bc_matrices_h5")) {
+    } else if (!stem %in% c("filtered_feature_bc_matrix", "sample_filtered_feature_bc_matrix", "filtered_gene_bc_matrices_h5", "matrix", "counts")) {
       return(clean_name(sub("_filtered_feature_bc_matrix$", "", stem), "sample"))
     }
     if (basename(parent) %in% c("outs", "count")) parent <- dirname(parent)
@@ -13903,6 +13945,77 @@ scrna_matrix_input_rows <- function(path, single_sample_name = "", discover_chil
     stringsAsFactors = FALSE,
     check.names = FALSE
   )
+}
+
+scrna_discover_inputs <- function(paths, type = "auto", sample_name = "") {
+  paths <- unique(trimws(unlist(strsplit(paths, "\n", fixed = TRUE), use.names = FALSE)))
+  paths <- path.expand(paths[nzchar(paths)])
+  if (!length(paths)) stop("Enter at least one server path.")
+  if (any(!startsWith(paths, "/"))) stop("Use an absolute server path for each entry.")
+  missing <- paths[!file.exists(paths)]
+  if (length(missing)) stop("Path does not exist: ", missing[[1]])
+  scan_path <- function(path) {
+    if (file.access(path, 4) != 0) stop("Cannot read ", path)
+    dir <- dir.exists(path)
+    file <- basename(path)
+    mex_file <- !dir && grepl("^(matrix[.]mtx|(genes|features|barcodes)[.]tsv)([.]gz)?$", file, ignore.case = TRUE)
+    fastq_file <- !dir && grepl("_R[12](_[0-9]+)?[.](fastq|fq)[.]gz$", file, ignore.case = TRUE)
+    rows <- list()
+    if (type != "fastq_folder" && !fastq_file) {
+      base <- if (mex_file) dirname(path) else path
+      matrices <- scrna_filtered_matrix_dirs(base, discover_children = !mex_file)
+      if (length(matrices)) rows <- lapply(matrices, scrna_matrix_input_rows, discover_children = FALSE)
+    }
+    if (type != "filtered_10x_matrix" && (dir || fastq_file)) {
+      files <- if (dir) list.files(path, pattern = "_R[12](_[0-9]+)?[.](fastq|fq)[.]gz$",
+        recursive = TRUE, full.names = TRUE, ignore.case = TRUE) else path
+      folders <- unique(dirname(files))
+      if (length(folders)) {
+        reads <- lapply(folders, function(folder) {
+          prefixes <- if (fastq_file) scrna_fastq_prefix(path) else unique(scrna_fastq_prefix(files[dirname(files) == folder]))
+          found <- scrna_fastq_input_rows(folder, selected_prefix = prefixes)
+          if (!all(prefixes %in% found$fastq_sample)) stop("An R1 FASTQ is missing in ", folder)
+          found
+        })
+        rows <- c(rows, reads)
+      }
+    }
+    if (!length(rows)) stop("No matching filtered 10x matrix or paired 10x FASTQs found at ", path,
+      ". Choose a MEX folder, a filtered H5 file or a folder containing sample inputs.")
+    do.call(rbind, rows)
+  }
+  rows <- unique(do.call(rbind, lapply(normalizePath(paths), scan_path)))
+  if (nzchar(sample_name)) {
+    if (NROW(rows) != 1L) stop("A sample-name override applies to one sample. Clear it to infer names for a batch.")
+    rows$sample_id <- clean_name(sample_name)
+  }
+  rows
+}
+
+scrna_source_key <- function(rows) {
+  path <- rows$input_path
+  # The two Cell Ranger encodings beside one another identify one capture.
+  matrix <- rows$input_type == "filtered_10x_matrix"
+  path[matrix] <- sub("(filtered_feature_bc_matrix)[.]h5$", "\\1", path[matrix])
+  legacy <- matrix & grepl("/filtered_gene_bc_matrices_h5[.]h5$", path)
+  for (i in which(legacy)) {
+    folder <- sub("_h5[.]h5$", "", path[[i]])
+    if (!dir.exists(folder)) next
+    genomes <- scrna_filtered_matrix_dirs(folder)
+    if (length(genomes) == 1L) path[[i]] <- genomes[[1]]
+  }
+  paste(rows$input_type, path, rows$fastq_sample, sep = "\r")
+}
+
+scrna_merge_discovered <- function(current, found) {
+  keys <- scrna_source_key(found)
+  found <- found[!duplicated(keys) & !keys %in% scrna_source_key(current), , drop = FALSE]
+  for (col in setdiff(names(current), names(found))) found[[col]] <- rep("", NROW(found))
+  merged <- rbind(current, found[, names(current), drop = FALSE])
+  collision <- anyDuplicated(merged$sample_id)
+  if (collision) stop("Multiple inputs infer the sample name ‘", merged$sample_id[[collision]],
+    "’. Choose one input type for that sample, or add its paths separately with distinct sample names.")
+  merged
 }
 
 scrna_detect_input_type <- function(path) {
@@ -14154,9 +14267,11 @@ submit_scrna_cellranger_jobs <- function(project, transcriptome, expected_cells 
     } else FALSE
     if (active) return(paste(sample, "already has an active Cell Ranger job; skipped."))
     pairs <- scrna_fastq_pairs(row$input_path[[1]])
+    fastq_sample <- if ("fastq_sample" %in% names(row)) trimws(as.character(row$fastq_sample[[1]])) else ""
+    if (is.na(fastq_sample)) fastq_sample <- ""
+    if (nzchar(fastq_sample)) pairs <- pairs[scrna_fastq_prefix(pairs$r1) == fastq_sample, , drop = FALSE]
     if (!NROW(pairs) || any(!file.exists(pairs$r2))) return(paste0("ERROR: ", sample, " does not have matched R1/R2 gzipped FASTQs in ", row$input_path[[1]]))
     resource_options <- scrna_cellranger_resource_options(c(pairs$r1, pairs$r2))
-    fastq_sample <- if ("fastq_sample" %in% names(row)) trimws(as.character(row$fastq_sample[[1]])) else ""
     detected_prefixes <- scrna_fastq_sample_names(row$input_path[[1]])
     if (length(detected_prefixes) > 1L && !nzchar(fastq_sample)) return(paste0("ERROR: ", sample, " points to a folder containing multiple FASTQ sample prefixes. Enter one of these in fastq_sample: ", paste(detected_prefixes, collapse = ", ")))
     if (nzchar(fastq_sample) && length(detected_prefixes) && !fastq_sample %in% detected_prefixes) return(paste0("ERROR: fastq_sample '", fastq_sample, "' was not found in ", row$input_path[[1]], ". Detected: ", paste(detected_prefixes, collapse = ", ")))
@@ -14164,7 +14279,7 @@ submit_scrna_cellranger_jobs <- function(project, transcriptome, expected_cells 
       project, "Alignment & counting", qsub,
       c(sample, row$input_path[[1]], fastq_sample, transcriptome, file.path(project$data_dir, "cellranger"), expected_cells, stage_parent, runner),
       "cellranger_count", paste0("CellRanger/9.0.1; expected_cells=", expected_cells, "; BAM disabled; max_parallel=", max_parallel), sample = sample,
-      target = target, reference = transcriptome, dependency_ids = dependency_ids, dependency_condition = "afterany", sbatch_options = resource_options
+      target = target, reference = transcriptome, dependency_ids = dependency_ids, dependency_condition = "afterany", sbatch_options = resource_options, quote_argv = TRUE
     )
   }
   # Keep a small fixed number of Cell Ranger jobs active. Each lane is a SLURM
@@ -14201,7 +14316,10 @@ validate_scrna_manifest <- function(manifest, check_paths = TRUE) {
   manifest$input_type <- tolower(trimws(as.character(manifest$input_type)))
   if (any(!nzchar(manifest$sample_id))) stop("Every single-cell manifest row needs a sample_id.")
   if (any(!nzchar(manifest$input_path))) stop("Every single-cell manifest row needs an input_path.")
+  if (anyNA(manifest$sample_id) || anyNA(manifest$input_path)) stop("Every input needs a sample ID and a path.")
   if (anyDuplicated(manifest$sample_id)) stop("Each sample_id in the single-cell manifest must be unique.")
+  if (any(vapply(manifest, function(values) any(grepl("[\t\r\n]", values), na.rm = TRUE), logical(1))))
+    stop("Sample design values must fit on one line and cannot contain tab characters.")
   if (any(!nzchar(capture_id))) stop("Every single-cell manifest row needs a capture_id or sample_id.")
   if ("expected_doublet_rate" %in% names(manifest)) {
     raw_rate <- trimws(as.character(manifest$expected_doublet_rate))
@@ -14225,17 +14343,27 @@ validate_scrna_manifest <- function(manifest, check_paths = TRUE) {
     invalid_files <- input_paths[!dir.exists(input_paths) & !grepl("[.](rds|h5ad|h5)$", input_paths, ignore.case = TRUE)]
     if (length(invalid_files)) stop("Select a Seurat RDS, AnnData H5AD or filtered Cell Ranger H5 file, for example: ", invalid_files[[1]])
     detected <- vapply(input_paths, scrna_detect_input_type, character(1))
-    unknown <- input_paths[!nzchar(detected)]
-    if (length(unknown)) {
-      stop("A folder input must contain either a filtered 10x matrix or matched R1/R2 FASTQs, for example: ", unknown[[1]])
-    }
     supplied <- manifest$input_type
     supplied[supplied %in% c("matrix", "filtered_matrix", "filtered_bc_matrix")] <- "filtered_10x_matrix"
     supplied[supplied %in% c("fastq", "fastqs")] <- "fastq_folder"
+    for (i in which(supplied == "fastq_folder" | detected == "fastq_folder")) {
+      pairs <- scrna_fastq_pairs(input_paths[[i]])
+      prefixes <- scrna_fastq_prefix(pairs$r1)
+      prefix <- if ("fastq_sample" %in% names(manifest)) trimws(as.character(manifest$fastq_sample[[i]])) else ""
+      if (!is.na(prefix) && nzchar(prefix)) pairs <- pairs[prefixes == prefix, , drop = FALSE]
+      else if (length(unique(prefixes)) > 1L) stop("Specify fastq_sample for the shared folder ", input_paths[[i]])
+      sizes <- file.info(c(pairs$r1, pairs$r2))$size
+      if (!NROW(pairs) || anyNA(sizes) || any(sizes <= 0)) stop("Missing or empty paired FASTQs for ", manifest$sample_id[[i]], " at ", input_paths[[i]])
+      detected[[i]] <- "fastq_folder"
+    }
+    unknown <- input_paths[!nzchar(detected)]
+    if (length(unknown)) stop("Choose a filtered 10x matrix or a folder with paired 10x FASTQs: ", unknown[[1]])
     mismatch <- nzchar(supplied) & supplied != detected
     if (any(mismatch)) {
       stop("The selected input type does not match the contents of: ", input_paths[[which(mismatch)[[1]]]], ". Detected ", detected[[which(mismatch)[[1]]]], ".")
     }
+    if (any(detected == "fastq_folder" & !grepl("^[A-Za-z0-9][A-Za-z0-9_.-]*$", manifest$sample_id)))
+      stop("Use letters, numbers, dots, hyphens, or underscores for FASTQ sample IDs, starting with a letter or number.")
     manifest$input_type <- detected
   }
   manifest$input_path <- input_paths
@@ -14248,7 +14376,7 @@ scrna_manifest_from_setup <- function(manifest_path = "", sample_id = "", input_
     if (!file.exists(manifest_path) || dir.exists(manifest_path) || file.access(manifest_path, mode = 4) != 0) {
       stop("The optional single-cell sample manifest is not a readable server file: ", manifest_path)
     }
-    manifest <- tryCatch(utils::read.delim(manifest_path, check.names = FALSE, stringsAsFactors = FALSE), error = function(e) stop("Could not read the single-cell manifest: ", conditionMessage(e)))
+    manifest <- tryCatch(utils::read.delim(manifest_path, check.names = FALSE, colClasses = "character", quote = ""), error = function(e) stop("Could not read the single-cell manifest: ", conditionMessage(e)))
     return(validate_scrna_manifest(manifest))
   }
   sample_id <- trimws(as.character(sample_id %||% ""))
@@ -14665,7 +14793,7 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   scanpy_container_path <- if (identical(resolved_engine, "scanpy")) scanpy_container_check()$path else ""
   input_bytes <- scrna_stage_input_bytes(stage, resolved_engine, manifest, out_dir, reference_file)
   sbatch_options <- scrna_stage_resource_options(stage, input_bytes, resolved_engine)
-  submit_sbatch(project, step_label, qsub, c(runner, resolved_engine, manifest_path, out_dir, params_path, stage, scanpy_container_path), "scrna_pipeline", paste(stage, resolved_engine, normalization, integration), target = file.path(out_dir, paste0("_STAGE_", toupper(stage), "_COMPLETE")), reference = resolved_engine, sbatch_options = sbatch_options)
+  submit_sbatch(project, step_label, qsub, c(runner, resolved_engine, manifest_path, out_dir, params_path, stage, scanpy_container_path), "scrna_pipeline", paste(stage, resolved_engine, normalization, integration), target = file.path(out_dir, paste0("_STAGE_", toupper(stage), "_COMPLETE")), reference = resolved_engine, sbatch_options = sbatch_options, quote_argv = TRUE)
 }
 
 submit_star_jobs <- function(project, trimmed = FALSE, samples = NULL) {
@@ -16069,57 +16197,6 @@ scrna_embedding_color_choices <- function(project, view = "integrated") {
   unique(c(preferred, sort(setdiff(relevant, preferred))))
 }
 
-# Keep sparse embeddings readable while avoiding overplotting in large runs.
-# The slider remains available as a user-controlled minimum above this value.
-scrna_embedding_auto_point_size <- function(n_cells) {
-  n_cells <- suppressWarnings(as.numeric(n_cells))
-  if (!is.finite(n_cells) || n_cells < 1) return(2.25)
-  max(1.6, min(6, 2.8 * sqrt(50000 / n_cells)))
-}
-
-# Publication/static UMAPs are physically larger than the interactive canvas,
-# so use the same restrained point scale everywhere they are rendered.  This
-# keeps run-card previews and downloaded visualizer plots visually identical.
-scrna_embedding_publication_point_size <- function(n_cells, requested = 2) {
-  requested <- suppressWarnings(as.numeric(requested))
-  if (!is.finite(requested)) requested <- 2
-  interactive_size <- max(requested, scrna_embedding_auto_point_size(n_cells))
-  max(0.12, min(1.5, interactive_size * 0.25))
-}
-
-scrna_figure_theme <- function() {
-  ggplot2::theme_minimal(base_size = 12) +
-    ggplot2::theme(
-      text = ggplot2::element_text(colour = "#193545"),
-      plot.title = ggplot2::element_text(face = "bold", size = 16),
-      plot.subtitle = ggplot2::element_text(colour = "#4D6570", size = 11, margin = ggplot2::margin(t = 3, b = 10)),
-      axis.title = ggplot2::element_text(size = 11),
-      axis.text = ggplot2::element_text(colour = "#425966"),
-      panel.grid.minor = ggplot2::element_blank(),
-      panel.grid.major = ggplot2::element_line(colour = "#E8EEEF", linewidth = 0.3),
-      plot.background = ggplot2::element_rect(fill = "white", colour = NA),
-      plot.margin = ggplot2::margin(12, 16, 12, 12),
-      legend.title = ggplot2::element_text(face = "bold", size = 10),
-      legend.key.height = grid::unit(0.45, "cm")
-    )
-}
-
-scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, point_size, opacity = 0.72, show_legend = TRUE, ranges = list(x = NULL, y = NULL)) {
-  x$.color_value <- suppressWarnings(as.numeric(values))
-  x <- x[is.finite(x$.color_value), , drop = FALSE]
-  if (!NROW(x)) return(NULL)
-  # Low values are drawn first so the biologically strongest cells remain
-  # visible without changing the embedding or separating it into panels.
-  x <- x[order(x$.color_value), , drop = FALSE]
-  ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2, color = .data$.color_value)) +
-    ggplot2::geom_point(size = point_size, alpha = opacity, stroke = 0) +
-    ggplot2::scale_colour_gradientn(name = legend_title, colours = scrna_expression_palette()) +
-    ggplot2::coord_fixed(xlim = ranges$x, ylim = ranges$y) +
-    ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
-    scrna_figure_theme() +
-    ggplot2::theme(legend.position = if (isTRUE(show_legend)) "right" else "none")
-}
-
 scrna_embedding_filter_fields <- function(project, view = "integrated") {
   candidates <- scrna_embedding_color_choices(project, view)
   candidates <- setdiff(candidates, grep("^signature__", candidates, value = TRUE))
@@ -16250,7 +16327,6 @@ scrna_embedding_table <- function(project, columns = character(0), max_points = 
   auxiliary_headers <- unique(unlist(lapply(auxiliary_paths, scrna_table_columns), use.names = FALSE))
   available <- unique(c(headers, final_headers, auxiliary_headers))
   keep <- unique(c(required, intersect(requested_columns, available)))
-  path_keep <- intersect(keep, headers)
   info <- file.info(path)
   max_points <- suppressWarnings(as.numeric(max_points))
   if (!length(max_points) || is.na(max_points[[1]]) || max_points[[1]] <= 0) max_points <- Inf else max_points <- max_points[[1]]
@@ -16269,41 +16345,14 @@ scrna_embedding_table <- function(project, columns = character(0), max_points = 
   filter_signature <- paste(vapply(names(filters), function(column) paste(column, paste(sort(unique(as.character(filters[[column]]))), collapse = "\r"), sep = "="), character(1)), collapse = "\n")
   signature <- paste(normalizePath(path, winslash = "/", mustWork = TRUE), info$size[[1]], as.numeric(info$mtime[[1]]), view, final_signature, auxiliary_signature, display_scope, paste(keep, collapse = "\r"), filter_signature, sep = "|")
   if (use_cache && exists(signature, envir = SCRNA_EMBEDDING_CACHE, inherits = FALSE)) return(get(signature, envir = SCRNA_EMBEDDING_CACHE, inherits = FALSE))
-  classes <- stats::setNames(rep("NULL", length(headers)), headers)
-  classes[path_keep] <- NA_character_
-  x <- tryCatch(utils::read.delim(path, check.names = FALSE, stringsAsFactors = FALSE, colClasses = classes), error = function(e) data.frame())
-  if (!NROW(x) || !all(required %in% names(x))) return(data.frame())
   metadata_paths <- c(if (identical(view, "unintegrated") && file.exists(final_path)) final_path else character(0), auxiliary_paths)
-  for (metadata_path in metadata_paths) {
-    metadata_headers <- scrna_table_columns(metadata_path)
-    metadata_keep <- unique(c("cell", setdiff(intersect(keep, metadata_headers), required)))
-    if (length(metadata_keep) <= 1L || !"cell" %in% metadata_headers) next
-    metadata_classes <- stats::setNames(rep("NULL", length(metadata_headers)), metadata_headers)
-    metadata_classes[metadata_keep] <- NA_character_
-    metadata <- tryCatch(utils::read.delim(metadata_path, check.names = FALSE, stringsAsFactors = FALSE, colClasses = metadata_classes), error = function(e) data.frame())
-    if (!NROW(metadata) || !"cell" %in% names(metadata)) next
-    index <- match(as.character(x$cell), as.character(metadata$cell))
-    for (column in setdiff(metadata_keep, "cell")) x[[column]] <- metadata[[column]][index]
-  }
-  x$UMAP_1 <- suppressWarnings(as.numeric(x$UMAP_1)); x$UMAP_2 <- suppressWarnings(as.numeric(x$UMAP_2))
-  x <- x[is.finite(x$UMAP_1) & is.finite(x$UMAP_2), , drop = FALSE]
-  if (length(requested_cells)) x <- x[x$cell %in% requested_cells, , drop = FALSE]
-  if (length(filters)) {
-    for (column in names(filters)) {
-      selected <- unique(as.character(filters[[column]] %||% character(0)))
-      if (!column %in% names(x) || !length(selected)) {
-        x <- x[FALSE, , drop = FALSE]
-        break
-      }
-      labels <- trimws(as.character(x[[column]]))
-      labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
-      x <- x[labels %in% selected, , drop = FALSE]
-    }
-  }
+  x <- scrna_load_map_rows(path, metadata_paths, keep, requested_cells, filters)
+  matching_cells <- NROW(x)
   if (!length(requested_cells) && NROW(x) > max_points) {
     set.seed(1234L)
     x <- x[sample.int(NROW(x), as.integer(max_points)), , drop = FALSE]
   }
+  attr(x, "matching_cells") <- matching_cells
   if (use_cache) {
     if (length(ls(SCRNA_EMBEDDING_CACHE, all.names = TRUE)) > 20L) rm(list = ls(SCRNA_EMBEDDING_CACHE, all.names = TRUE), envir = SCRNA_EMBEDDING_CACHE)
     assign(signature, x, envir = SCRNA_EMBEDDING_CACHE)
@@ -16506,32 +16555,6 @@ scrna_metric_card <- function(label, value, note = "", tone = "blue") {
       tags$div(class = "cutrun-metric-note", note))
 }
 
-scrna_discrete_palette <- function(n) {
-  n <- suppressWarnings(as.integer(n))
-  if (is.na(n) || n < 1L) return(character(0))
-  # Categorical metadata must not imply an ordering. This deliberately
-  # shuffled qualitative palette keeps adjacent factor levels visually
-  # distinct, while the jpplot gradient is reserved for numeric values.
-  colors <- c(
-    "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#6A3D9A",
-    "#56B4E9", "#805433", "#AC384C", "#435466", "#7570B3", "#E7298A",
-    "#66A61E", "#A6761D", "#1F78B4", "#FF7F00", "#33A02C", "#984EA3",
-    "#A65628", "#F781BF", "#17BECF", "#BCBD22", "#8C564B", "#4D4D4D"
-  )
-  if (n > length(colors)) {
-    extra <- grDevices::hcl.colors(n - length(colors), palette = "Dynamic")
-    colors <- c(colors, extra)
-  }
-  colors[seq_len(n)]
-}
-
-# Derive colors from the complete metadata field so filtering a population
-# cannot change the meaning of the remaining colors in the map or export.
-scrna_group_colors <- function(displayed, choices) {
-  groups <- sort(unique(c(as.character(displayed), unname(choices))))
-  stats::setNames(scrna_discrete_palette(length(groups)), groups)
-}
-
 scrna_violin_upper_limit <- function(values, groups, percentile = 0.98) {
   values <- suppressWarnings(as.numeric(values))
   groups <- as.character(groups)
@@ -16542,13 +16565,6 @@ scrna_violin_upper_limit <- function(values, groups, percentile = 0.98) {
   if (!length(means) || !any(is.finite(means))) return(NA_real_)
   highest_group <- names(means)[which.max(means)]
   as.numeric(stats::quantile(grouped[[highest_group]], probs = percentile, na.rm = TRUE, names = FALSE, type = 7))
-}
-
-scrna_expression_palette <- function() {
-  # Exact fixed anchors from jpplot.cmapjp(): the upper 75% of RdYlBu_r,
-  # beginning at light blue and ending at deep red. Explicit hex values keep
-  # the R/Plotly dashboard consistent with the Scanpy jpplot colormap.
-  c("#90C3DD", "#C2E4EF", "#ECF7E1", "#FEF4AF", "#FDD484", "#FBA25B", "#F0653F", "#D42D26", "#A50026")
 }
 
 scrna_expression_colorscale <- function() {
@@ -17745,13 +17761,16 @@ ui <- fluidPage(
         tabPanel("Samples & Design", icon = icon("table-cells"), br(),
                  conditionalPanel(
                    "input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new'",
-                   h3("Detected Samples & Design"),
+                   h3("Sample metadata"),
                    uiOutput("new_scrna_detected_summary"),
+                   div(class = "scrna-metadata-tools",
+                     textInput("new_scrna_metadata_fields", "Metadata columns", placeholder = "donor, treatment, batch"),
+                     actionButton("add_new_scrna_metadata", "Add columns", class = "btn-default")),
                    div(class = "button-row",
                        actionButton("remove_last_new_scrna_input", "Remove last sample", class = "btn-default"),
                        actionButton("clear_new_scrna_inputs", "Clear detected samples", class = "btn-default")),
                    uiOutput("new_scrna_inputs_editor_ui"),
-                   tags$p(class = "muted small-note", tags$strong("Editable design matrix:"), " every value is shown in an input box, matching the RNA-seq design editor. These rows are saved as the project-local sample manifest when you create the project."),
+                   tags$p(class = "muted small-note", "Review the inferred sample IDs and fill in experimental metadata. Creating the project saves this sample design."),
                    actionButton("return_to_scrna_input", "Back to input data", class = "btn-default")
                  ),
                  conditionalPanel(
@@ -18182,12 +18201,16 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   open_server_browser <- function(target, mode = "dir", current = "", input_type = "text", append = FALSE) {
+    prior <- current
+    if (isTRUE(append) && identical(input_type, "textarea") && nzchar(current)) {
+      current <- tail(strsplit(current, "\n", fixed = TRUE)[[1L]], 1L)
+    }
     original_value <- path.expand(trimws(first_scalar_string(current, "")))
     path_browser$target <- target
     path_browser$mode <- mode
     path_browser$input_type <- input_type
     path_browser$append <- isTRUE(append)
-    path_browser$prior_value <- as.character(current %||% "")
+    path_browser$prior_value <- as.character(prior %||% "")
     path_browser$path <- normalizePath(browser_start_path(current, mode), winslash = "/", mustWork = FALSE)
     path_browser$selected_file <- if (identical(mode, "file") && file.exists(path.expand(current)) && !dir.exists(path.expand(current))) {
       normalizePath(path.expand(current), winslash = "/", mustWork = FALSE)
@@ -18366,68 +18389,32 @@ server <- function(input, output, session) {
     open_server_browser("new_scrna_input_path", "file", input$new_scrna_input_path %||% "")
   })
   observeEvent(input$browse_new_scrna_matrix_path, {
-    open_server_browser("new_scrna_matrix_path", "dir", input$new_scrna_matrix_path %||% "")
+    open_server_browser("new_scrna_matrix_path", "dir", input$new_scrna_matrix_path %||% "", input_type = "textarea", append = TRUE)
   })
   observeEvent(input$browse_new_scrna_h5_path, {
-    open_server_browser("new_scrna_matrix_path", "file", input$new_scrna_matrix_path %||% "")
+    open_server_browser("new_scrna_matrix_path", "file", input$new_scrna_matrix_path %||% "", input_type = "textarea", append = TRUE)
   })
   observeEvent(input$browse_scrna_cellranger_reference, {
     open_server_browser("scrna_cellranger_reference", "dir", input$scrna_cellranger_reference %||% "")
   })
 
   observeEvent(input$add_new_scrna_input, {
-    raw_name <- trimws(input$new_scrna_sample_name %||% "")
-    if (!nzchar(trimws(input$new_scrna_matrix_path %||% ""))) {
-      new_scrna_input_message("Choose an input path first.")
-      return()
-    }
-    path <- normalizePath(path.expand(trimws(input$new_scrna_matrix_path %||% "")), winslash = "/", mustWork = FALSE)
-    requested_type <- input$new_scrna_folder_type %||% "filtered_10x_matrix"
-    sample_mode <- input$new_scrna_sample_count %||% "multiple"
-    folder_layout <- if (identical(sample_mode, "single")) "one" else input$new_scrna_folder_layout %||% "one"
-    one_sample_per_path <- identical(folder_layout, "multiple") || identical(sample_mode, "single")
-    if (identical(requested_type, "fastq_folder")) {
-      candidate <- tryCatch(scrna_fastq_input_rows(path, raw_name), error = function(e) e)
-      if (inherits(candidate, "error")) {
-        new_scrna_input_message(conditionMessage(candidate))
-        return()
-      }
-      if (one_sample_per_path && NROW(candidate) != 1L) {
-        new_scrna_input_message(paste0("This folder contains ", NROW(candidate), " FASTQ sample prefixes. Choose 'One folder containing all samples' to discover them together, or select a folder containing exactly one sample."))
-        return()
-      }
-    } else {
-      candidate <- tryCatch(scrna_matrix_input_rows(path, raw_name, discover_children = !one_sample_per_path), error = function(e) e)
-      if (inherits(candidate, "error")) {
-        new_scrna_input_message(conditionMessage(candidate))
-        return()
-      }
-      if (one_sample_per_path && NROW(candidate) != 1L) {
-        new_scrna_input_message("Choose the filtered_feature_bc_matrix folder for exactly one sample.")
-        return()
-      }
-    }
-    checked <- tryCatch(validate_scrna_manifest(candidate), error = function(e) e)
-    if (inherits(checked, "error")) {
-      new_scrna_input_message(conditionMessage(checked))
-      return()
-    }
     current <- apply_design_form_values(new_scrna_inputs(), reactiveValuesToList(input), "new_scrna_form")
-    duplicates <- intersect(as.character(checked$sample_id), as.character(current$sample_id))
-    if (length(duplicates)) {
-      new_scrna_input_message(paste0("Sample name already exists: ", duplicates[[1]], ". Remove it or edit the existing row before adding this folder again."))
+    result <- tryCatch({
+      found <- scrna_discover_inputs(input$new_scrna_matrix_path %||% "", input$new_scrna_folder_type %||% "auto",
+                                     trimws(input$new_scrna_sample_name %||% ""))
+      validate_scrna_manifest(scrna_merge_discovered(current, found))
+    }, error = function(e) e)
+    if (inherits(result, "error")) {
+      new_scrna_input_message(conditionMessage(result))
       return()
     }
-    new_scrna_inputs(rbind(current, checked[, names(current), drop = FALSE]))
-    updateTabsetPanel(session, "web_main_tabs", selected = "Samples & Design")
-    if (NROW(checked) > 1L) {
-      kind <- if (identical(requested_type, "fastq_folder")) "FASTQ samples; Cell Ranger will combine lanes within each sample prefix" else "filtered matrices"
-      new_scrna_input_message(paste0("Detected and added ", NROW(checked), " ", kind, ". Review and edit the design metadata below."))
-    } else {
-      new_scrna_input_message(paste0("Added ", checked$sample_id[[1]], " (", checked$input_type[[1]], "). Add the next sample or edit its metadata below."))
-    }
+    added <- NROW(result) - NROW(current)
+    new_scrna_inputs(result)
+    new_scrna_input_message(sprintf("%d new samples added. %d samples in the design.", added, NROW(result)))
     updateTextInput(session, "new_scrna_sample_name", value = "")
-    updateTextInput(session, "new_scrna_matrix_path", value = "")
+    updateTextAreaInput(session, "new_scrna_matrix_path", value = "")
+    updateTabsetPanel(session, "web_main_tabs", selected = "Samples & Design")
   }, ignoreInit = TRUE)
 
   observeEvent(input$remove_last_new_scrna_input, {
@@ -18444,6 +18431,19 @@ server <- function(input, output, session) {
     new_scrna_input_message("Cleared the in-app sample table.")
   }, ignoreInit = TRUE)
 
+  observeEvent(input$add_new_scrna_metadata, {
+    current <- apply_design_form_values(new_scrna_inputs(), reactiveValuesToList(input), "new_scrna_form")
+    columns <- unique(trimws(strsplit(input$new_scrna_metadata_fields %||% "", ",", fixed = TRUE)[[1]]))
+    if (!length(columns) || any(!grepl("^[A-Za-z][A-Za-z0-9_]*$", columns)) ||
+        any(columns %in% c("cell", "UMAP_1", "UMAP_2", "include", "status"))) {
+      showNotification("Use column names such as donor, condition, or batch, separated by commas.", type = "warning")
+      return()
+    }
+    for (column in setdiff(columns, names(current))) current[[column]] <- rep("", NROW(current))
+    new_scrna_inputs(current)
+    updateTextInput(session, "new_scrna_metadata_fields", value = "")
+  }, ignoreInit = TRUE)
+
   observeEvent(input$return_to_scrna_input, {
     updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
   }, ignoreInit = TRUE)
@@ -18451,15 +18451,16 @@ server <- function(input, output, session) {
   output$new_scrna_input_status <- renderText(new_scrna_input_message())
   output$new_scrna_detected_summary <- renderUI({
     samples <- new_scrna_inputs()
-    if (!NROW(samples)) return(div(class = "empty-box", "No samples have been detected yet. Return to Input Data, paste or browse to the source folder, and click Detect & add sample(s)."))
+    if (!NROW(samples)) return(div(class = "empty-box", "Add server paths in Setup and choose Detect and review samples."))
+    counts <- table(factor(samples$input_type, levels = c("filtered_10x_matrix", "fastq_folder")))
     div(class = "read-source-note",
       tags$strong(paste(NROW(samples), if (NROW(samples) == 1L) "sample detected" else "samples detected")),
-      tags$p("Review and edit the design below before creating the project. These edits become the project-local sample manifest used by Cell Ranger and downstream single-cell analysis.")
-    )
+      tags$p(sprintf("Filtered matrices: %d · FASTQ samples: %d", counts[[1]], counts[[2]])))
+
   })
   output$new_scrna_inputs_editor_ui <- renderUI({
     samples <- new_scrna_inputs()
-    design_form_table_ui(samples, prefix = "new_scrna_form", columns = names(samples))
+    scrna_sample_editor(samples, "new_scrna_form")
   })
   observeEvent(input$browse_scrna_marker_file, {
     open_server_browser("scrna_marker_file", "file", input$scrna_marker_file %||% "")
@@ -19428,24 +19429,21 @@ server <- function(input, output, session) {
           tags$p(class = "muted small-note", "Select an object containing original RNA counts. CodeSpring checks its existing UMAP, clusters and annotations. For doublet detection across several captures, provide one input per capture or sample in the design.")
         ),
         conditionalPanel("input.new_scrna_start_mode == 'new'",
-              radioButtons("new_scrna_sample_count", "Samples", choices = c("One sample" = "single", "Multiple samples" = "multiple"), selected = "multiple", inline = TRUE),
-              radioButtons("new_scrna_folder_type", "Input data", choices = c("Filtered 10x matrix (MEX folder or H5 file)" = "filtered_10x_matrix", "10x gene-expression FASTQs" = "fastq_folder"), selected = "filtered_10x_matrix", inline = TRUE),
-              conditionalPanel("input.new_scrna_sample_count == 'multiple'",
-                radioButtons("new_scrna_folder_layout", "Folder layout", choices = c("One folder containing all samples" = "one", "One folder path per sample" = "multiple"), selected = "one", inline = TRUE)
-              ),
+              radioButtons("new_scrna_folder_type", "Look for",
+                choices = c("Matrices and FASTQs" = "auto", "Filtered matrices only" = "filtered_10x_matrix", "FASTQs only" = "fastq_folder"),
+                selected = "auto", inline = TRUE),
               checkboxInput("new_scrna_use_manifest", "Use an existing sample-design file instead", value = FALSE),
               conditionalPanel("!input.new_scrna_use_manifest",
-                div(class = "read-source-note",
-                  tags$strong("Sample discovery"),
-                  tags$p("Choose a server path, then review the detected sample names before saving.")),
-                div(class = "new-project-path-control",
-                  textInput("new_scrna_matrix_path", "Input path", value = "", placeholder = "Absolute path on the server"),
-                  actionButton("browse_new_scrna_matrix_path", "Browse folders", class = "btn-default"),
-                  conditionalPanel("input.new_scrna_folder_type == 'filtered_10x_matrix'",
-                    actionButton("browse_new_scrna_h5_path", "Browse H5 files", class = "btn-default"))
-                ),
-                textInput("new_scrna_sample_name", "Sample name (optional)", value = "", placeholder = "Leave blank to use the detected name"),
-                div(class = "button-row", actionButton("add_new_scrna_input", "Detect & add sample(s)", class = "btn-primary")),
+                div(class = "scrna-path-intake",
+                  textAreaInput("new_scrna_matrix_path", "Server paths", rows = 4, width = "100%",
+                    placeholder = "One folder or file per line"),
+                  tags$p(class = "muted", "Paste a project root, several sample folders, or individual H5, MEX, or FASTQ paths. Subfolders are searched and FASTQ lanes in the same folder are grouped by sample prefix."),
+                  div(class = "button-row",
+                    actionButton("browse_new_scrna_matrix_path", "Add folder", icon = icon("folder-open")),
+                    actionButton("browse_new_scrna_h5_path", "Add file", icon = icon("file"))),
+                  tags$details(tags$summary("Override a single sample name"),
+                    textInput("new_scrna_sample_name", "Sample name", value = ""))),
+                actionButton("add_new_scrna_input", "Detect and review samples", class = "btn-primary"),
                 textOutput("new_scrna_input_status")
               ),
               conditionalPanel("input.new_scrna_use_manifest",
@@ -19539,9 +19537,14 @@ server <- function(input, output, session) {
     )
   })
 
+  new_scrna_needs_reference <- reactive({
+    identical(input$new_scrna_start_mode %||% "new", "new") &&
+      (identical(input$new_scrna_folder_type, "fastq_folder") || isTRUE(input$new_scrna_use_manifest) ||
+         any(new_scrna_inputs()$input_type == "fastq_folder"))
+  })
   output$new_species_ui <- renderUI({
     key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
-    if (identical(key, "scrna") && (!identical(input$new_scrna_start_mode %||% "new", "new") || !identical(input$new_scrna_folder_type %||% "filtered_10x_matrix", "fastq_folder"))) return(NULL)
+    if (identical(key, "scrna") && !new_scrna_needs_reference()) return(NULL)
     choices <- c("Mouse" = "mouse", "Human" = "human")
     if (identical(key, "rna")) choices <- c(choices, "Maize" = "maize")
     selected <- isolate(input$new_species) %||% "mouse"
@@ -19551,7 +19554,7 @@ server <- function(input, output, session) {
 
   output$new_genome_version_ui <- renderUI({
     key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
-    if (identical(key, "scrna") && (!identical(input$new_scrna_start_mode %||% "new", "new") || !identical(input$new_scrna_folder_type %||% "filtered_10x_matrix", "fastq_folder"))) return(NULL)
+    if (identical(key, "scrna") && !new_scrna_needs_reference()) return(NULL)
     species <- tolower(input$new_species %||% "mouse")
     choices <- if (identical(key, "scrna")) {
       if (identical(species, "human")) c("Human GRCh38 — Cell Ranger 2024-A" = "refdata-gex-GRCh38-2024-A") else c("Mouse GRCm39 — Cell Ranger 2024-A" = "refdata-gex-GRCm39-2024-A")
@@ -19957,23 +19960,7 @@ server <- function(input, output, session) {
       )
     }
     if (is_scrna_project(current_project())) {
-      manifest <- scrna_manifest(current_project())
-      if (!scrna_uses_input_manifest(current_project())) {
-        return(div(class = "read-source-note",
-          tags$strong("One input project"),
-          tags$p("No input manifest is needed. The app has stored the selected object internally and will run QC, normalization, UMAP, clustering, markers, and optional annotation directly. Enable a manifest only when adding inputs or preparing an integration analysis.")
-        ))
-      }
-      single_input_note <- if (NROW(manifest) == 1L) {
-        div(class = "read-source-note",
-          tags$strong("One input detected — no comparison design is required."),
-          tags$p("You can run QC, doublet handling, normalization, UMAP, clustering, marker discovery, and optional cell-type annotation immediately. Add condition/batch metadata only when it is present in the input object or when you add additional input samples. Do not use a biological condition as a technical batch.")
-        )
-      } else NULL
-      return(tagList(
-        tags$p(class = "muted", "Each row represents one single-cell sample. The starting design contains only the input details and a condition column. Add donor, batch, or any other metadata column only when it is needed for your study."),
-        single_input_note
-      ))
+      return(tags$p(class = "muted", "Each row is one input sample. Save its metadata before running the pipeline."))
     }
     if (isTRUE(current_project()$counts_only)) {
       tags$p(
@@ -19990,7 +19977,7 @@ server <- function(input, output, session) {
 
   output$design_editor_heading <- renderUI({
     if (is_scrna_project(current_project())) {
-      h3(if (scrna_uses_input_manifest(current_project())) "Single-cell Sample Design" else "Single-cell Input")
+      h3("Sample metadata")
     } else if (is_cutrun_project(current_project())) {
       h3("CUT&RUN Sample Design")
     } else {
@@ -20018,7 +20005,6 @@ server <- function(input, output, session) {
         )
       )
     }
-    if (is_scrna_project(p) && !scrna_uses_input_manifest(p)) return(NULL)
     is_single_scrna_input <- is_scrna_project(p) && NROW(scrna_manifest(p)) <= 1L
     label <- "Add metadata columns"
     placeholder <- "e.g. donor, technical_batch"
@@ -20091,9 +20077,6 @@ server <- function(input, output, session) {
       )
     }
     if (is_scrna_project(current_project())) {
-      if (!scrna_uses_input_manifest(current_project())) {
-        return(div(class = "button-row", actionButton("enable_scrna_manifest", "Add multiple inputs / integration", class = "btn-default")))
-      }
       return(div(
         class = "button-row",
         actionButton("add_metadata_col", "Update metadata columns", class = "btn-primary"),
@@ -20294,9 +20277,6 @@ server <- function(input, output, session) {
         manifest <- if (identical(start_mode, "new") && !use_manifest) {
           built <- apply_design_form_values(new_scrna_inputs(), reactiveValuesToList(input), "new_scrna_form")
           if (!NROW(built)) stop("Detect and add at least one FASTQ or filtered-matrix sample before creating the project.")
-          expected_samples <- if (example_mode) "single" else input$new_scrna_sample_count %||% "multiple"
-          if (identical(expected_samples, "single") && NROW(built) != 1L) stop("One sample was selected, but the input table contains ", NROW(built), " samples. Clear the table and add the intended sample folder.")
-          if (identical(expected_samples, "multiple") && NROW(built) < 2L) stop("Multiple samples was selected, but only one sample was detected. Add the remaining sample folders or choose One sample.")
           built <- validate_scrna_manifest(built)
           new_scrna_inputs(built)
           built
@@ -20309,6 +20289,10 @@ server <- function(input, output, session) {
         dir.create(dirname(p$design_matrix_path), recursive = TRUE, showWarnings = FALSE)
         utils::write.table(manifest, p$design_matrix_path, sep = "\t", row.names = FALSE, quote = FALSE)
         p$scrna_input_manifest <- p$design_matrix_path
+        if (any(manifest$input_type == "fastq_folder")) {
+          p$genome <- tolower(input$new_species %||% "mouse")
+          p$genome_version <- input$new_genome_version %||% ""
+        }
         p$scrna_input_mode <- if (identical(start_mode, "object") || NROW(manifest) == 1L) "single" else "multiple"
         # Lock the engine into the project configuration once its input type
         # is known. This prevents a later UI choice from mixing Seurat-only
@@ -20343,6 +20327,10 @@ server <- function(input, output, session) {
       refreshed <- discover_projects()
       projects(refreshed)
       new_fastq_folders(character(0))
+      if (is_scrna_project(p)) {
+        new_scrna_inputs(new_scrna_inputs()[0, c("sample_id", "input_path", "input_type", "fastq_sample", "condition"), drop = FALSE])
+        new_scrna_input_message("")
+      }
       write_last_project_id(p$id)
       updateSelectInput(session, "project_id", choices = project_select_choices(refreshed, p$analysis), selected = p$id)
       cleanup <- cleanup %||% ""
@@ -21530,11 +21518,8 @@ server <- function(input, output, session) {
       )
     }
     if (is_scrna_project(current_project())) {
-      if (!scrna_uses_input_manifest(current_project())) {
-        return(div(class = "empty-box", "This project has one input. No manifest editing is needed."))
-      }
+
       return(tagList(
-        div(class = "read-source-note", tags$strong("Single-cell sample design"), tags$p("The starting design is intentionally minimal: input details and condition. Add only the metadata columns required for your experiment. Every value is editable in place.")),
         uiOutput("scrna_manifest_editor_ui"),
         tags$p(class = "muted small-note", "The original source manifest is never modified. Inputs must remain readable absolute server paths; completed results retain the saved manifest used for that run.")
       ))
@@ -21552,7 +21537,7 @@ server <- function(input, output, session) {
   output$scrna_manifest_editor_ui <- renderUI({
     if (!is_scrna_project(current_project())) return(NULL)
     manifest <- scrna_manifest_state()
-    design_form_table_ui(manifest, prefix = "scrna_manifest_form", columns = names(manifest))
+    scrna_sample_editor(manifest, "scrna_manifest_form")
   })
 
   apply_design_cell_edit <- function(info) {
@@ -25146,7 +25131,7 @@ server <- function(input, output, session) {
         }
       }
       if (file.exists(cache_path) && file_size_for(cache_path) > 0) {
-        values <- safe_read_table(cache_path, 1000000)
+        values <- safe_read_table(cache_path, col_classes = c(cell = "character", expression = "numeric"))
         if (all(c("cell", "expression") %in% names(values))) {
           values$cell <- as.character(values$cell); values$expression <- suppressWarnings(as.numeric(values$expression))
           scrna_dashboard_expression_cache(list(stamp = stamp, values = values))
@@ -25185,7 +25170,7 @@ server <- function(input, output, session) {
       scrna_dashboard_expression_error("Marker expression did not create a readable result. Check the latest Marker expression job in Logs for details.")
       return(NULL)
     }
-    values <- safe_read_table(cache_path, 1000000)
+    values <- safe_read_table(cache_path, col_classes = c(cell = "character", expression = "numeric"))
     if (!all(c("cell", "expression") %in% names(values))) {
       scrna_dashboard_expression_error("The marker-expression cache does not contain cell and expression columns.")
       return(NULL)
@@ -25360,9 +25345,11 @@ server <- function(input, output, session) {
           choices = c("Keep whole grid" = "global", "Zoom to selected cells" = "selected"),
           selected = selected_choice(isolate(input$scrna_embedding_coordinate_mode), c("global", "selected"), "global")),
         uiOutput("scrna_embedding_display_note")),
-      div(class = "scrna-export-row", tags$strong("Export figure"),
-        div(downloadButton("download_scrna_embedding_png", "PNG", class = "btn-default btn-sm"),
-            downloadButton("download_scrna_embedding_pdf", "PDF", class = "btn-default btn-sm")))
+      div(class = "scrna-export-panel",
+        radioButtons("scrna_export_scope", "Export figure", choices = c("Current view" = "view", "All matching cells" = "full"),
+                     selected = isolate(input$scrna_export_scope) %||% "view", inline = TRUE),
+        uiOutput("scrna_export_actions"), uiOutput("scrna_export_history"))
+
     )
   })
   output$scrna_embedding_filter_ui <- renderUI({
@@ -25531,7 +25518,8 @@ server <- function(input, output, session) {
     req(PLOTLY_AVAILABLE)
     cells <- scrna_map_data()
     div(class = "scrna-map-footer",
-      span(icon("braille"), tags$strong(format(NROW(cells), big.mark = ",")), "cells shown"),
+      span(icon("braille"), tags$strong(paste(format(NROW(cells), big.mark = ","), "of",
+        format(attr(cells, "matching_cells") %||% NROW(cells), big.mark = ","))), "matching cells displayed"),
       uiOutput("scrna_embedding_selection_status_ui", inline = TRUE))
   })
   if (PLOTLY_AVAILABLE) output$scrna_embedding_plot <- plotly::renderPlotly({
@@ -25613,56 +25601,145 @@ server <- function(input, output, session) {
     plotly::config(chart, responsive = TRUE, displaylogo = FALSE,
       modeBarButtonsToRemove = c("toImage", "sendDataToCloud"))
   })
-  scrna_embedding_publication_plot <- reactive({
+  scrna_figure_settings <- reactive({
     p <- current_project()
-    embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
-    validate(need(nzchar(embedding_view), "Interactive UMAP coordinates are not available yet."))
-    color_mode <- input$scrna_embedding_color_mode %||% "metadata"
-    color_column <- if (identical(color_mode, "metadata")) trimws(as.character(input$scrna_embedding_filter_field %||% "")) else ""
-    filters <- scrna_active_embedding_filters()
-    if (length(filters)) validate(need(length(filters[[1]]) > 0L, "Select a visible group to display its cells."))
+    view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
+    req(nzchar(view))
+    marker <- identical(input$scrna_embedding_color_mode, "marker")
+    gene <- if (marker) scrna_embedding_selected_gene() else ""
+    if (marker) validate(need(nzchar(gene), "Choose a marker gene before exporting."))
+    field <- if (marker) "" else input$scrna_embedding_filter_field %||% ""
+    list(view = view, field = field, gene = gene, filters = scrna_active_embedding_filters(),
+      discrete = field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
+      point_size = input$scrna_embedding_point_size %||% 2, opacity = input$scrna_embedding_opacity %||% 0.72,
+      legend = isTRUE(input$scrna_embedding_legend %||% TRUE),
+      ranges = if (identical(input$scrna_embedding_coordinate_mode %||% "global", "global"))
+        scrna_embedding_global_ranges(p, view) else list(x = NULL, y = NULL))
+  })
+  scrna_embedding_publication_plot <- reactive({
+    settings <- scrna_figure_settings()
+    expression <- if (nzchar(settings$gene)) scrna_dashboard_marker_values(current_project(), settings$gene)
+    scrna_export_plot(scrna_map_data(), settings, expression)
+  })
+  scrna_export_root <- reactive({
+    p <- current_project(); req(is_scrna_project(p))
+    if (isTRUE(p$external_results)) {
+      file.path(web_home(), "figure_exports", digest::digest(c(p$id, p$data_dir)))
+    } else file.path(scrna_output_dir(p), "exports")
+  })
+  scrna_full_export_needed <- reactive({
     x <- scrna_map_data()
-    validate(need(NROW(x) > 0L, "No cells match the active metadata filter."))
-    coordinate_mode <- input$scrna_embedding_coordinate_mode %||% "global"
-    global_ranges <- if (identical(coordinate_mode, "global")) scrna_embedding_global_ranges(p, embedding_view) else list(x = NULL, y = NULL)
-    point_size <- suppressWarnings(as.numeric(input$scrna_embedding_point_size %||% 2))
-    if (!is.finite(point_size)) point_size <- 2
-    point_size <- scrna_embedding_publication_point_size(NROW(x), point_size)
-    opacity <- suppressWarnings(as.numeric(input$scrna_embedding_opacity %||% 0.72))
-    if (!is.finite(opacity)) opacity <- 0.72
-    opacity <- max(0.1, min(1, opacity))
-    title <- if (identical(embedding_view, "unintegrated")) "Initial UMAP" else "UMAP"
-    field_label <- gsub("_", " ", color_column, fixed = TRUE)
-    if (identical(color_mode, "marker")) {
-      title <- paste(title, "of", scrna_embedding_selected_gene(), "expression")
-    } else if (nzchar(field_label)) {
-      title <- paste(title, "by", field_label)
+    total <- attr(x, "matching_cells") %||% NROW(x)
+    total > 75000L && (identical(input$scrna_export_scope, "full") || NROW(x) == total)
+  })
+  output$scrna_export_actions <- renderUI({
+    x <- scrna_map_data()
+    if (!NROW(x)) return(tags$p(class = "muted", "Select cells to enable figure export."))
+    if (scrna_full_export_needed()) {
+      label <- paste("Export all", format(attr(x, "matching_cells"), big.mark = ","), "cells")
+      return(tagList(actionButton("queue_scrna_export", label, icon = icon("download"), class = "btn-primary"),
+        tags$p(class = "muted small-note", "Creates PNG and PDF files in a background job.")))
     }
-    caption <- ggplot2::labs(subtitle = paste(format(NROW(x), big.mark = ","), "cells"))
-    base <- ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2)) +
-      ggplot2::coord_fixed(xlim = global_ranges$x, ylim = global_ranges$y, ratio = 1) +
-      ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
-      caption + scrna_figure_theme() +
-      ggplot2::theme(legend.position = if (isTRUE(input$scrna_embedding_legend %||% TRUE)) "right" else "none")
-    if (identical(color_mode, "marker")) {
-      marker_gene <- scrna_embedding_selected_gene()
-      validate(need(nzchar(marker_gene), "Search for a marker gene and select it from the list."))
-      expression <- scrna_dashboard_marker_values(p, marker_gene)
-      validate(need(!is.null(expression), paste("Marker expression could not be read.", scrna_dashboard_expression_error() %||% "")))
-      index <- match(x$cell, expression$cell)
-      validate(need(!anyNA(index), "The marker-expression values do not match this UMAP. Re-run Normalize & PCA and UMAP."))
-      return(scrna_continuous_embedding_ggplot(x, expression$expression[index], title, marker_gene, point_size, opacity, isTRUE(input$scrna_embedding_legend %||% TRUE), global_ranges) + caption)
+    div(class = "button-row",
+      downloadButton("download_scrna_embedding_png", "PNG", class = "btn-default btn-sm"),
+      downloadButton("download_scrna_embedding_pdf", "PDF", class = "btn-default btn-sm"))
+  })
+  observeEvent(input$queue_scrna_export, {
+    req(scrna_full_export_needed())
+    tryCatch({
+      p <- current_project()
+      settings <- scrna_figure_settings()
+      coords <- scrna_embedding_path(p, settings$view)
+      metadata <- scrna_auxiliary_metadata_paths(p)
+      final <- scrna_embedding_path(p, "integrated")
+      if (settings$view == "unintegrated" && file.exists(final)) metadata <- unique(c(final, metadata))
+      expression <- character()
+      if (nzchar(settings$gene)) {
+        expression <- file.path(scrna_output_dir(p), "tables", "dashboard_marker_cache",
+                                paste0(gsub("[^A-Za-z0-9_.-]", "_", settings$gene), ".tsv.gz"))
+        # Reuse the same validated expression source as the active map.
+        values <- scrna_dashboard_marker_values(p, settings$gene)
+        if (is.null(values) || !file.exists(expression)) stop("Wait for marker expression to finish loading, then export.")
+      }
+      root <- scrna_export_root()
+      dir.create(root, recursive = TRUE, showWarnings = FALSE)
+      request <- list(settings = settings, count = attr(scrna_map_data(), "matching_cells"), coordinates = coords,
+        metadata = metadata, expression = expression, files = scrna_map_fingerprint(unique(c(coords, metadata, expression))), libraries = .libPaths())
+      directory <- tempfile(paste0(format(Sys.time(), "%Y%m%d-%H%M%S"), "-"), tmpdir = root)
+      if (!dir.create(directory)) stop("Could not create an export request.")
+      id <- basename(directory)
+      saveRDS(request, file.path(directory, "request.rds"))
+      label <- paste(format(Sys.time(), "%b %d %H:%M:%S"), "·", format(request$count, big.mark = ","), "cells",
+        if (nzchar(settings$gene)) settings$gene else settings$field)
+      writeLines(label, file.path(directory, "label.txt"))
+      if (isTRUE(p$external_results)) p$data_dir <- file.path(root, "work", "data")
+      receipt <- tryCatch(submit_sbatch(p, "UMAP figure export", file.path(APP_ROOT, "bin", "export-scrna-umap"),
+        c(file.path(R.home("bin"), "Rscript"), file.path(APP_ROOT, "R", "scrna_umap.R"), directory),
+        "umap_export", sample = id, target = file.path(directory, "figures", "umap.png"), quote_argv = TRUE),
+        error = function(e) paste("ERROR:", conditionMessage(e)))
+      job <- parse_sbatch_job_id(receipt)
+      if (!nzchar(job)) {
+        writeLines(receipt, file.path(directory, "failed.txt"))
+        stop(receipt)
+      }
+      writeLines(job, file.path(directory, "job_id"))
+      showNotification(paste("Figure export submitted. Job", job), type = "message")
+    }, error = function(e) showNotification(conditionMessage(e), type = "error"))
+  }, ignoreInit = TRUE)
+  scrna_exports <- reactivePoll(4000, session,
+    checkFunc = function() {
+      p <- current_project()
+      if (!is_scrna_project(p)) return("")
+      root <- scrna_export_root()
+      files <- Sys.glob(file.path(root, "*", c("label.txt", "running", "failed.txt", "job_id", "figures")))
+      paste(c(root, files, as.numeric(file.info(files)$mtime)), collapse = "|")
+    },
+    valueFunc = function() {
+      dirs <- sort(dirname(Sys.glob(file.path(scrna_export_root(), "*", "label.txt"))), decreasing = TRUE)
+      if (!length(dirs)) return(character())
+      stats::setNames(dirs, vapply(file.path(dirs, "label.txt"), function(f) paste(readLines(f, n = 1L, warn = FALSE), collapse = ""), character(1)))
+    })
+  output$scrna_export_history <- renderUI({
+    exports <- scrna_exports()
+    if (!length(exports)) return(NULL)
+    tagList(
+      selectInput("scrna_export_result", "Background exports", choices = exports,
+        selected = selected_choice(isolate(input$scrna_export_result), exports, unname(exports[[1]])), selectize = FALSE),
+      uiOutput("scrna_export_status"))
+  })
+  selected_scrna_export <- reactive({
+    choices <- unname(scrna_exports())
+    req(length(choices))
+    selected_choice(input$scrna_export_result, choices, choices[[1]])
+  })
+  output$scrna_export_status <- renderUI({
+    d <- selected_scrna_export()
+    if (dir.exists(file.path(d, "figures"))) return(div(class = "button-row",
+      downloadButton("download_scrna_full_png", "Full PNG", class = "btn-default btn-sm"),
+      downloadButton("download_scrna_full_pdf", "Full PDF", class = "btn-default btn-sm")))
+    if (file.exists(file.path(d, "failed.txt"))) return(div(class = "text-danger", paste(readLines(file.path(d, "failed.txt"), warn = FALSE), collapse = " ")))
+    jobfile <- file.path(d, "job_id")
+    job <- if (file.exists(jobfile)) readLines(jobfile, n = 1L, warn = FALSE) else ""
+    state <- if (file.exists(file.path(d, "running"))) "Rendering" else "Queued"
+    if (length(job) && nzchar(job)) {
+      progress_refresh()
+      jobs <- job_history(current_project())
+      if (NROW(jobs) && all(c("job_id", "slurm_state") %in% names(jobs))) {
+        latest <- tail(jobs$slurm_state[jobs$job_id == job], 1L)
+        if (length(latest) && !is.na(latest) && toupper(latest) %in% c("CANCELLED", "FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL"))
+          state <- paste(latest, "· See Logs")
+      }
     }
-    value <- if (nzchar(color_column)) x[[color_column]] else rep("All cells", NROW(x))
-    force_discrete <- color_column %in% scrna_discrete_metadata_fields(p)
-    if (!force_discrete && (is.numeric(value) || is.integer(value))) {
-      return(scrna_continuous_embedding_ggplot(x, value, title, field_label, point_size, opacity, isTRUE(input$scrna_embedding_legend %||% TRUE), global_ranges) + caption)
-    }
-    labels <- as.character(value); labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
-    x$.color_value <- labels
-    palette <- scrna_group_colors(labels, scrna_filter_choices())
-    base + ggplot2::geom_point(data = x, ggplot2::aes(color = .data$.color_value), size = point_size, alpha = opacity) +
-      ggplot2::scale_color_manual(values = palette, name = tools::toTitleCase(field_label))
+    tags$p(class = "muted", paste(c(state, if (length(job) && nzchar(job)) paste("· Job", job)), collapse = " "))
+  })
+  for (ext in c("png", "pdf")) local({
+    format <- ext
+    output[[paste0("download_scrna_full_", format)]] <- downloadHandler(
+      filename = function() paste0("umap__all_cells__", basename(selected_scrna_export()), ".", format),
+      content = function(file) {
+        from <- file.path(selected_scrna_export(), "figures", paste0("umap.", format))
+        if (!file.exists(from) || !file.copy(from, file, overwrite = TRUE)) stop("This figure is unavailable.")
+      })
   })
   umap_export_name <- function(extension) {
     color <- if (identical(input$scrna_embedding_color_mode, "marker")) scrna_embedding_selected_gene() else input$scrna_embedding_filter_field

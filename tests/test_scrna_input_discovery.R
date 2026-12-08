@@ -1,7 +1,8 @@
 # Isolate setup helpers so this check also runs before installing Shiny.
 env <- new.env(parent = globalenv())
 needed <- c("%||%", "clean_name", "scrna_fastq_pairs", "scrna_raw_matrix_path", "scrna_detect_input_type",
-            "scrna_filtered_matrix_dirs", "scrna_matrix_input_rows", "validate_scrna_manifest")
+            "scrna_fastq_input_rows", "scrna_fastq_prefix", "scrna_is_10x_h5", "scrna_discover_inputs",
+            "scrna_source_key", "scrna_merge_discovered", "scrna_filtered_matrix_dirs", "scrna_matrix_input_rows", "validate_scrna_manifest")
 for (expr in parse("app.R")) {
   if (is.call(expr) && identical(expr[[1L]], as.name("<-")) && as.character(expr[[2L]])[1] %in% needed) eval(expr, env)
 }
@@ -34,5 +35,23 @@ local({
             identical(env$scrna_matrix_input_rows(h5, "custom")$sample_id, "custom"),
             !length(env$scrna_filtered_matrix_dirs(raw)),
             inherits(try(env$validate_scrna_manifest(data.frame(sample_id = "raw", input_path = raw)), silent = TRUE), "try-error"))
+  reads <- file.path(root, "reads", "batch one")
+  dir.create(reads, recursive = TRUE)
+  fq <- function(sample, lane, end) file.path(reads, paste0(sample, "_S1_L", lane, "_R", end, "_001.fastq.gz"))
+  for (sample in c("Pool_A", "Pool_B")) for (lane in c("001", "002")) for (end in 1:2) writeBin(as.raw(1:4), fq(sample, lane, end))
+  paths <- paste(c(root, dirname(mex), fq("Pool_A", "002", 2), file.path(mex, "matrix.mtx.gz")), collapse = "\n")
+  discovered <- env$scrna_discover_inputs(paths)
+  empty <- discovered[0, , drop = FALSE]
+  merged <- env$validate_scrna_manifest(env$scrna_merge_discovered(empty, discovered))
+  stopifnot(NROW(merged) == 6L, sum(merged$input_type == "fastq_folder") == 2L,
+            identical(env$scrna_discover_inputs(fq("Pool_B", "002", 1))$fastq_sample, "Pool_B"))
+  merged$donor <- paste0("D", seq_len(NROW(merged)))
+  stopifnot(identical(env$scrna_merge_discovered(merged, discovered), merged))
+  filtered <- env$scrna_discover_inputs(paste(mex, paste0(mex, ".h5"), sep = "\n"))
+  stopifnot(NROW(env$scrna_merge_discovered(empty, filtered)) == 1L)
+  unlink(fq("Pool_B", "002", 2))
+  stopifnot(inherits(try(env$scrna_discover_inputs(reads), silent = TRUE), "try-error"),
+            NROW(env$validate_scrna_manifest(env$scrna_discover_inputs(fq("Pool_A","001",1)))) == 1L)
+
 })
 message("scRNA matrix discovery and manifest validation passed.")

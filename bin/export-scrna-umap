@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=12G
+#SBATCH --time=02:00:00
+set -eu
+rscript=$1
+worker=$2
+directory=$3
+touch "$directory/running"
+trap 'if [[ ! -d "$directory/figures" && ! -s "$directory/failed.txt" ]]; then echo "Rendering stopped. See the job log." > "$directory/failed.txt"; fi' EXIT
+"$rscript" --vanilla "$worker" "$directory"
