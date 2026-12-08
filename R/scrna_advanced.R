@@ -94,6 +94,56 @@ scenic_job_references <- function(profile, input) {
   refs
 }
 
+scenic_read_status <- function(path) {
+  if (file.exists(path)) paste(readLines(path, warn = FALSE), collapse = "\n") else ""
+}
+
+scenic_submission_id <- function(project, run, receipt) {
+  id <- parse_sbatch_job_id(receipt)
+  if (nzchar(id)) return(id)
+  # sbatch's response is logged before the shared manifest and job history.
+  log <- file.path(dirname(project$data_dir), "log",
+    paste0("submit_scenic_", clean_name(basename(run)), ".txt"))
+  lines <- if (file.exists(log)) readLines(log, warn = FALSE) else character()
+  parse_sbatch_job_id(paste(grep("^job_id:|^Submitted batch job ", lines, value = TRUE), collapse = "\n"))
+}
+
+scenic_progress_card <- function(project, run) {
+  steps <- c("Preparing counts" = "Prepare counts", "Checking reference compatibility" = "Check references",
+    "GRNBoost2" = "Infer network", "cisTarget" = "Prune targets", "AUCell" = "Score cells")
+  stage <- scenic_read_status(file.path(run, "stage"))
+  current <- match(stage, names(steps), nomatch = 0L)
+  receipt <- scenic_read_status(file.path(run, "receipt"))
+  job <- scenic_submission_id(project, run, receipt)
+  failure <- scenic_read_status(file.path(run, "failed"))
+  ready <- file.exists(file.path(run, "activities.tsv.gz"))
+  scheduler <- if (!ready && !nzchar(failure) && nzchar(job)) slurm_scheduler_state(job) else ""
+  stopped <- fetchngs_job_is_terminal(scheduler)
+  rejected <- startsWith(receipt, "ERROR:") && !nzchar(job)
+  problem <- nzchar(failure) || stopped || rejected
+  completed <- if (ready) length(steps) else max(0L, current - 1L)
+  status <- if (ready) "Complete" else if (rejected) "Submission failed" else if (problem) "Stopped" else if (
+    scheduler %in% c("PENDING", "CONFIGURING")) "Queued" else if (scheduler == "RUNNING") "Running" else if (
+    nzchar(scheduler)) scheduler else if (current) "Last reported" else if (nzchar(job)) "Submitted" else "Submission unconfirmed"
+  detail <- if (ready) "Regulon scores are available in Results Explorer." else if (nzchar(failure)) failure else if (
+    stopped) paste("Slurm reported", scheduler, "before results were available. See Logs for details.") else if (
+    rejected || startsWith(receipt, "Submission unconfirmed")) receipt else if (current) names(steps)[current] else NULL
+  timestamp <- as.POSIXct(substr(basename(run), 1, 15), format = "%Y%m%d-%H%M%S")
+  title <- if (is.na(timestamp)) basename(run) else format(timestamp, "%b %d, %Y · %H:%M:%S")
+  div(class = "scenic-run-card",
+    div(class = "scenic-run-heading",
+      div(strong(title), if (nzchar(job)) span(class = "scenic-job-id", paste("Job", job))),
+      span(class = paste("scenic-status", if (ready) "done" else if (problem) "stopped" else "pending"), status)),
+    tags$ol(class = "scenic-stage-list", lapply(seq_along(steps), function(i) {
+      state <- if (i <= completed) "done" else if (i == current && problem) "stopped" else if (i == current) "current" else "waiting"
+      tags$li(class = state, tags$span(class = "scenic-stage-mark", `aria-hidden` = "true"),
+        tags$span(class = "sr-only", paste(state, "·")), unname(steps[i]))
+    })),
+    if (!is.null(detail)) div(class = "scenic-run-detail", detail),
+    if (problem) tags$button(type = "button", class = "btn btn-default btn-sm",
+      onclick = "Shiny.setInputValue('view_submission_logs', true, {priority:'event'})", "View logs"))
+}
+
 scenic_controls <- function() {
   tagList(h4("SCENIC regulon activity"), p("Infer regulatory networks with GRNBoost2, prune targets with cisTarget, and score each cell with AUCell."),
     selectInput("scenic_profile", "Reference files", choices = c("Choose a reference set" = "",
@@ -103,7 +153,7 @@ scenic_controls <- function() {
       textInput("scenic_db", "Species-matched Feather v2 ranking database"),
       textInput("scenic_motifs", "Matching motif annotations")),
     actionButton("submit_scenic", "Submit SCENIC job"), textOutput("scenic_receipt"),
-    uiOutput("scenic_results"), plotOutput("scenic_heatmap"))
+    uiOutput("scenic_run_progress"), uiOutput("scenic_results"))
 }
 
 scenic_server <- function(input, output, session, current_project) {
@@ -120,12 +170,20 @@ scenic_server <- function(input, output, session, current_project) {
       dir.create(parent, recursive = TRUE, showWarnings = FALSE)
       run <- tempfile(format(Sys.time(), "%Y%m%d-%H%M%S-"), tmpdir = parent)
       if (!dir.create(run)) stop("Could not create the SCENIC output directory.")
-      ans <- submit_sbatch(p, "SCENIC", file.path(APP_ROOT, "bin", "run-scrna-scenic"),
+      reference <- switch(profile, human = "SCENIC hg38 mc_v10_clust", mouse = "SCENIC mm10 mc_v10_clust",
+        custom = basename(refs[2]))
+      ans <- tryCatch(submit_sbatch(p, "SCENIC", file.path(APP_ROOT, "bin", "run-scrna-scenic"),
         c(object$path, refs[1:3], run, file.path(APP_ROOT, "bin", "scenic-loom.py"),
           file.path(R.home("bin"), "Rscript"), profile, refs[-(1:3)]),
-        "scenic", sample = basename(run), target = file.path(run, "activities.tsv.gz"), quote_argv = TRUE)
+        "scenic", sample = basename(run), target = file.path(run, "activities.tsv.gz"), reference = reference, quote_argv = TRUE),
+        error = function(e) {
+          job <- scenic_submission_id(p, run, "")
+          if (nzchar(job)) return(paste0("Job ID: ", job, "\nSlurm accepted the job. Job history update failed: ", conditionMessage(e)))
+          paste("Submission unconfirmed.", conditionMessage(e))
+        })
       writeLines(ans, file.path(run, "receipt"))
-      ans
+      if (startsWith(ans, "Submitted") && nzchar(parse_sbatch_job_id(ans)))
+        paste("Submitted · Job ID:", parse_sbatch_job_id(ans)) else ans
     }, error = conditionMessage)
     receipt(list(project = p$id, message = msg))
   }, ignoreInit = TRUE)
@@ -139,24 +197,28 @@ scenic_server <- function(input, output, session, current_project) {
   }, valueFunc = function() {
     sort(list.dirs(file.path(scrna_output_dir(current_project()), "scenic"), full.names = TRUE, recursive = FALSE), decreasing = TRUE)
   })
-  output$scenic_progress <- renderUI({
-    req(is_scrna_project(current_project()))
-    dirs <- runs()
+  progress <- reactive({
+    p <- current_project()
+    req(is_scrna_project(p))
+    receipt()
+    invalidateLater(15000, session)
+    root <- file.path(scrna_output_dir(p), "scenic")
+    dirs <- head(sort(list.dirs(root, recursive = FALSE), decreasing = TRUE), 5L)
     if (!length(dirs)) return(NULL)
-    tagList(h4("SCENIC runs"), lapply(head(dirs, 5L), function(d) {
-      files <- file.path(d, c("failed", "stage", "receipt"))
-      files <- files[file.exists(files)]
-      div(class = "read-source-note", strong(basename(d)), " · ",
-        if (length(files)) paste(readLines(files[[1]], warn = FALSE), collapse = " ") else "Queued")
-    }))
+    cards <- lapply(dirs, function(d) scenic_progress_card(p, d))
+    tagList(h4("SCENIC progress"), cards[[1]],
+      if (length(cards) > 1L) tags$details(class = "scenic-history",
+        tags$summary(paste0("Previous runs (", length(cards) - 1L, ")")), cards[-1]))
   })
+  output$scenic_progress <- renderUI(progress())
+  output$scenic_run_progress <- renderUI(progress())
   for (view in c("scenic", "explorer_scenic")) local({
     prefix <- view
     run_id <- paste0(prefix, "_run")
     group_id <- paste0(prefix, "_group")
   output[[paste0(prefix, "_results")]] <- renderUI({
     dirs <- runs()
-    if (prefix == "explorer_scenic") dirs <- dirs[file.exists(file.path(dirs, "activities.tsv.gz"))]
+    dirs <- dirs[file.exists(file.path(dirs, "activities.tsv.gz"))]
     if (!length(dirs)) return(NULL)
     selected <- selected_choice(isolate(input[[run_id]]), dirs, dirs[[1]])
     fields <- scrna_embedding_filter_fields(current_project())
@@ -164,7 +226,8 @@ scenic_server <- function(input, output, session, current_project) {
         tags$p("For a per-cell UMAP, open Results Explorer and choose Color by → Regulon activity."),
       selectInput(run_id, "Analysis run", choices = stats::setNames(dirs, basename(dirs)), selected = selected),
       if (length(fields)) selectInput(group_id, "Group activity plot by", choices = fields,
-        selected = selected_choice(isolate(input[[group_id]]), fields, fields[[1]])) else tags$p("No grouping column is available in this embedding."))
+        selected = selected_choice(isolate(input[[group_id]]), fields, fields[[1]])) else tags$p("No grouping column is available in this embedding."),
+      if (prefix == "scenic" && length(fields)) plotOutput("scenic_heatmap"))
   })
   output[[paste0(prefix, "_heatmap")]] <- renderPlot({
     run <- input[[run_id]]

@@ -942,11 +942,11 @@ fetchngs_controller_log_files <- function(run_dir, job_id = fetchngs_latest_job_
   candidates[file.exists(candidates) & !dir.exists(candidates)]
 }
 
-fetchngs_scheduler_state <- function(job_id) {
+slurm_scheduler_state <- function(job_id) {
   if (!nzchar(job_id %||% "")) return("")
   if (nzchar(Sys.which("squeue"))) {
     queued <- suppressWarnings(tryCatch(
-      system2("squeue", c("-h", "-j", shQuote(job_id), "-o", shQuote("%T")), stdout = TRUE, stderr = FALSE),
+      system2("squeue", c("-h", "-j", shQuote(job_id), "-o", shQuote("%T")), stdout = TRUE, stderr = FALSE, timeout = SLURM_QUERY_TIMEOUT_SECONDS),
       error = function(e) character(0)
     ))
     queued <- trimws(queued[nzchar(trimws(queued))])
@@ -954,7 +954,7 @@ fetchngs_scheduler_state <- function(job_id) {
   }
   if (nzchar(Sys.which("sacct"))) {
     accounted <- suppressWarnings(tryCatch(
-      system2("sacct", c("-n", "-X", "-j", shQuote(job_id), "--format=State"), stdout = TRUE, stderr = FALSE),
+      system2("sacct", c("-n", "-X", "-j", shQuote(job_id), "--format=State"), stdout = TRUE, stderr = FALSE, timeout = SLURM_QUERY_TIMEOUT_SECONDS),
       error = function(e) character(0)
     ))
     accounted <- trimws(sub("[+ ].*$", "", trimws(accounted)))
@@ -963,6 +963,8 @@ fetchngs_scheduler_state <- function(job_id) {
   }
   ""
 }
+
+fetchngs_scheduler_state <- slurm_scheduler_state
 
 fetchngs_job_is_active <- function(state) {
   toupper(trimws(as.character(state %||% ""))) %in%
@@ -10991,7 +10993,7 @@ append_run_manifest <- function(project, step, sample = "", command = character(
     job_id = job_id %||% "",
     input_mode = input_mode %||% "",
     genome = project$genome %||% "",
-    reference = reference %||% gencode_label(project),
+    reference = reference %||% (gencode_label(project) %||% ""),
     output_target = output_target %||% "",
     command = paste(command, collapse = " "),
     stringsAsFactors = FALSE

@@ -488,3 +488,27 @@ body > .container-fluid > .row:has(
 .scrna-plot-controls .selectize-input .item, .scrna-map-menu .option {white-space:normal;overflow-wrap:anywhere;max-width:100%;}
 .scrna-color-switch .shiny-options-group {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
 .scrna-color-switch label.radio-inline {white-space:normal;line-height:1.45;min-height:34px;}
+
+.scenic-run-card {
+  padding: 16px 18px;
+  margin: 8px 0;
+  border: 1px solid #d3dee4;
+  border-radius: 10px;
+  background: #fff;
+  color: #213744;
+}
+.scenic-run-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.scenic-job-id { display: inline-block; margin-left: 12px; color: #4d6878; font-variant-numeric: tabular-nums; }
+.scenic-status { border-radius: 20px; padding: 3px 10px; font-size: 12px; font-weight: 650; }
+.scenic-status.pending { background: #e9f1fa; color: #245481; }
+.scenic-status.done { background: #e3f3ea; color: #216346; }
+.scenic-status.stopped { background: #ffebe7; color: #963f31; }
+.scenic-stage-list { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; padding: 0; margin: 16px 0 0; }
+.scenic-stage-list li { font-size: 12px; color: #53626c; }
+.scenic-stage-mark { display: block; height: 4px; border-radius: 4px; margin-bottom: 5px; background: #dbe2e6; }
+.scenic-stage-list .done .scenic-stage-mark { background: #32825c; }
+.scenic-stage-list .current .scenic-stage-mark { background: #3077b5; }
+.scenic-stage-list .stopped .scenic-stage-mark { background: #ac5141; }
+.scenic-stage-list .current, .scenic-stage-list .stopped { font-weight: 700; }
+.scenic-run-detail { margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
+.scenic-history summary { cursor: pointer; padding: 6px 0; }
