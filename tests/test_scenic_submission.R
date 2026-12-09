@@ -5,7 +5,7 @@ helpers <- c("%||%", "append_run_manifest", "save_job", "submit_sbatch", "submit
   "parse_sbatch_job_id", "clean_name", "job_name_for", "analysis_key", "analysis_notebook_dir",
   "rna_workdir", "genome_species", "genome_reference_catalog", "genome_reference_key",
   "is_atac_project", "is_cutrun_project", "is_chip_project", "is_scrna_project", "gencode_label",
-  "genome_resources", "fetchngs_job_is_terminal")
+  "genome_resources", "fetchngs_job_is_terminal", "read_log_excerpt")
 for (expr in parse("app.R")) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
       is.symbol(expr[[2]]) && as.character(expr[[2]]) %in% helpers) eval(expr)
@@ -58,13 +58,20 @@ testServer(function(input, output, session) scenic_server(input, output, session
   state <<- "RUNNING"
   writeLines("GRNBoost2", file.path(run, "stage"))
   card <- function() xml2::read_html(as.character(scenic_progress_card(p, run)))
-  stopifnot(length(xml2::xml_find_all(card(), "//li[@class='done']")) == 2,
-    grepl("Infer network", xml2::xml_text(xml2::xml_find_first(card(), "//li[@class='current']"))))
+  stopifnot(length(xml2::xml_find_all(card(), "//*[@role='listitem' and @class='done']")) == 2,
+    grepl("Infer network", xml2::xml_text(xml2::xml_find_first(card(), "//*[@role='listitem' and @class='current']"))))
   state <<- "OUT_OF_MEMORY"
   stopifnot(grepl("OUT_OF_MEMORY", xml2::xml_text(card())),
-    length(xml2::xml_find_all(card(), "//li[@class='stopped']")) == 1)
+    length(xml2::xml_find_all(card(), "//*[@role='listitem' and @class='stopped']")) == 1)
+  stderr_path <- file.path(dirname(p$data_dir), "log", paste0("error_scenic_", clean_name(basename(run)), ".txt"))
+  stopifnot(grepl("No readable worker output", xml2::xml_text(card())))
+  writeLines("pyscenic: error: unrecognized arguments: --version", stderr_path)
+  stopifnot(grepl("unrecognized arguments", xml2::xml_text(card())), !grepl("No readable", xml2::xml_text(card())))
+  writeLines(character(), stderr_path)
+  writeLines("ValueError: invalid ranking database", file.path(run, "worker.log"))
+  stopifnot(grepl("invalid ranking database", xml2::xml_text(card())))
   file.create(file.path(run, "activities.tsv.gz"))
-  stopifnot(length(xml2::xml_find_all(card(), "//li[@class='done']")) == 5)
+  stopifnot(length(xml2::xml_find_all(card(), "//*[@role='listitem' and @class='done']")) == 5)
   session$setInputs(scenic_time_minutes = "4320", submit_scenic = 2L)
   stopifnot(grepl("Slurm rejected 4320 minutes", output$scenic_receipt, fixed = TRUE))
   session$setInputs(scenic_time_minutes = "240", submit_scenic = 3L)

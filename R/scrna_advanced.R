@@ -108,6 +108,30 @@ scenic_submission_id <- function(project, run, receipt) {
   parse_sbatch_job_id(paste(grep("^job_id:|^Submitted batch job ", lines, value = TRUE), collapse = "\n"))
 }
 
+scenic_run_log_ui <- function(project, run, job) {
+  slug <- clean_name(basename(run))
+  project_log <- file.path(dirname(project$data_dir), "log")
+  paths <- c("Worker log" = file.path(run, "worker.log"),
+    "Slurm error" = file.path(project_log, paste0("error_scenic_", slug, ".txt")),
+    "Slurm output" = file.path(project_log, paste0("output_scenic_", slug, ".txt")))
+  if (nzchar(job)) paths <- c(paths, "Batch log" = file.path(run, paste0("slurm-", job, ".log")))
+  logs <- lapply(paths, function(path) {
+    if (!file.exists(path) || file.access(path, 4L) != 0L) return("")
+    read_log_excerpt(path, n = 40L)
+  })
+  logs <- logs[vapply(logs, function(x) nzchar(trimws(x)), logical(1))]
+  if (!length(logs)) return(div(class = "scenic-run-detail",
+    "No readable worker output is available for this run. Expected Slurm files:",
+    tags$pre(paste(paths[c("Slurm error", "Slurm output")], collapse = "\n"))))
+  # Prefer the traceback from stderr even when stdout contains progress messages.
+  lines <- unlist(strsplit(unlist(logs[intersect(c("Slurm error", "Worker log", "Batch log", "Slurm output"), names(logs))]),
+    "\n", fixed = TRUE), use.names = FALSE)
+  errors <- grep("^[[:alnum:]_.]*(Error|Exception):|^pyscenic: error:|^slurmstepd: error:", lines, value = TRUE)
+  tagList(if (length(errors)) tags$pre(class = "scenic-error-summary", errors[[1]]),
+    tags$details(tags$summary("View run log"), lapply(names(logs), function(label)
+      tagList(tags$strong(label), tags$pre(logs[[label]])))))
+}
+
 scenic_progress_card <- function(project, run) {
   steps <- c("Preparing counts" = "Prepare counts", "Checking reference compatibility" = "Check references",
     "GRNBoost2" = "Infer network", "cisTarget" = "Prune targets", "AUCell" = "Score cells")
@@ -125,7 +149,7 @@ scenic_progress_card <- function(project, run) {
   status <- if (ready) "Complete" else if (rejected) "Submission failed" else if (problem) "Stopped" else if (
     scheduler %in% c("PENDING", "CONFIGURING")) "Queued" else if (scheduler == "RUNNING") "Running" else if (
     nzchar(scheduler)) scheduler else if (current) "Last reported" else if (nzchar(job)) "Submitted" else "Submission unconfirmed"
-  detail <- if (ready) "Regulon scores are available in Results Explorer." else if (nzchar(failure)) failure else if (
+  detail <- if (ready) "Regulon scores are available in Results Explorer." else if (nzchar(failure)) sub(" See Logs for the job output.", "", failure, fixed = TRUE) else if (
     stopped) paste("Slurm reported", scheduler, "before results were available. See Logs for details.") else if (
     rejected || startsWith(receipt, "Submission unconfirmed")) receipt else if (current) names(steps)[current] else NULL
   timestamp <- as.POSIXct(substr(basename(run), 1, 15), format = "%Y%m%d-%H%M%S")
@@ -134,14 +158,14 @@ scenic_progress_card <- function(project, run) {
     div(class = "scenic-run-heading",
       div(strong(title), if (nzchar(job)) span(class = "scenic-job-id", paste("Job", job))),
       span(class = paste("scenic-status", if (ready) "done" else if (problem) "stopped" else "pending"), status)),
-    tags$ol(class = "scenic-stage-list", lapply(seq_along(steps), function(i) {
+    div(class = "scenic-stage-list", role = "list", lapply(seq_along(steps), function(i) {
       state <- if (i <= completed) "done" else if (i == current && problem) "stopped" else if (i == current) "current" else "waiting"
-      tags$li(class = state, tags$span(class = "scenic-stage-mark", `aria-hidden` = "true"),
-        tags$span(class = "sr-only", paste(state, "·")), unname(steps[i]))
+      div(role = "listitem", class = state, tags$span(class = "scenic-stage-mark", `aria-hidden` = "true"),
+        tags$span(class = "scenic-stage-label", unname(steps[i])),
+        tags$span(class = "scenic-stage-state", switch(state, done = "Complete", current = "Active", stopped = "Stopped", waiting = "Pending")))
     })),
     if (!is.null(detail)) div(class = "scenic-run-detail", detail),
-    if (problem) tags$button(type = "button", class = "btn btn-default btn-sm",
-      onclick = "Shiny.setInputValue('view_submission_logs', true, {priority:'event'})", "View logs"))
+    if (problem && !rejected) scenic_run_log_ui(project, run, job))
 }
 
 scenic_controls <- function() {

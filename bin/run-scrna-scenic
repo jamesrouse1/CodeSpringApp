@@ -13,7 +13,16 @@ rscript=$7
 profile=$8
 promoter=${9:-}
 cd "$run"
-trap 'echo "SCENIC stopped during $(cat stage). See Logs for the job output." > failed' ERR
+printf 'SCENIC worker log: %s/worker.log\n' "$run"
+exec 3>&2 >>worker.log 2>&1
+report_failure() {
+  local status=$1
+  printf 'SCENIC stopped during %s (exit %s).\n' "$(cat stage)" "$status" > failed
+  cat failed >&3
+  tail -40 worker.log >&3
+  exit "$status"
+}
+trap 'report_failure "$?"' ERR
 echo "Preparing counts" > stage
 source "${CSL_SCENIC_CONDA_SH:-/grid/it/data/elzar/easybuild/software/Anaconda3/2024.02-1/etc/profile.d/conda.sh}"
 conda activate "${CSL_SCENIC_ENV:-scenic_env}"
@@ -36,7 +45,8 @@ else
   python "$helper" prepare "$object" expression.loom "$profile" "$tf"
 fi
 echo "Checking reference compatibility" > stage
-pyscenic --version
+echo "Checking the pySCENIC cisTarget command"
+pyscenic ctx --help >/dev/null
 databases=("$rankings")
 rank=7500
 ctx_options=(--all_modules --auc_threshold 0.03 --nes_threshold 2.5 --min_genes 10 --mask_dropouts)
@@ -44,9 +54,11 @@ if [[ -n "$promoter" ]]; then
   databases+=("$promoter")
   rank=5000
   ctx_options=(--auc_threshold 0.05 --nes_threshold 3 --min_genes 20)
+  echo "Checking raw RNA counts and cell identifiers"
   python "$helper" check_counts expression.loom
 fi
 for database in "${databases[@]}"; do
+  printf 'Checking ranking database %s with %s and %s\n' "$database" "$tf" "$motifs"
   python "$helper" validate expression.loom "$tf" "$database" "$motifs" "$rank"
 done
 threads=${SLURM_CPUS_PER_TASK:-20}
