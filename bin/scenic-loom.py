@@ -80,6 +80,29 @@ def validate_references(expression, tf, rankings, annotations, threshold=7500):
             raise ValueError("No annotated motif matches both the ranking database and an expressed-matrix TF identifier.")
 
 
+def prepare_annotations(source, dest):
+    """Provide cisTarget with a unique, supported annotation per motif and TF."""
+    import pandas as pd
+
+    if source.resolve() == dest.resolve():
+        raise ValueError("The run-specific annotation table must have a separate path.")
+    keys = ["#motif_id", "gene_name"]
+    confidence = ["motif_similarity_qvalue", "orthologous_identity"]
+    columns = keys + confidence + ["description"]
+    rows = pd.read_csv(source, sep="\t", usecols=columns)
+    # Apply pySCENIC ctx's annotation thresholds before choosing evidence.
+    eligible = rows.dropna(subset=columns)
+    eligible = eligible[(eligible[confidence[0]] <= 0.001) & (eligible[confidence[1]] >= 0.0)]
+    if eligible.empty:
+        raise ValueError("No motif-to-TF annotations pass the cisTarget evidence filters.")
+    # The v10 clustered collection can supply several evidence rows for one
+    # pair. pySCENIC 0.11 applies the expanded join as a positional array mask.
+    best = eligible.sort_values(confidence, ascending=[False, True]).drop_duplicates(keys, keep="last")
+    best.sort_index().to_csv(dest, sep="\t", columns=columns, index=False)
+    print(f"cisTarget annotations: {len(best)} unique motif/TF pairs from {len(eligible)} eligible records.",
+          flush=True)
+
+
 def activities(source, dest):
     import csv
     import gzip
@@ -95,4 +118,4 @@ def activities(source, dest):
 
 if __name__ == "__main__":
     {"prepare": prepare, "check_counts": check_counts, "validate": validate_references,
-     "activities": activities}[sys.argv[1]](*map(Path, sys.argv[2:]))
+     "activities": activities, "prepare_annotations": prepare_annotations}[sys.argv[1]](*map(Path, sys.argv[2:]))

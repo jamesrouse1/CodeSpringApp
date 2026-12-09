@@ -57,9 +57,10 @@ if [[ -n "$promoter" ]]; then
   echo "Checking raw RNA counts and cell identifiers"
   python "$helper" check_counts expression.loom
 fi
+python "$helper" prepare_annotations "$motifs" ctx-annotations.tsv
 for database in "${databases[@]}"; do
   printf 'Checking ranking database %s with %s and %s\n' "$database" "$tf" "$motifs"
-  python "$helper" validate expression.loom "$tf" "$database" "$motifs" "$rank"
+  python "$helper" validate expression.loom "$tf" "$database" ctx-annotations.tsv "$rank"
 done
 threads=${SLURM_CPUS_PER_TASK:-20}
 echo "GRNBoost2" > stage
@@ -72,7 +73,7 @@ else
 fi
 "${grn[@]}" expression.loom "$tf" -o adjacencies.tsv --method grnboost2 --seed 777 --num_workers "$threads"
 echo "cisTarget" > stage
-pyscenic ctx adjacencies.tsv "${databases[@]}" --annotations_fname "$motifs" --expression_mtx_fname expression.loom --output regulons.csv --rank_threshold "$rank" "${ctx_options[@]}" --num_workers "$threads"
+pyscenic ctx adjacencies.tsv "${databases[@]}" --annotations_fname ctx-annotations.tsv --expression_mtx_fname expression.loom --output regulons.csv --rank_threshold "$rank" "${ctx_options[@]}" --num_workers "$threads"
 echo "AUCell" > stage
 auc_threads=$(( threads < 10 ? threads : 10 ))
 pyscenic aucell expression.loom regulons.csv --output activities.csv --auc_threshold 0.05 --seed 777 --num_workers "$auc_threads"

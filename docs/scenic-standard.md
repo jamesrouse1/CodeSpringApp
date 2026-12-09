@@ -39,4 +39,6 @@ The submission prints the Slurm job ID. The default request is 20 CPUs and 128 G
 | cisTarget motif pruning | Promoter and ±10 kb gene rankings together, matching HGNC or MGI motif annotations, activating modules, unmasked correlations, rank 5000, AUC 0.05, NES 3, minimum 20 genes | regulons.csv |
 | AUCell | Top 5% of ranked genes, seed 777 | activities.tsv.gz (one row per cell, one column per regulon) |
 
+Each run writes `ctx-annotations.tsv` for pruning. For each motif–TF pair passing the pySCENIC annotation filters, it keeps the lowest motif-similarity q-value and then the highest orthologous identity. This accommodates repeated evidence for the same pair in clustered motif annotations.
+
 The standalone reference profiles use hg38 for human and mm10 for mouse. Official [human rankings](https://resources.aertslab.org/cistarget/databases/homo_sapiens/hg38/refseq_r80/mc_v10_clust/gene_based/), [mouse rankings](https://resources.aertslab.org/cistarget/databases/mus_musculus/mm10/refseq_r80/mc_v10_clust/gene_based/), [motif annotations](https://resources.aertslab.org/cistarget/motif2tf/), and [TF lists](https://resources.aertslab.org/cistarget/tf_lists/).
