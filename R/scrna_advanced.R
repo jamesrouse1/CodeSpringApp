@@ -168,6 +168,31 @@ scenic_progress_card <- function(project, run) {
     if (problem && !rejected) scenic_run_log_ui(project, run, job))
 }
 
+scenic_parameter_defaults <- function(profile) {
+  if (identical(profile, "custom"))
+    c(min_genes = 10, nes_threshold = 2.5, rank_threshold = 7500, auc_threshold = 0.03)
+  else c(min_genes = 20, nes_threshold = 3, rank_threshold = 5000, auc_threshold = 0.05)
+}
+
+scenic_job_parameters <- function(profile, input) {
+  values <- scenic_parameter_defaults(profile)
+  if (isTRUE(input$scenic_adjust_parameters)) {
+    for (key in names(values)) {
+      value <- suppressWarnings(as.numeric(input[[paste0("scenic_", key)]]))
+      if (length(value) != 1L || !is.finite(value)) stop("Enter a valid number for every advanced SCENIC setting.")
+      values[[key]] <- value
+    }
+  }
+  if (values[["min_genes"]] < 2 || values[["min_genes"]] != floor(values[["min_genes"]]))
+    stop("Minimum module size must be a whole number of at least 2 genes.")
+  if (values[["nes_threshold"]] <= 0) stop("Motif NES threshold must be greater than zero.")
+  if (values[["rank_threshold"]] < 1 || values[["rank_threshold"]] != floor(values[["rank_threshold"]]))
+    stop("Ranking cutoff must be a positive whole number.")
+  if (values[["auc_threshold"]] <= 0 || values[["auc_threshold"]] > 1)
+    stop("Motif AUC cutoff must be greater than zero and at most 1.")
+  values
+}
+
 scenic_controls <- function() {
   tagList(h4("SCENIC regulon activity"), p("Infer regulatory networks with GRNBoost2, prune targets with cisTarget, and score each cell with AUCell."),
     selectInput("scenic_profile", "Reference files", choices = c("Choose a reference set" = "",
@@ -176,6 +201,14 @@ scenic_controls <- function() {
       textInput("scenic_tf", "Transcription factor list"),
       textInput("scenic_db", "Species-matched Feather v2 ranking database"),
       textInput("scenic_motifs", "Matching motif annotations")),
+    tags$details(tags$summary("Advanced SCENIC settings"),
+      checkboxInput("scenic_adjust_parameters", "Customize analysis thresholds", FALSE),
+      conditionalPanel("input.scenic_adjust_parameters",
+        numericInput("scenic_min_genes", "Minimum module size (genes)", 20, min = 2, step = 1),
+        numericInput("scenic_nes_threshold", "Motif enrichment NES threshold", 3, min = 0.1, step = 0.1),
+        numericInput("scenic_rank_threshold", "Ranking cutoff (genes)", 5000, min = 1, step = 100),
+        numericInput("scenic_auc_threshold", "Motif AUC cutoff (fraction of ranked genes)", 0.05, min = 0.001, max = 1, step = 0.01),
+        helpText("Lower module-size or NES thresholds retain more candidates with weaker support. These settings do not change the AUCell scoring cutoff."))),
     textInput("scenic_time_minutes", "Job time limit in minutes (optional)", placeholder = "Use the partition default"),
     actionButton("submit_scenic", "Submit SCENIC job"), textOutput("scenic_receipt"),
     uiOutput("scenic_run_progress"), uiOutput("scenic_results"))
@@ -183,6 +216,10 @@ scenic_controls <- function() {
 
 scenic_server <- function(input, output, session, current_project) {
   receipt <- reactiveVal(NULL)
+  observeEvent(input$scenic_profile, {
+    defaults <- scenic_parameter_defaults(input$scenic_profile)
+    for (key in names(defaults)) updateNumericInput(session, paste0("scenic_", key), value = defaults[[key]])
+  }, ignoreInit = FALSE)
   observeEvent(input$submit_scenic, {
     p <- current_project()
     msg <- tryCatch({
@@ -194,16 +231,20 @@ scenic_server <- function(input, output, session, current_project) {
       if (nzchar(minutes) && (!grepl("^[1-9][0-9]*$", minutes) || is.na(suppressWarnings(as.integer(minutes)))))
         stop("Enter a positive whole number of minutes or leave the time limit blank.")
       time_option <- if (nzchar(minutes)) paste0("--time=", minutes) else character()
+      parameters <- scenic_job_parameters(profile, input)
       refs <- scenic_job_references(profile, input)
       parent <- file.path(scrna_output_dir(p), "scenic")
       dir.create(parent, recursive = TRUE, showWarnings = FALSE)
       run <- tempfile(format(Sys.time(), "%Y%m%d-%H%M%S-"), tmpdir = parent)
       if (!dir.create(run)) stop("Could not create the SCENIC output directory.")
+      utils::write.table(data.frame(parameter = names(parameters), value = unname(parameters)),
+        file.path(run, "parameters.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)
       reference <- switch(profile, human = "SCENIC hg38 mc_v10_clust", mouse = "SCENIC mm10 mc_v10_clust",
         custom = basename(refs[2]))
       ans <- tryCatch(submit_sbatch(p, "SCENIC", file.path(APP_ROOT, "bin", "run-scrna-scenic"),
         c(object$path, refs[1:3], run, file.path(APP_ROOT, "bin", "scenic-loom.py"),
-          file.path(R.home("bin"), "Rscript"), profile, refs[-(1:3)]),
+          file.path(R.home("bin"), "Rscript"), profile, if (length(refs) == 4L) refs[[4]] else "",
+          as.character(unname(parameters))),
         "scenic", sample = basename(run), target = file.path(run, "activities.tsv.gz"), reference = reference,
         sbatch_options = time_option, quote_argv = TRUE),
         error = function(e) {

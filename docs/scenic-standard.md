@@ -41,4 +41,12 @@ The submission prints the Slurm job ID. The default request is 20 CPUs and 128 G
 
 Each run writes `ctx-annotations.tsv` for pruning. For each motif–TF pair passing the pySCENIC annotation filters, it keeps the lowest motif-similarity q-value and then the highest orthologous identity. This accommodates repeated evidence for the same pair in clustered motif annotations.
 
+## App analysis settings
+
+In **Run Pipeline → Advanced analysis → SCENIC regulon activity**, expand **Advanced SCENIC settings** and enable **Customize analysis thresholds**. You can set minimum candidate-module size, motif NES threshold, ranking cutoff and motif AUC cutoff. Choosing a reference profile resets the displayed defaults to that profile. With customization disabled, the existing reference-profile defaults are used.
+
+For a moderate sensitivity comparison with the standard mouse/human profiles, try minimum module size **10** and motif NES **2.5**, retaining ranking cutoff **5000** and motif AUC **0.05**. This can retain smaller/weaker candidates; it does not guarantee recovery of a particular regulon. Keep the standard run for comparison. The AUCell scoring cutoff remains **0.05**. Each new run records its four motif/module settings in `parameters.tsv` and passes them explicitly to the worker. Invalid numeric settings are rejected before submission.
+
+This changes new submissions; it does not resume an existing network automatically. Both the app's R controls and its worker must be updated in a deployed installation, followed by an app restart. The standalone command retains its existing defaults.
+
 The standalone reference profiles use hg38 for human and mm10 for mouse. Official [human rankings](https://resources.aertslab.org/cistarget/databases/homo_sapiens/hg38/refseq_r80/mc_v10_clust/gene_based/), [mouse rankings](https://resources.aertslab.org/cistarget/databases/mus_musculus/mm10/refseq_r80/mc_v10_clust/gene_based/), [motif annotations](https://resources.aertslab.org/cistarget/motif2tf/), and [TF lists](https://resources.aertslab.org/cistarget/tf_lists/).

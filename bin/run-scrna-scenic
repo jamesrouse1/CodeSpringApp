@@ -49,14 +49,31 @@ echo "Checking the pySCENIC cisTarget command"
 pyscenic ctx --help >/dev/null
 databases=("$rankings")
 rank=7500
-ctx_options=(--all_modules --auc_threshold 0.03 --nes_threshold 2.5 --min_genes 10 --mask_dropouts)
+min_genes=10; nes=2.5; motif_auc=0.03
+extra_ctx_options=(--all_modules --mask_dropouts)
 if [[ -n "$promoter" ]]; then
   databases+=("$promoter")
   rank=5000
-  ctx_options=(--auc_threshold 0.05 --nes_threshold 3 --min_genes 20)
+  min_genes=20; nes=3; motif_auc=0.05
+  extra_ctx_options=()
   echo "Checking raw RNA counts and cell identifiers"
   python "$helper" check_counts expression.loom
 fi
+min_genes=${10:-$min_genes}
+nes=${11:-$nes}
+rank=${12:-$rank}
+motif_auc=${13:-$motif_auc}
+python - "$min_genes" "$nes" "$rank" "$motif_auc" <<'PYVALIDATE'
+import math, sys
+values = [float(x) for x in sys.argv[1:]]
+if not all(math.isfinite(x) for x in values):
+    raise SystemExit("SCENIC thresholds must be finite numbers.")
+minimum, nes, rank, auc = values
+if minimum < 2 or minimum != int(minimum) or rank < 1 or rank != int(rank) or nes <= 0 or not 0 < auc <= 1:
+    raise SystemExit("Invalid SCENIC thresholds: module size >=2 and rank >=1 must be integers; NES >0; 0 < motif AUC <=1.")
+PYVALIDATE
+ctx_options=("${extra_ctx_options[@]}" --auc_threshold "$motif_auc" --nes_threshold "$nes" --min_genes "$min_genes")
+printf 'parameter\tvalue\nmin_genes\t%s\nnes_threshold\t%s\nrank_threshold\t%s\nauc_threshold\t%s\n' "$min_genes" "$nes" "$rank" "$motif_auc" > parameters.tsv
 python "$helper" prepare_annotations "$motifs" ctx-annotations.tsv
 for database in "${databases[@]}"; do
   printf 'Checking ranking database %s with %s and %s\n' "$database" "$tf" "$motifs"

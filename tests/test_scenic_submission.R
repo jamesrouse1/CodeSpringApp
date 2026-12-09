@@ -81,5 +81,32 @@ testServer(function(input, output, session) scenic_server(input, output, session
   stopifnot(grepl("positive whole number", output$scenic_receipt, fixed = TRUE),
     length(list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive = FALSE)) == 3L)
 })
+stopifnot(identical(unname(scenic_job_parameters("mouse", list())), c(20, 3, 5000, 0.05)),
+          identical(unname(scenic_job_parameters("custom", list())), c(10, 2.5, 7500, 0.03)))
+valid_input <- list(scenic_adjust_parameters = TRUE, scenic_min_genes = 10,
+  scenic_nes_threshold = 2.5, scenic_rank_threshold = 5000, scenic_auc_threshold = 0.05)
+for (bad in list(list(key="scenic_min_genes", value=1.5), list(key="scenic_nes_threshold", value=0),
+                 list(key="scenic_rank_threshold", value=Inf), list(key="scenic_auc_threshold", value=1.1))) {
+  x <- valid_input; x[[bad$key]] <- bad$value
+  stopifnot(inherits(try(scenic_job_parameters("mouse", x), silent=TRUE), "try-error"))
+}
+testServer(function(input, output, session) scenic_server(input, output, session, function() p), {
+  session$setInputs(scenic_profile = "mouse")
+  session$flushReact()
+  session$setInputs(scenic_adjust_parameters = TRUE, scenic_min_genes = 10,
+    scenic_nes_threshold = 2.5, scenic_rank_threshold = 5000, scenic_auc_threshold = 0.05,
+    submit_scenic = 1L)
+  stopifnot(grepl("Job ID: 4271", output$scenic_receipt, fixed=TRUE))
+  cmd <- tail(read.delim(manifest)$command, 1)
+  stopifnot(grepl("10 2.5 5000 0.05", cmd, fixed=TRUE))
+  dirs <- list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive=FALSE)
+  settings <- lapply(dirs, function(d) read.delim(file.path(d,"parameters.tsv")))
+  stopifnot(any(vapply(settings, function(x) x$value[x$parameter=="min_genes"] == 10, TRUE)))
+  n <- length(dirs)
+  session$setInputs(scenic_min_genes = -1, submit_scenic = 2L)
+  stopifnot(grepl("Minimum module size", output$scenic_receipt),
+    length(list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive=FALSE)) == n)
+})
+
 unlink(root, recursive = TRUE)
 cat("SCENIC submission, recovery, and progress checks passed.\n")
