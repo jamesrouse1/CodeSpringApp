@@ -198,7 +198,7 @@ render_methods_table <- function(expr, page_length = 25, scroll_y = "520px") {
     DT::renderDataTable({
       df <- eval(expr_call, envir = expr_env)
       if (!NROW(df)) df <- data.frame()
-      widths <- c("90px", "190px", "360px", "260px", "320px", "420px")
+      widths <- c("95px", "145px", "160px", "150px", "160px", "235px")
       column_defs <- lapply(seq_len(min(NCOL(df), length(widths))), function(i) {
         list(width = widths[[i]], targets = i - 1)
       })
@@ -16918,11 +16918,12 @@ app_css <- "
 .project-step-chip.complete { background:#def7e8; color:#0b6b3a; border-color:#8fd8ad; }
 .methods-table-wrap { background:white; border:1px solid #d8dde8; border-radius:8px; padding:12px; overflow:visible; }
 .methods-table-wrap .dataTables_wrapper { width:100%; overflow:visible; }
-.methods-table-wrap table.dataTable { width:100% !important; table-layout:fixed; }
+.methods-table-wrap table.dataTable { table-layout:fixed; }
 .methods-table-wrap table.dataTable th,
-.methods-table-wrap table.dataTable td { white-space:normal !important; overflow-wrap:anywhere; word-break:break-word; vertical-align:top; line-height:1.35; }
+.methods-table-wrap table.dataTable td { white-space:normal !important; overflow-wrap:anywhere; vertical-align:top; line-height:1.45; }
+.methods-table-wrap table.dataTable thead th,
+.methods-table-wrap table.dataTable tbody td { min-width: 0; max-width: none; }
 .methods-table-wrap table.dataTable td { padding-top:10px; padding-bottom:10px; }
-.methods-table-wrap .dataTables_scrollBody { overflow-x:hidden !important; }
 .adaptive-table-note { color:#657084; font-size:13px; font-weight:700; margin:0 0 10px 0; }
 .resource-strip { display:grid; grid-template-columns:minmax(280px,.85fr) minmax(460px,1.45fr); gap:16px; align-items:stretch; margin:12px 0 18px 0; }
 .resource-card { background:white; border:1px solid #d8dde8; border-radius:8px; padding:16px; min-width:0; }
@@ -16993,8 +16994,7 @@ app_css <- "
 .native-results-host { margin: 0 !important; width:100% !important; max-width:100% !important; overflow:auto !important; }
 .native-results-host > .container-fluid { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 0 10px 0 !important; overflow-x:auto !important; }
 .native-results-host .app-shell { border-radius: 10px !important; box-shadow: none !important; margin:0 !important; overflow:visible !important; }
-.native-results-host .main-tabs { padding: 6px 6px 10px 6px !important; overflow-x:auto !important; }
-.native-results-host .tab-content, .native-results-host .tab-pane, .native-results-host .main-panel { max-width:100% !important; overflow-x:auto !important; padding-left:0 !important; padding-right:0 !important; }
+.native-results-host :is(.main-tabs, .tab-content, .tab-pane, .main-panel) { min-width:0; max-width:100%; }
 .native-results-host img { max-width:100% !important; height:auto !important; object-fit:contain !important; }
 .native-results-host .shiny-plot-output, .native-results-host .plot-output { max-width:100% !important; max-height:620px !important; }
 .native-results-host img[src*='pca'], .native-results-host img[src*='volcano'] { max-height:620px !important; width:auto !important; }
@@ -17005,11 +17005,8 @@ app_css <- "
 .dataTables_scrollBody { max-height:min(62vh, 560px) !important; overflow:auto !important; }
 .native-results-host .dataTables_scrollBody { max-height:min(68vh, 650px) !important; overflow:auto !important; }
 .native-results-host .table, .native-results-host table { max-width:100%; }
-.native-results-host .shiny-html-output { max-width:100%; overflow-x:auto !important; }
-.native-results-host .well {
-  padding: 8px !important;
-  margin-bottom: 8px !important;
-}
+.native-results-host .shiny-html-output { max-width:100%; }
+.native-results-host .shiny-html-output:has(> table) { overflow-x:auto; }
 .atac-files-table-shell { width:100%; max-width:100%; overflow-x:auto; padding:2px 2px 8px; }
 .atac-files-table-shell .dataTables_wrapper,
 .atac-files-table-shell .dataTables_scroll,
@@ -17154,22 +17151,12 @@ table.dataTable tbody td:first-child, table.dataTable thead th:first-child {
   text-overflow: clip;
   white-space: nowrap;
 }
-.native-results-host .qc-report-frame {
-  min-width: 0 !important;
-  width: 112% !important;
-  max-width: none !important;
-  transform: scale(.9);
-  transform-origin: top left;
-}
+.native-results-host .qc-report-frame { width:100%; max-width:100%; min-width:0; }
 
 /* Dropdown visibility hardening */
 .selectize-control,
 .selectize-control.single,
-.selectize-control.multi {
-  position: relative;
-  z-index: 30;
-  margin-bottom: 12px;
-}
+.selectize-control.multi { position: relative; }
 .form-group:has(.selectize-control.dropdown-active),
 .selectize-control.dropdown-active {
   position: relative;
@@ -17623,9 +17610,8 @@ ui <- fluidPage(
       if (file.exists(LOGO_CSL_PATH)) div(class = "brand-mark",
         tags$img(class = "product-logo", src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab")),
       div(class = "masthead-title",
-        div(class = "brand-resource", "Bioinformatics Shared Resource"),
-        h1("CodeSpring", span("App"))),
-      tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri"),
+        h1("CodeSpring", span("App")),
+        span(class = "brand-resource", "Bioinformatics Shared Resource")),
       if (file.exists(LOGO_PATH)) tags$img(class = "bsr-logo", width = 166, height = 100,
         src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource")
     )
@@ -17636,8 +17622,9 @@ ui <- fluidPage(
       width = 2,
       tags$button(type = "button", id = "explorer_context_toggle",
         `aria-expanded` = "false", `aria-controls` = "workspace_project_controls",
-        span(class = "explorer-context-label", icon("folder-open", `aria-hidden` = "true"), "Project controls"),
-        textOutput("explorer_context_name", inline = TRUE),
+        span(class = "project-context-copy",
+          span(class = "explorer-context-label", icon("folder-open", `aria-hidden` = "true"), "Project controls"),
+          textOutput("explorer_context_name", inline = TRUE)),
         icon("chevron-down", `aria-hidden` = "true")),
       div(id = "workspace_project_controls",
         div(class = "project-controls-heading", icon("folder-open"), "Project controls"),
@@ -17679,7 +17666,7 @@ ui <- fluidPage(
                    uiOutput("new_project_ui"),
                    conditionalPanel("input.project_id && input.project_id != '__new__'",
                      uiOutput("setup_overview")))),
-        tabPanel("FetchNGS", icon = icon("download"), br(),
+        tabPanel("FetchNGS", icon = icon("download"),
                  div(class = "progress-header-row",
                      div(
                        h2(class = "workspace-page-title", "Fetch public sequencing data"),
@@ -17687,7 +17674,7 @@ ui <- fluidPage(
                      ),
                      actionButton("refresh_fetchngs", "Refresh runs", class = "btn-primary")
                  ),
-                 fluidRow(
+                 fluidRow(class = "workspace-split workspace-fetch-form",
                    column(5,
                           div(class = "read-source-note",
                               tags$strong("Validated cluster settings"),
@@ -17770,7 +17757,7 @@ ui <- fluidPage(
                           tags$pre(class = "log-viewer", textOutput("fetchngs_log_text"))
                    )
                  )),
-        tabPanel("FetchNGS Outputs", icon = icon("folder-open"), br(),
+        tabPanel("FetchNGS Outputs", icon = icon("folder-open"),
                  div(class = "progress-header-row",
                      div(
                        h3("FetchNGS output viewer"),
@@ -17789,7 +17776,7 @@ ui <- fluidPage(
                  ),
                  div(class = "path-browser-current", textOutput("fetchngs_outputs_root_text")),
                  br(),
-                 fluidRow(
+                 fluidRow(class = "workspace-split",
                    column(4,
                           uiOutput("fetchngs_output_run_ui"),
                           uiOutput("fetchngs_output_file_ui"),
@@ -17802,8 +17789,8 @@ ui <- fluidPage(
                           h4("Selected file preview"),
                           uiOutput("fetchngs_output_file_view"))
                  )),
-        tabPanel("Sarek Manifest", icon = icon("list-check"), br(), sarek_manifest_ui("sarek_manifest")),
-        tabPanel("Samples & Design", icon = icon("table-cells"), br(),
+        tabPanel("Sarek Manifest", icon = icon("list-check"), sarek_manifest_ui("sarek_manifest")),
+        tabPanel("Samples & Design", icon = icon("table-cells"),
                  conditionalPanel(
                    "input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new'",
                    h3("Sample metadata"),
@@ -17822,13 +17809,13 @@ ui <- fluidPage(
                    "!(input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new')",
                    uiOutput("design_editor_heading"),
                    uiOutput("design_matrix_help_ui"),
-                   fluidRow(
+                   fluidRow(class = "workspace-split design-toolbar",
                      column(7, uiOutput("metadata_columns_control_ui")),
-                     column(5, br(), uiOutput("design_matrix_actions_ui"))
+                     column(5, uiOutput("design_matrix_actions_ui"))
                    ),
                    uiOutput("design_editor_ui"),
-                   br(),
-                   actionButton("save_design", "Save design_matrix.txt", class = "btn-primary"),
+                   div(class = "workspace-actions",
+                     actionButton("save_design", "Save design_matrix.txt", class = "btn-primary")),
                    verbatimTextOutput("design_save_status")
                  )),
         tabPanel("Run Pipeline", icon = icon("play"), h2(class = "workspace-page-title", "Run pipeline"),
@@ -17837,40 +17824,46 @@ ui <- fluidPage(
                    tags$summary("Workflow inputs and resources"), uiOutput("run_resource_strip")),
                  uiOutput("run_pipeline_stepper_backend_wrapper"),
                  uiOutput("run_step_cards"),
-                 br(),
                  verbatimTextOutput("run_output")),
-        tabPanel("Progress", icon = icon("bars-progress"), br(),
+        tabPanel("Progress", icon = icon("bars-progress"),
                  div(class = "progress-header-row",
                      div(h2(class = "workspace-page-title", "Pipeline progress"), tags$p(class = "muted", "The sample matrix updates as outputs appear.")),
                      actionButton("refresh_progress", "Refresh now", class = "btn-primary")
                  ),
                  textOutput("progress_updated"),
                  uiOutput("pipeline_stepper"),
-                 br(),
-                 h4("Sample Progress"),
-                 uiOutput("sample_progress_matrix_ui")),
+                 tags$section(class = "workspace-section",
+                   h3("Sample progress"), uiOutput("sample_progress_matrix_ui"))),
         tabPanel("Results Explorer", icon = icon("chart-line"), uiOutput("native_results_ui")),
-        tabPanel("Logs", icon = icon("terminal"), br(), uiOutput("cutrun_nfcore_logs_ui"), h2(class = "workspace-page-title", "Logs"), uiOutput("log_file_ui"),
+        tabPanel("Logs", icon = icon("terminal"),
+                 h2(class = "workspace-page-title", "Logs"), uiOutput("cutrun_nfcore_logs_ui"), uiOutput("log_file_ui"),
                  conditionalPanel("input.selected_log_file",
                    div(class = "log-search-tools",
                        textInput("log_find", "Find lines in this view", placeholder = "Filter by word or phrase"),
                        actionButton("reload_log_excerpt", "Refresh log", icon = icon("rotate"))),
                    tags$pre(class = "log-viewer", textOutput("selected_log_text")))),
-        tabPanel("Methods", icon = icon("book-open"), br(),
-                 h2(class = "workspace-page-title", "Methods and references"),
-                 tags$p(class = "muted", "Project-level methods, reference genome, tool usage, and detected versions where available."),
-                 h4("Tools and References"),
-                 div(class = "methods-table-wrap", table_output("methods_tools_table")),
-                 br(),
-                 h4("Project and Reference"),
-                 div(class = "methods-table-wrap", table_output("methods_project_table")),
-                 br(),
-                 div(class = "button-row",
-                     downloadButton("download_methods_project", "Download project/reference"),
-                     downloadButton("download_methods_tools", "Download tools/reference")))
+        tabPanel("Methods", icon = icon("book-open"),
+                 div(class = "progress-header-row",
+                   div(
+                     h2(class = "workspace-page-title", "Methods and references"),
+                     tags$p(class = "muted", "Project methods, reference genome, and detected tool versions.")
+                   )
+                 ),
+                 tags$section(class = "workspace-section",
+                   div(class = "workspace-section-heading",
+                     h3("Tools and references"),
+                     downloadButton("download_methods_tools", "Download tools/reference")),
+                   div(class = "methods-table-wrap", table_output("methods_tools_table"))),
+                 tags$section(class = "workspace-section",
+                   div(class = "workspace-section-heading",
+                     h3("Project and reference"),
+                     downloadButton("download_methods_project", "Download project/reference")),
+                   div(class = "methods-table-wrap", table_output("methods_project_table"))))
       )
     )
-  )
+  ),
+  tags$footer(class = "workspace-credit",
+    "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri")
 )
 
 MAIN_UI <- ui
@@ -19324,6 +19317,7 @@ server <- function(input, output, session) {
     if (is.null(project)) return(analysis)
     paste(analysis, project$label, sep = " · ")
   })
+  outputOptions(output, "explorer_context_name", suspendWhenHidden = FALSE)
 
   output$project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
