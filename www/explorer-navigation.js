@@ -37,6 +37,14 @@
       var expanded = contextToggle.getAttribute("aria-expanded") === "true";
       contextToggle.setAttribute("aria-expanded", String(!expanded));
     });
+    $(document).on("click", "button[data-workspace-tab]", function () {
+      var target = this.getAttribute("data-workspace-tab");
+      var tab = Array.from(document.querySelectorAll("#web_main_tabs a[data-value]"))
+        .find(function (link) { return link.getAttribute("data-value") === target; });
+      if (!tab || !tab.getClientRects().length) return;
+      $(tab).tab("show");
+      tab.focus();
+    });
     document.querySelectorAll(tablists).forEach(addPicker);
     // Some standalone viewers have an unnamed tabset. Watch only the root
     // where Shiny replaces the viewer, including when changing projects.

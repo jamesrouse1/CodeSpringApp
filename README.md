@@ -27,12 +27,12 @@ Saved project configurations, job history, logs, and last-project selection are 
 
 ## Bundled Example Datasets
 
-The New Project panel provides a **Use Example Dataset** button for all four analyses. The examples use the small FASTQ and manifest files bundled under `CodeSpringLab/scripts_DoNotTouch/test`:
+Open **Try the example** in the new project form, then select **Use example dataset**. CodeSpring checks that the files are readable before filling in the form.
 
-- RNA-seq: `test/fastq` and `test/manifest`
-- CUT&RUN: `test/fastq` and `test/manifest_cutrun` (paired targets with explicit matched IgG controls)
-- ATAC-seq: `test/fastq_atac` and `test/manifest_atac`
-- ChIP-seq: `test/fastq_chip` and `test/manifest_chip`
+- **RNA-seq** uses the six paired-end samples and design bundled under `CodeSpringLab/scripts_DoNotTouch/test`.
+- **scRNA-seq** uses the shared PBMC 3k filtered 10x matrix. Set `CSL_SCRNA_PBMC3K_EXAMPLE_DIR` before launch to use another copy of the extracted `hg19` matrix folder.
+- **CUT&RUN** includes a K562 peak-calling example (GSE145187) and a NUT carcinoma differential example (GSE228533). Set `CSL_CUTRUN_EXAMPLE_ROOT` and `CSL_CUTRUN_DIFF_EXAMPLE_ROOT` before launch to use other copies. Each root needs `fastq/` and `manifest/design_matrix.txt`.
+- **ATAC-seq** and **ChIP-seq** use FASTQs and designs bundled under `CodeSpringLab/scripts_DoNotTouch/test`.
 
 Example FASTQs remain read-only inputs. When the project is created, CodeSpringApp copies the bundled design matrix into that user's own `~/csl_results/<project>/data/manifest` directory and writes all results beneath the user's selected results root.
 
@@ -373,7 +373,7 @@ CodeSpringApp stores and discovers project configs separately for each user unde
 
 Project configs inside the cloned CodeSpringLab or CodeSpringApp repositories are not displayed. This prevents example, test, or another user's projects from being distributed with the application.
 
-For a new RNA-seq project, the initial FASTQ and design-matrix fields point to CodeSpringLab's bundled RNA-seq example. The **Use Example Dataset** button loads the matching bundled paths for RNA-seq, CUT&RUN, ATAC-seq, or ChIP-seq. Replace either path when creating a real project.
+New projects start with empty input paths. Select **Use example dataset** to fill in example inputs for the selected analysis.
 
 For new projects, it creates project-local outputs under:
 

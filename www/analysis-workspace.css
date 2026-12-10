@@ -4,6 +4,7 @@
   --cs-soft: #f2f6f5;
   --cs-line: #d5dfdd;
   --cs-teal-soft: #e6f1ee;
+  container: workspace / inline-size;
 }
 .web-main :is(.workspace-page-title, .explorer-heading h2),
 .web-main .progress-header-row h3 {
@@ -15,57 +16,75 @@
   margin: 0 0 8px;
 }
 .web-main .progress-header-row { gap: 12px 20px; flex-wrap: wrap; align-items: center; }
-#web_main_tabs + .tab-content > .tab-pane > br:first-child,
-.web-main .main-tabs .tab-pane > br:first-child { display: none; }
+.web-main .tab-pane > br:first-child { display: none; }
 .web-main .workspace-page-title + .muted, .web-main .progress-header-row .muted {
   max-width: 78ch;
   color: var(--cs-muted);
   line-height: 1.55;
 }
 
-/* Embedded RNA and the four native assay explorers use the same hierarchy. */
-#explorer_context_toggle { display: none; }
-
-/* Match the visible outer pane as well as Sarek's nested results section.
-   The same Shiny inputs stay mounted when the workspace changes shape. */
+/* Results keep the wider canvas. Narrow layouts use the same project
+   switcher so the full project card does not push navigation down the page. */
 body > .container-fluid > .row:has(
   .tab-pane.active > #native_results_ui,
   .tab-pane.active[data-value="Sarek Manifest"] .sarek-section-tabs > .tabbable > .nav-tabs > li.active > [data-value="explorer"]
 ) {
   grid-template-columns: minmax(0, 1fr);
   row-gap: 8px;
-
-  & .web-sidebar { padding: 0; margin: 0; border: 1px solid var(--cs-rule); }
-  & .project-controls-heading { display: none; }
-  & #explorer_context_toggle {
-    display: flex;
-    width: 100%;
-    min-height: 42px;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 16px;
-    color: var(--cs-ink);
-    background: transparent;
-    border: 0;
-    border-radius: inherit;
-    text-align: left;
-  }
-  & #explorer_context_toggle:hover { background: #f3f7f6; }
-  & .explorer-context-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
-  & .explorer-context-label i, & #explorer_context_toggle > i { color: var(--cs-accent); }
-  & #explorer_context_name { min-width: 0; overflow-wrap: anywhere; color: var(--cs-muted); }
-  & #explorer_context_toggle > i { margin-left: auto; }
-  & #explorer_context_toggle[aria-expanded="true"] > i { transform: rotate(180deg); }
-  & #explorer_context_toggle[aria-expanded="false"] + #workspace_project_controls { display: none; }
-  & #workspace_project_controls { padding: 15px 16px; border-top: 1px solid var(--cs-rule); }
-  & .workspace-project-fields {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-    gap: 0 16px;
-    max-width: 780px;
-  }
-  & .workspace-project-fields .form-group { width: 100%; }
+  --cs-project-toggle: flex;
+  --cs-project-heading: none;
+  --cs-project-closed: none;
+  --cs-project-panel-pad: 0;
+  --cs-project-fields-pad: 15px 16px;
+  --cs-project-divider: 1px solid var(--cs-rule);
 }
+@media (max-width: 900px) {
+  body > .container-fluid > .row {
+    --cs-project-toggle: flex;
+    --cs-project-heading: none;
+    --cs-project-closed: none;
+    --cs-project-panel-pad: 0;
+    --cs-project-fields-pad: 15px 16px;
+    --cs-project-divider: 1px solid var(--cs-rule);
+  }
+}
+.web-sidebar { padding: var(--cs-project-panel-pad, 0 var(--project-pad) var(--project-pad)); }
+.project-controls-heading { display: var(--cs-project-heading, flex); }
+#workspace_project_controls { padding: var(--cs-project-fields-pad, 0); }
+#explorer_context_toggle {
+  display: var(--cs-project-toggle, none);
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  color: var(--cs-ink);
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  text-align: left;
+}
+#explorer_context_toggle:hover { background: #f3f7f6; }
+.project-context-copy { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 2px 10px; }
+.explorer-context-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
+.explorer-context-label i, #explorer_context_toggle > i { color: var(--cs-accent); }
+#explorer_context_name { min-width: 0; overflow-wrap: anywhere; color: var(--cs-muted); font-size: 13px; }
+#explorer_context_name:empty { display: none; }
+#explorer_context_toggle > i { margin-left: auto; }
+#explorer_context_toggle[aria-expanded="true"] > i { transform: rotate(180deg); }
+#explorer_context_toggle[aria-expanded="false"] + #workspace_project_controls {
+  display: var(--cs-project-closed, block);
+}
+#explorer_context_toggle[aria-expanded="true"] + #workspace_project_controls {
+  border-top: var(--cs-project-divider, 1px solid transparent);
+}
+body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .workspace-project-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 0 16px;
+  max-width: 780px;
+}
+body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .workspace-project-fields .form-group { width: 100%; }
 
 #native_results_ui .app-shell {
   background: transparent;
@@ -191,6 +210,21 @@ body > .container-fluid > .row:has(
   box-shadow: none;
 }
 #native_results_ui .row > [role="main"] { min-width: 0; background: transparent; border: 0; box-shadow: none; }
+#native_results_ui .row:has(> [role="main"]):has(> div > .well) {
+  display: flex;
+  align-items: start;
+}
+#native_results_ui .row:has(> [role="main"]):has(> div > .well)::before,
+#native_results_ui .row:has(> [role="main"]):has(> div > .well)::after { display: none; }
+#native_results_ui .row:has(> [role="main"]) > :has(> .well) {
+  flex: 0 0 clamp(205px, 25%, 284px);
+  min-width: 0;
+}
+#native_results_ui .row:has(> [role="main"]):has(> div > .well) > [role="main"] { flex: 1 1 0; }
+@container workspace (max-width: 690px) {
+  #native_results_ui .row:has(> [role="main"]):has(> div > .well) { flex-direction: column; }
+  #native_results_ui .row:has(> [role="main"]):has(> div > .well) > [class*="col-"] { width: 100%; flex: auto; }
+}
 #native_results_ui .cutrun-section-heading, #native_results_ui .section-heading { align-items: baseline; }
 #native_results_ui :is(h3, h4) { color: var(--cs-ink); letter-spacing: -.025em; font-weight: 650; }
 #native_results_ui h3 { font-size: 21px; }
@@ -236,7 +270,7 @@ body > .container-fluid > .row:has(
 .web-main .pipeline-step .step-index { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .web-main .pipeline-step.not-started .step-index { background: #e9efee; color: #405653; }
 .web-main .pipeline-step-clickable:hover { transform: none; outline: 1px solid var(--cs-accent); box-shadow: none; }
-.web-main .tool-panel { background: white; border-left-width: 3px; }
+.web-main .tool-panel { background: white; border-left-width: 3px; overflow: visible; }
 .web-main .tool-panel[open] > summary { background: #f0f6f4; border-bottom: 1px solid var(--cs-line); }
 .web-main .tool-panel > summary { padding: 15px 18px; }
 .web-main .tool-panel > summary:hover { background: var(--cs-soft); }
@@ -258,6 +292,18 @@ body > .container-fluid > .row:has(
   color: #354f49;
 }
 .web-main .empty-box { box-shadow: none; background: #fafbfa; color: var(--cs-muted); }
+.web-main .workspace-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-block: 12px 0;
+}
+.web-main .workspace-empty p { margin: 0; }
+.web-main .workspace-progress-section { margin-top: 20px; }
+.web-main .workspace-progress-section > h4 { margin: 0 0 12px; }
+#progress_updated:not(:empty) { margin-block: 0 10px; color: var(--cs-muted); font-size: 13px; }
 .web-main .btn, .modal .btn {
   font-size: 14px;
   line-height: 1.4;

@@ -48,10 +48,10 @@ cutrun_nfcore_resolve_fastq <- function(project, value) {
     roots <- roots[nzchar(roots)]
 
     direct <- file.path(roots, value)
-    direct <- direct[file.exists(direct)]
+    direct <- unique(normalizePath(direct[file.exists(direct)], winslash = "/", mustWork = TRUE))
 
     if (length(direct) == 1L) {
-      path <- normalizePath(direct[[1]], winslash = "/", mustWork = TRUE)
+      path <- direct[[1]]
     } else if (length(direct) > 1L) {
       stop("Relative FASTQ path is ambiguous across configured input folders: ", value)
     } else {

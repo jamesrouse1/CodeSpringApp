@@ -708,7 +708,10 @@ ATAC_EXAMPLE_FASTQ_DIR <- normalizePath(file.path(SCRIPTS_DIR, "test", "fastq_at
 ATAC_EXAMPLE_DESIGN_DIR <- normalizePath(file.path(SCRIPTS_DIR, "test", "manifest_atac"), winslash = "/", mustWork = FALSE)
 CHIP_EXAMPLE_FASTQ_DIR <- normalizePath(file.path(SCRIPTS_DIR, "test", "fastq_chip"), winslash = "/", mustWork = FALSE)
 CHIP_EXAMPLE_DESIGN_DIR <- normalizePath(file.path(SCRIPTS_DIR, "test", "manifest_chip"), winslash = "/", mustWork = FALSE)
-SCRNA_PBMC3K_EXAMPLE_DIR <- "/grid/bsr/data/data/bsr_readable_data/references/scrna_example/pbmc3k/filtered_gene_bc_matrices/hg19"
+SCRNA_PBMC3K_EXAMPLE_DIR <- path.expand(Sys.getenv(
+  "CSL_SCRNA_PBMC3K_EXAMPLE_DIR",
+  unset = "/grid/bsr/data/data/bsr_readable_data/references/scrna_example/pbmc3k/filtered_gene_bc_matrices/hg19"
+))
 SCRNA_PBMC3K_LEGACY_MARKERS_FILE <- "/grid/bsr/data/data/bsr_readable_data/references/scrna_example/pbmc3k/pbmc3k_cell_type_markers.tsv"
 # Keep the example markers with CodeSpringLab itself.  Unlike a separately
 # created readable-data file, this path is present for every app installation
@@ -5886,7 +5889,9 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
     }
     existing_processed_ready <- scrna_existing_processed_ready(project)
     source_details <- c(
-      if (NROW(detected)) "Source object state detected" else "Inspect the source object on HPC",
+      if (scrna_source_is_processed_object(project)) {
+        if (NROW(detected)) "Source object inspected" else "Inspect the source object"
+      } else if (NROW(detected)) "Count matrices inspected" else "Validate count matrices and preview QC",
       if (existing_processed_ready) "Existing processed embedding retained; reconstruction is optional" else if (NROW(detected)) "QC can be rerun from raw counts for a reproducible checkpoint" else "",
       if (detected_any("pca_detected")) "PCA available from the input object" else "",
       if (detected_any("umap_detected") || detected_any("clusters_detected")) "Embedding or clusters available from the input object" else "",
@@ -16245,7 +16250,7 @@ scrna_embedding_filter_value_choices <- function(project, field, view = "integra
   labels <- trimws(as.character(values[[field]]))
   labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
   counts <- sort(table(labels), decreasing = TRUE)
-  stats::setNames(names(counts), paste0(names(counts), " (", format(as.integer(counts), big.mark = ","), ")"))
+  stats::setNames(names(counts), paste0(names(counts), " (", format(as.integer(counts), big.mark = ",", trim = TRUE), ")"))
 }
 
 scrna_embedding_filters <- function(field = "", values = character(0)) {
@@ -16990,11 +16995,10 @@ app_css <- "
 .path-item code { display:block; white-space:normal; overflow-wrap:anywhere; background:#f8fafc; color:#17202f; border:1px solid #edf1f6; border-radius:6px; padding:7px; font-size:11px; }
 .config-card { margin-top:14px; background:white; border:1px solid #d8dde8; border-radius:8px; padding:14px; box-shadow:0 8px 20px rgba(15,23,36,.05); }
 .config-card code { display:block; white-space:normal; overflow-wrap:anywhere; margin-top:6px; background:#f8fafc; border:1px solid #edf1f6; border-radius:6px; padding:9px; color:#17202f; }
-.native-results-host { margin: 0 !important; width:100% !important; max-width:100% !important; overflow:auto !important; }
-.native-results-host > .container-fluid { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 0 10px 0 !important; overflow-x:auto !important; }
+.native-results-host { margin: 0 !important; width:100% !important; max-width:100% !important; }
+.native-results-host > .container-fluid { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 0 10px 0 !important; }
 .native-results-host .app-shell { border-radius: 10px !important; box-shadow: none !important; margin:0 !important; overflow:visible !important; }
-.native-results-host .main-tabs { padding: 6px 6px 10px 6px !important; overflow-x:auto !important; }
-.native-results-host .tab-content, .native-results-host .tab-pane, .native-results-host .main-panel { max-width:100% !important; overflow-x:auto !important; padding-left:0 !important; padding-right:0 !important; }
+.native-results-host :is(.main-tabs, .tab-content, .tab-pane, .main-panel) { min-width:0; max-width:100%; }
 .native-results-host img { max-width:100% !important; height:auto !important; object-fit:contain !important; }
 .native-results-host .shiny-plot-output, .native-results-host .plot-output { max-width:100% !important; max-height:620px !important; }
 .native-results-host img[src*='pca'], .native-results-host img[src*='volcano'] { max-height:620px !important; width:auto !important; }
@@ -17005,11 +17009,8 @@ app_css <- "
 .dataTables_scrollBody { max-height:min(62vh, 560px) !important; overflow:auto !important; }
 .native-results-host .dataTables_scrollBody { max-height:min(68vh, 650px) !important; overflow:auto !important; }
 .native-results-host .table, .native-results-host table { max-width:100%; }
-.native-results-host .shiny-html-output { max-width:100%; overflow-x:auto !important; }
-.native-results-host .well {
-  padding: 8px !important;
-  margin-bottom: 8px !important;
-}
+.native-results-host .shiny-html-output { max-width:100%; }
+.native-results-host .shiny-html-output:has(> table) { overflow-x:auto; }
 .atac-files-table-shell { width:100%; max-width:100%; overflow-x:auto; padding:2px 2px 8px; }
 .atac-files-table-shell .dataTables_wrapper,
 .atac-files-table-shell .dataTables_scroll,
@@ -17154,22 +17155,12 @@ table.dataTable tbody td:first-child, table.dataTable thead th:first-child {
   text-overflow: clip;
   white-space: nowrap;
 }
-.native-results-host .qc-report-frame {
-  min-width: 0 !important;
-  width: 112% !important;
-  max-width: none !important;
-  transform: scale(.9);
-  transform-origin: top left;
-}
+.native-results-host .qc-report-frame { width:100%; max-width:100%; min-width:0; }
 
 /* Dropdown visibility hardening */
 .selectize-control,
 .selectize-control.single,
-.selectize-control.multi {
-  position: relative;
-  z-index: 30;
-  margin-bottom: 12px;
-}
+.selectize-control.multi { position: relative; }
 .form-group:has(.selectize-control.dropdown-active),
 .selectize-control.dropdown-active {
   position: relative;
@@ -17359,31 +17350,15 @@ select.form-control {
   line-height:1.2;
 }
 .setup-path-preview {
-  margin:0 0 9px 0;
-  padding:7px 9px;
-  overflow-x:auto;
-  overflow-y:hidden;
-  white-space:nowrap;
-  background:#ffffff;
-  border:1px solid #cfd9e6;
-  border-radius:6px;
-  scrollbar-width:thin;
-  cursor:ew-resize;
+  color:#506571;
+  font:12px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  overflow-wrap:anywhere;
 }
 .setup-path-preview code {
-  display:inline-block;
-  min-width:max-content;
   padding:0;
-  color:#24364d;
+  color:inherit;
   background:transparent;
-  font-size:11px;
-  white-space:nowrap;
-}
-.setup-path-hint {
-  display:block;
-  margin:-3px 0 8px 1px;
-  color:#657084;
-  font-size:11px;
+  font:inherit;
 }
 
 /* The server owns tab switching. These rules prevent standalone workflow
@@ -17395,6 +17370,16 @@ body:not(:has(#analysis option[value='Sarek WGS']:checked)) #web_main_tabs > li:
 }
 
 "
+
+workspace_tab_button <- function(tab, label, class = "btn-default") {
+  tags$button(type = "button", class = paste("btn", class), `data-workspace-tab` = tab, label)
+}
+
+project_required_ui <- function(message) {
+  div(class = "empty-box workspace-empty",
+      tags$p(message),
+      workspace_tab_button("Setup", "Go to setup", "btn-primary"))
+}
 
 ui <- fluidPage(
   tags$head(
@@ -17428,10 +17413,10 @@ ui <- fluidPage(
         $('.setup-path-preview').each(function() {
           var inputId = String($(this).attr('data-path-source') || '');
           var input = inputId ? document.getElementById(inputId) : null;
-          var value = input && input.value ? String(input.value) : '';
-          $(this).find('code').text(value || 'No folder selected');
-          $(this).attr('title', value || 'No folder selected');
-          if (input) input.title = value || 'Paste or browse to a server folder';
+          var value = input ? input.value.trim() : '';
+          this.hidden = !value;
+          $(this).find('code').text(value);
+          if (input) input.title = value;
         });
 
       }
@@ -17636,8 +17621,9 @@ ui <- fluidPage(
       width = 2,
       tags$button(type = "button", id = "explorer_context_toggle",
         `aria-expanded` = "false", `aria-controls` = "workspace_project_controls",
-        span(class = "explorer-context-label", icon("folder-open", `aria-hidden` = "true"), "Project controls"),
-        textOutput("explorer_context_name", inline = TRUE),
+        span(class = "project-context-copy",
+          span(class = "explorer-context-label", icon("folder-open", `aria-hidden` = "true"), "Project controls"),
+          textOutput("explorer_context_name", inline = TRUE)),
         icon("chevron-down", `aria-hidden` = "true")),
       div(id = "workspace_project_controls",
         div(class = "project-controls-heading", icon("folder-open"), "Project controls"),
@@ -17839,16 +17825,17 @@ ui <- fluidPage(
                  uiOutput("run_step_cards"),
                  br(),
                  verbatimTextOutput("run_output")),
-        tabPanel("Progress", icon = icon("bars-progress"), br(),
+        tabPanel("Progress", icon = icon("bars-progress"),
                  div(class = "progress-header-row",
                      div(h2(class = "workspace-page-title", "Pipeline progress"), tags$p(class = "muted", "The sample matrix updates as outputs appear.")),
-                     actionButton("refresh_progress", "Refresh now", class = "btn-primary")
+                     conditionalPanel("input.project_id && input.project_id != '__new__'",
+                       actionButton("refresh_progress", "Refresh now", class = "btn-primary"))
                  ),
                  textOutput("progress_updated"),
                  uiOutput("pipeline_stepper"),
-                 br(),
-                 h4("Sample Progress"),
-                 uiOutput("sample_progress_matrix_ui")),
+                 conditionalPanel("input.project_id && input.project_id != '__new__'",
+                   tags$section(class = "workspace-progress-section",
+                     h4("Sample progress"), uiOutput("sample_progress_matrix_ui")))),
         tabPanel("Results Explorer", icon = icon("chart-line"), uiOutput("native_results_ui")),
         tabPanel("Logs", icon = icon("terminal"), br(), uiOutput("cutrun_nfcore_logs_ui"), h2(class = "workspace-page-title", "Logs"), uiOutput("log_file_ui"),
                  conditionalPanel("input.selected_log_file",
@@ -18033,6 +18020,7 @@ server <- function(input, output, session) {
   project_selection <- reactiveValues(rna = "", scrna = "", cutrun = "", atac = "", chip = "")
   new_fastq_folders <- reactiveVal(character(0))
   scrna_example_mode <- reactiveVal(FALSE)
+  example_dataset_feedback <- reactiveVal(NULL)
   new_scrna_inputs <- reactiveVal(data.frame(
     sample_id = character(0), input_path = character(0), input_type = character(0), fastq_sample = character(0), condition = character(0),
     stringsAsFactors = FALSE,
@@ -19324,6 +19312,7 @@ server <- function(input, output, session) {
     if (is.null(project)) return(analysis)
     paste(analysis, project$label, sep = " · ")
   })
+  outputOptions(output, "explorer_context_name", suspendWhenHidden = FALSE)
 
   output$project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
@@ -19355,8 +19344,7 @@ server <- function(input, output, session) {
     scrna_results_location_control <- if (identical(new_analysis_key, "scrna")) tagList(
       div(class = "new-project-path-control",
         textInput("new_results_root", "Results output storage location", value = DEFAULT_RESULTS_ROOT, placeholder = paste("Defaults to", DEFAULT_RESULTS_ROOT)),
-        tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", tabindex = "0", tags$code("No folder selected")),
-        tags$span(class = "setup-path-hint", "Scroll sideways in the path above to view the full server location."),
+        tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", hidden = NA, tags$code()),
         actionButton("browse_new_results_root", "Browse server", class = "btn-default")
       ),
       checkboxInput("new_clear_existing_results", "Clear existing results if this project folder already exists", value = FALSE)
@@ -19366,19 +19354,27 @@ server <- function(input, output, session) {
       if (!is.null(example) && !scrna_example_selected) tags$details(
         tags$summary(paste("Try the", analysis_label(new_analysis_key), "example")),
         class = "read-source-note",
-        tags$p(if (identical(new_analysis_key, "scrna")) "Use the shared PBMC 3k filtered 10x matrix. Results default to your own ~/csl_results folder." else if (identical(new_analysis_key, "cutrun")) "Choose a shared public CUT&RUN demo on human GRCh38. Results are written only to your own results folder." else "Use the small example FASTQs and design matrix included with CodeSpringLab. Results are written only to your own results folder."),
+        tags$p(switch(new_analysis_key,
+          rna = "Start with six paired-end mouse RNA-seq samples, three control and three treated. The sample design is included.",
+          scrna = "Explore QC, clustering, and UMAP with the public PBMC 3k filtered 10x matrix.",
+          cutrun = "Choose a public human GRCh38 dataset for peak calling or differential peaks. Each includes matched IgG controls.",
+          "Start with the example FASTQs and sample design included with CodeSpringLab."
+        )),
         if (identical(new_analysis_key, "cutrun")) radioButtons(
-          "example_cutrun_variant", NULL,
-          choices = c(
-            "Peak calling: K562 H3K4me3 and H3K27me3, 2 replicates each with IgG (GSE145187)" = "peaks",
-            "Differential peaks: NUT carcinoma H3K27me3, DMSO vs tazemetostat, 2 replicates each with IgG (GSE228533)" = "differential"
+          "example_cutrun_variant", "Example dataset",
+          choiceValues = c("peaks", "differential"),
+          choiceNames = list(
+            tagList(tags$strong("Peak calling"), tags$small("K562 H3K4me3 and H3K27me3 · GSE145187")),
+            tagList(tags$strong("Differential peaks"), tags$small("NUT carcinoma H3K27me3, DMSO vs tazemetostat · GSE228533"))
           ),
           selected = "peaks"
         ),
-        actionButton("use_example_dataset", "Use Example Dataset", class = "btn-default")
+        actionButton("use_example_dataset", "Use example dataset", class = "btn-default"),
+        uiOutput("example_dataset_status", class = "example-dataset-status", role = "status")
       ) else NULL,
       if (scrna_example_selected) tagList(
-        tags$p(class = "muted", "One human filtered 10x matrix is already configured with a one-row sample design. Give this run a project name and choose where to save its results."),
+        tags$p(class = "muted", "The human PBMC 3k matrix and its sample design are ready. Choose an analysis engine and where to save your results."),
+        div(class = "pbmc-example-exit", actionLink("exit_scrna_example", "Use my own data")),
         # The example mode supplies its fixed analysis settings in the server
         # logic.  Do not render hidden radio controls here: hidden controls
         # are still initialized by Shiny and can leave the form in an
@@ -19516,15 +19512,13 @@ server <- function(input, output, session) {
       ),
       conditionalPanel("input.new_fastq_location_mode == 'one'", div(class = "new-project-path-control raw-fastq-path-control",
           textInput("new_fastq_dir", "Raw FASTQ parent folder", value = default_fastq_dir, placeholder = "Choose with Browse or paste a server path"),
-          tags$div(class = "setup-path-preview raw-fastq-path-preview", `data-path-source` = "new_fastq_dir", tabindex = "0", tags$code("No folder selected")),
-          tags$span(class = "setup-path-hint", "Scroll sideways in the path above to view the full server location."),
+          tags$div(class = "setup-path-preview raw-fastq-path-preview", `data-path-source` = "new_fastq_dir", hidden = NA, tags$code()),
           actionButton("browse_new_fastq_dir", "Browse server", class = "btn-default"),
           tags$p(class = "muted", "The app searches this folder and all readable subfolders for FASTQ files. Source files remain in place and are never copied or modified.")
       )),
       conditionalPanel("input.new_fastq_location_mode == 'multiple'", div(class = "new-project-path-control raw-fastq-path-control",
           textInput("new_fastq_dir_add", "Add one raw FASTQ parent folder", value = "", placeholder = "Paste one server path, then click Add folder"),
-          tags$div(class = "setup-path-preview raw-fastq-path-preview", `data-path-source` = "new_fastq_dir_add", tabindex = "0", tags$code("No folder selected")),
-          tags$span(class = "setup-path-hint", "Scroll sideways in the path above to view the full server location."),
+          tags$div(class = "setup-path-preview raw-fastq-path-preview", `data-path-source` = "new_fastq_dir_add", hidden = NA, tags$code()),
           div(class = "path-browser-actions",
               actionButton("browse_new_fastq_dirs", "Browse server", class = "btn-default"),
               actionButton("add_new_fastq_dir", "Add folder", class = "btn-primary")
@@ -19534,8 +19528,7 @@ server <- function(input, output, session) {
       )),
       div(class = "new-project-path-control",
           textInput("new_design_matrix_path", "Design matrix folder", value = default_design_dir, placeholder = "Optional; folder containing or receiving design_matrix.txt"),
-          tags$div(class = "setup-path-preview", `data-path-source` = "new_design_matrix_path", tabindex = "0", tags$code("No folder selected")),
-          tags$span(class = "setup-path-hint", "Scroll sideways in the path above to view the full server location."),
+          tags$div(class = "setup-path-preview", `data-path-source` = "new_design_matrix_path", hidden = NA, tags$code()),
           actionButton("browse_new_design_matrix_path", "Browse server", class = "btn-default"),
           tags$p(class = "muted", "Leave this blank to create the design matrix in the Samples & Design tab after the project is created.")
       ),
@@ -19571,14 +19564,13 @@ server <- function(input, output, session) {
         "input.new_project_mode != 'existing_results'",
         div(class = "new-project-path-control",
             textInput("new_results_root", "Results root", value = "", placeholder = paste("Optional; defaults to", DEFAULT_RESULTS_ROOT)),
-            tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", tabindex = "0", tags$code("No folder selected")),
-            tags$span(class = "setup-path-hint", "Scroll sideways in the path above to view the full server location."),
+            tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", hidden = NA, tags$code()),
             actionButton("browse_new_results_root", "Browse server", class = "btn-default")
         ),
         checkboxInput("new_clear_existing_results", "Clear existing results if this project folder already exists", value = FALSE)
       ),
       actionButton("create_project_config", "Create project", class = "btn-primary"),
-      textOutput("create_project_status")
+      div(class = "setup-status", role = "status", textOutput("create_project_status"))
     )
   })
 
@@ -19610,24 +19602,55 @@ server <- function(input, output, session) {
     selectInput("new_genome_version", label, choices = choices, selected = selected, selectize = FALSE)
   })
 
+  output$example_dataset_status <- renderUI({
+    key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    example <- example_dataset_paths(key, input$example_cutrun_variant %||% "")
+    feedback <- example_dataset_feedback()
+    if (is.null(feedback) || !identical(feedback$name, example$name)) return(NULL)
+    div(class = if (feedback$loaded) "example-dataset-ready" else "example-dataset-unavailable",
+      tags$strong(if (feedback$loaded) "Example ready to create" else "Example unavailable"),
+      tags$p(feedback$message)
+    )
+  })
+  outputOptions(output, "example_dataset_status", suspendWhenHidden = FALSE)
+
+  observeEvent(input$exit_scrna_example, {
+    scrna_example_mode(FALSE)
+    new_scrna_inputs(new_scrna_inputs()[0, , drop = FALSE])
+    new_scrna_input_message("")
+    example_dataset_feedback(NULL)
+  })
+
   observeEvent(input$use_example_dataset, {
     key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
     example <- example_dataset_paths(key, input$example_cutrun_variant %||% "")
     if (is.null(example)) return()
+    if (identical(key, "scrna")) {
+      example_rows <- tryCatch(
+        validate_scrna_manifest(scrna_matrix_input_rows(example$matrix_dir, example$sample_name, discover_children = FALSE)),
+        error = function(e) NULL
+      )
+      if (is.null(example_rows)) {
+        example_dataset_feedback(list(name = example$name, loaded = FALSE,
+          message = "The shared PBMC 3k matrix is missing or unreadable on this server. Ask your CodeSpring administrator to check the example files, or continue with your own data."))
+        return()
+      }
+    } else {
+      design <- file.path(example$design_dir, "design_matrix.txt")
+      reads <- list.files(example$fastq_dir, pattern = fastq_suffix_regex,
+        full.names = TRUE, recursive = TRUE, ignore.case = TRUE)
+      if (file.access(design, 4L) != 0L || !length(reads) || any(file.access(reads, 4L) != 0L)) {
+        example_dataset_feedback(list(name = example$name, loaded = FALSE,
+          message = "The example reads or sample design are missing or unreadable on this server. Ask your CodeSpring administrator to check the example files, or continue with your own data."))
+        return()
+      }
+    }
     current_name <- trimws(input$new_project_name %||% "")
     if (!nzchar(current_name) || grepl("^example_(dataset|rnaseq|cutrun|cutrun_diff|atac|chip|pbmc3k)$", current_name)) {
       updateTextInput(session, "new_project_name", value = example$name)
     }
     new_fastq_folders(character(0))
     if (identical(key, "scrna")) {
-      example_rows <- tryCatch(
-        validate_scrna_manifest(scrna_matrix_input_rows(example$matrix_dir, example$sample_name, discover_children = FALSE)),
-        error = function(e) e
-      )
-      if (inherits(example_rows, "error")) {
-        output$create_project_status <- renderText(paste("ERROR loading the PBMC example:", conditionMessage(example_rows)))
-        return()
-      }
       # The example is a complete one-sample design; users should not need to
       # visit Samples & Design or manually detect the matrix before creation.
       new_scrna_inputs(example_rows)
@@ -19637,6 +19660,7 @@ server <- function(input, output, session) {
       updateSelectInput(session, "new_scrna_engine", selected = "seurat")
     } else {
       scrna_example_mode(FALSE)
+      updateRadioButtons(session, "new_project_mode", selected = "new")
       updateRadioButtons(session, "new_fastq_location_mode", selected = "one")
       updateTextInput(session, "new_fastq_dir", value = example$fastq_dir)
       updateTextInput(session, "new_design_matrix_path", value = example$design_dir)
@@ -19644,7 +19668,9 @@ server <- function(input, output, session) {
     }
     updateSelectInput(session, "new_species", selected = example$species %||% "mouse")
     if (!identical(key, "scrna")) updateRadioButtons(session, "new_paired_end", selected = example$paired_end %||% "paired")
-    output$create_project_status <- renderText(if (identical(key, "scrna")) "PBMC 3k is fully configured with Seurat and your own default results folder. Click Create project when ready." else paste("Loaded the bundled", analysis_label(key), "example paths. Choose a project name and click Create project."))
+    output$create_project_status <- renderText("")
+    example_dataset_feedback(list(name = example$name, loaded = TRUE,
+      message = "The example reads and sample design are selected. Choose a project name and select Create project."))
   })
 
   output$project_manage_ui <- renderUI({
@@ -19999,6 +20025,12 @@ server <- function(input, output, session) {
     } else if (isTRUE(p$paired_end)) "Paired-end reads" else "Single-end reads"
     tagList(
       h2(p$label),
+      div(class = "button-row setup-next-actions",
+        if (isTRUE(p$external_results)) workspace_tab_button("Results Explorer", "Open results", "btn-primary")
+        else tagList(
+          workspace_tab_button("Samples & Design", "Review samples"),
+          workspace_tab_button("Run Pipeline", "Open pipeline", "btn-primary")
+        )),
       tags$dl(class = "setup-facts",
         fact("Analysis", p$analysis), fact("Species", genome_species(p)),
         fact("Input", input_label)),
@@ -20397,7 +20429,9 @@ server <- function(input, output, session) {
       refreshed <- discover_projects()
       projects(refreshed)
       new_fastq_folders(character(0))
+      example_dataset_feedback(NULL)
       if (is_scrna_project(p)) {
+        scrna_example_mode(FALSE)
         new_scrna_inputs(new_scrna_inputs()[0, c("sample_id", "input_path", "input_type", "fastq_sample", "condition"), drop = FALSE])
         new_scrna_input_message("")
       }
@@ -21850,12 +21884,7 @@ server <- function(input, output, session) {
 
   output$pipeline_stepper <- renderUI({
     if (!isTRUE(existing_project_selected())) {
-      return(
-        div(
-          class = "empty-box",
-          "Select or create a project to see pipeline progress."
-        )
-      )
+      return(project_required_ui("Choose a project in Setup to track its pipeline progress."))
     }
 
     p <- current_project()
@@ -21927,7 +21956,7 @@ server <- function(input, output, session) {
   }, page_length = 20, scroll_y = "520px")
 
   output$run_pipeline_stepper <- renderUI({
-    if (!isTRUE(existing_project_selected())) return(div(class = "empty-box", "Create or select a project before running pipeline steps."))
+    if (!isTRUE(existing_project_selected())) return(NULL)
     progress_refresh()
     pipeline_stepper_ui(current_project(), progress_status())
   })
@@ -22000,7 +22029,7 @@ server <- function(input, output, session) {
     layout <- import_layout()
     run_cards_refresh()
     isolate({
-    if (!isTRUE(existing_project_selected())) return(div(class = "empty-box", "Create or select a project to enable pipeline tools."))
+    if (!isTRUE(existing_project_selected())) return(project_required_ui("Choose a project in Setup to configure and run its pipeline."))
     p <- current_project()
     status <- isolate(project_status_state())
     if (!NROW(status)) status <- project_status(p)
@@ -22032,7 +22061,10 @@ server <- function(input, output, session) {
           actionButton("open_imported_map", "Explore UMAP", icon = icon("expand"))),
         if (has_fastq_inputs || !reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("filter"), "Input and quality control") else NULL,
         if (has_fastq_inputs) tool_panel("Alignment & counting", status, "Generate a filtered count matrix for each FASTQ sample with Cell Ranger.", uiOutput("scrna_cellranger_settings_ui"), "run_scrna_cellranger", "Run alignment & counting", show_sample_progress = TRUE) else NULL,
-        if (!reuse_existing || show_rebuild) tool_panel("Input inspection", status, "Validate RNA counts, preview cell quality, and identify saved analyses in a Seurat or Scanpy object.", tagList(uiOutput("scrna_inspect_settings_ui"), uiOutput("scrna_input_state_ui"), tags$p(class = "muted small-note", "The input is read only. This first job creates the unfiltered QC plots and auto-fills editable, distribution-aware starting cutoffs for review.")), "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE) else NULL,
+        if (!reuse_existing || show_rebuild) tool_panel("Input inspection", status,
+          if (processed_source) "Validate RNA counts and identify existing analyses in the input object." else "Validate the count matrices and preview cell quality.",
+          tagList(uiOutput("scrna_inspect_settings_ui"), uiOutput("scrna_input_state_ui"), tags$p(class = "muted small-note", "This job creates unfiltered QC plots and suggests editable filtering thresholds.")),
+          "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE) else NULL,
         if (!reuse_existing || show_rebuild) tool_panel("QC & doublets", status, "Review the QC distributions, set filtering thresholds, and flag predicted doublets.", tagList(uiOutput("scrna_pre_qc_plot_ui"), uiOutput("scrna_qc_settings_ui"), uiOutput("scrna_post_qc_plot_ui"), tags$p(class = "muted small-note", "The same applied cutoffs are drawn on the before- and after-filter plots. Doublet calls are saved whether or not predicted doublets are removed.")), "run_scrna_qc", "Run QC & doublets", show_sample_progress = FALSE) else NULL,
         if (available("PCA preview") && (!reuse_existing || show_rebuild)) h3(class = "scrna-stage-heading", icon("braille"), "Embedding and clustering") else NULL,
         if (available("PCA preview") && (!reuse_existing || show_rebuild)) tool_panel("PCA preview", status, "Generate an elbow plot to guide your choice of principal components.", tagList(tags$p(class = "muted small-note", "The preview calculates up to 50 PCs with the selected normalization. It does not create a final UMAP, clustering, or processed object."), uiOutput("scrna_pca_output_ui")), "run_scrna_pca_preview", "Create PCA elbow plot", show_sample_progress = FALSE) else NULL,
@@ -24009,7 +24041,7 @@ server <- function(input, output, session) {
 
     state_label <- switch(
       state,
-      "NOT_STARTED" = "Ready to run",
+      "NOT_STARTED" = "No runs yet",
       "SUBMITTED" = "Starting",
       "PENDING" = "Queued",
       "CONFIGURING" = "Starting",
@@ -24771,7 +24803,7 @@ server <- function(input, output, session) {
 
   output$native_results_ui <- renderUI({
     if (!isTRUE(existing_project_selected())) {
-      return(div(class = "empty-box", "Create or select a project to open its Results Explorer."))
+      return(project_required_ui("Choose a project in Setup to open its Results Explorer."))
     }
     if (is_cutrun_project(current_project())) {
       return(cutrun_results_explorer_ui())
@@ -25630,13 +25662,22 @@ server <- function(input, output, session) {
   activity_scores <- reactive({
     scenic_activity_column(activity_path(), req(input$scrna_map_regulon))
   })
+  score_labels <- function(fields) {
+    signatures <- startsWith(fields, "signature__")
+    labels <- fields
+    labels[signatures] <- paste(gsub("_", " ", sub("^signature__", "", fields[signatures])), "signature")
+    labels[fields == "doublet_score"] <- "Doublet score"
+    labels
+  }
   output$scrna_score_ui <- renderUI({
     req(identical(input$scrna_embedding_color_mode, "score"))
     scrna_embedding_stamp()
     fields <- scrna_numeric_fields(current_project(), input$scrna_embedding_view %||% "integrated")
     if (!length(fields)) return(tags$p("No numeric cell metadata are available."))
     selectizeInput("scrna_map_score", width = "100%",
-      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = "Signature score or numeric metadata", choices = fields, selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"),
+      label = "Signature score or numeric metadata", choices = stats::setNames(fields, score_labels(fields)),
+      selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
   })
   map_field <- reactive({
     if (identical(input$scrna_embedding_color_mode, "regulon")) return(req(input$scrna_map_regulon))
@@ -25716,7 +25757,7 @@ server <- function(input, output, session) {
     force_discrete <- identical(color_mode, "metadata") && color_column %in% scrna_discrete_metadata_fields(p)
     if (!force_discrete && (is.numeric(value) || is.integer(value))) {
       x$.codespring_color <- value
-      color_title <- if (identical(color_mode, "marker")) marker_gene else color_column
+      color_title <- switch(color_mode, marker = marker_gene, score = score_labels(color_column), color_column)
       plot <- plotly::plot_ly(x, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", mode = "markers", source = "scrna_embedding", key = ~cell, text = hover, hoverinfo = "text", marker = list(color = x$.codespring_color, colorscale = scrna_expression_colorscale(), showscale = isTRUE(input$scrna_embedding_legend %||% TRUE), colorbar = list(title = list(text = color_title, side = "right"), thickness = 12, len = 0.72, outlinewidth = 0), size = point_size, opacity = opacity))
     } else {
       values <- as.character(value); values[is.na(values) | !nzchar(values)] <- "Unassigned"

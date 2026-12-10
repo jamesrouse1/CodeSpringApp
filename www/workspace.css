@@ -162,6 +162,69 @@ body > .container-fluid > .row > [class*="col-sm-"] {
 .workspace-setup .shiny-input-container { width: 100%; max-width: 100%; }
 .workspace-setup details summary { cursor: pointer; font-weight: 650; }
 .workspace-setup details[open] summary { margin-bottom: 10px; }
+.workspace-setup .read-source-note > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.workspace-setup .read-source-note > summary::after {
+  content: "";
+  flex: 0 0 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.workspace-setup .read-source-note[open] > summary::after { transform: rotate(225deg); }
+.workspace-setup #example_cutrun_variant .radio { margin: 8px 0; }
+.workspace-setup #example_cutrun_variant .radio small { display: block; }
+.example-dataset-status > div {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border-left: 3px solid;
+  overflow-wrap: anywhere;
+}
+.example-dataset-status p { margin: 3px 0 0; }
+.example-dataset-ready { background: #e9f5f1; color: #205a50; }
+.example-dataset-unavailable { background: #fff6e7; color: #744310; }
+.pbmc-example-exit { margin-bottom: 16px; }
+.workspace-setup .setup-next-actions { margin-bottom: 18px; }
+.setup-status > :not(:empty) {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--cs-accent);
+  color: var(--cs-ink);
+  background: #f1f7f5;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.workspace-setup .new-project-path-control:has(> .setup-path-preview) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 10px;
+}
+.workspace-setup .new-project-path-control:has(> .setup-path-preview) > .form-group { margin-bottom: 0; }
+.workspace-setup .new-project-path-control:has(> .setup-path-preview) > :is(.btn, .path-browser-actions) {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+}
+.workspace-setup .new-project-path-control:has(> .setup-path-preview) .btn { width: auto; min-height: 38px; }
+.workspace-setup .new-project-path-control:has(> .setup-path-preview) > :not(.form-group, .btn, .path-browser-actions) {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+@container workspace (max-width: 430px) {
+  .workspace-setup .new-project-path-control:has(> .setup-path-preview) { grid-template-columns: minmax(0, 1fr); }
+  .workspace-setup .new-project-path-control:has(> .setup-path-preview) > :is(.btn, .path-browser-actions) {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
+}
 .setup-facts {
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 12px;
@@ -244,17 +307,23 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   .setup-properties > div { grid-template-columns: 1fr; gap: 3px; }
 }
 
+/* Shiny uses a negative radio-group margin by default. Give the label and
+   the card choices a real gap even when the label wraps. */
+#new_project_ui .shiny-input-radiogroup > .shiny-options-group { margin-top: 3px; }
 .rna-start .shiny-options-group {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 10px;
 }
+#new_project_ui .rna-start #new_project_mode > .shiny-options-group { display: grid; }
 .rna-start .shiny-input-container, .rna-import .shiny-input-container { width: 100%; }
 .rna-start .radio { display: flex; margin: 0; }
-#new_project_ui .rna-start .radio label {
-  width: 100%; padding: 14px; cursor: pointer;
+#new_project_ui :is(.rna-start .radio, .rna-start #new_project_mode .radio) label {
+  display: flex;
+  width: 100%; min-width: 0; height: 100%; padding: 14px; cursor: pointer;
   border: 1px solid var(--cs-rule); border-radius: 8px; background: white;
 }
+.rna-start .radio label > span { min-width: 0; overflow-wrap: anywhere; }
 .rna-start input { accent-color: var(--cs-accent); }
 #new_project_ui .rna-start label:has(input:checked) { background: #eaf6f3; border-color: var(--cs-accent); }
 .rna-start label:focus-within { outline: 2px solid var(--cs-accent); outline-offset: 2px; }
