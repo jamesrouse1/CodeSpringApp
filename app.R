@@ -1797,7 +1797,7 @@ legacy_project_from_config <- function(path) {
   inpath_design <- resolve_legacy_path(vals$inpath_design %||% "", key)
   configured_fastq_dirs <- parse_fastq_dirs(vals$read_paths %||% vals$read_path_destination %||% vals$read_path_original %||% "", normalize = FALSE)
   fastq_dirs <- vapply(configured_fastq_dirs, function(dir) {
-    resolve_missing_example_fastq(resolve_legacy_path(dir, key), key)
+    resolve_legacy_example_fastq(resolve_legacy_path(dir, key), key)
   }, character(1))
   fastq_dir <- if (length(fastq_dirs)) fastq_dirs[[1]] else ""
   pairing <- tolower(vals$pairing %||% "y")
@@ -1864,14 +1864,9 @@ migrate_user_legacy_projects <- function() {
   invisible(migrated)
 }
 
-example_fastq_sources <- function(key) {
-  layout <- FASTQ_EXAMPLE_LAYOUT[[key]]
-  shared <- file.path(EXAMPLE_DATA_ROOT, layout[["shared"]])
-  list(
-    shared = list(fastq_dir = file.path(shared, "fastq"), design_dir = file.path(shared, "manifest")),
-    bundled = list(fastq_dir = file.path(SCRIPTS_DIR, "test", layout[["fastq"]]),
-      design_dir = file.path(SCRIPTS_DIR, "test", layout[["manifest"]]))
-  )
+shared_example_fastq_paths <- function(key) {
+  shared <- file.path(EXAMPLE_DATA_ROOT, FASTQ_EXAMPLE_LAYOUT[[key]][["shared"]])
+  list(fastq_dir = file.path(shared, "fastq"), design_dir = file.path(shared, "manifest"))
 }
 
 example_fastqs_readable <- function(example, match_design = FALSE) {
@@ -1887,11 +1882,12 @@ example_fastqs_readable <- function(example, match_design = FALSE) {
   length(expected) > 0L && all(expected %in% basename(reads))
 }
 
-resolve_missing_example_fastq <- function(path, key) {
-  if (!key %in% names(FASTQ_EXAMPLE_LAYOUT) || !nzchar(path) || dir.exists(path)) return(path)
-  src <- example_fastq_sources(key)
+resolve_legacy_example_fastq <- function(path, key) {
+  if (!key %in% names(FASTQ_EXAMPLE_LAYOUT) || !nzchar(path)) return(path)
   leaf <- FASTQ_EXAMPLE_LAYOUT[[key]][["fastq"]]
-  known <- normalizePath(c(src$bundled$fastq_dir, file.path(CURRENT_HOME, "CodeSpringLab", "scripts_DoNotTouch", "test", leaf)),
+  known <- normalizePath(c(file.path(SCRIPTS_DIR, "test", leaf),
+    file.path(CURRENT_HOME, "CodeSpringLab", "scripts_DoNotTouch", "test", leaf),
+    file.path(CURRENT_HOME, ".codespring", "runtime", "sources", "CodeSpringLab", "scripts_DoNotTouch", "test", leaf)),
     winslash = "/", mustWork = FALSE)
   release_root <- normalizePath(file.path(CURRENT_HOME, ".codespring", "runtime", "releases", "CodeSpringLab"),
     winslash = "/", mustWork = FALSE)
@@ -1900,8 +1896,8 @@ resolve_missing_example_fastq <- function(path, key) {
   parts <- strsplit(relative, "/", fixed = TRUE)[[1L]]
   old_release <- length(parts) == 4L && grepl("^([a-f0-9]{40}|[a-f0-9]{64})$", parts[[1L]]) &&
     identical(parts[-1L], c("scripts_DoNotTouch", "test", leaf))
-  if ((path %in% known || old_release) && example_fastqs_readable(src$shared, match_design = TRUE)) {
-    return(normalizePath(src$shared$fastq_dir, winslash = "/", mustWork = TRUE))
+  if (path %in% known || old_release) {
+    return(normalizePath(shared_example_fastq_paths(key)$fastq_dir, winslash = "/", mustWork = FALSE))
   }
   path
 }
@@ -1930,12 +1926,9 @@ example_dataset_paths <- function(key, variant = "") {
     return(list(name = "example_cutrun_diff", fastq_dir = CUTRUN_DIFF_EXAMPLE_FASTQ_DIR, design_dir = CUTRUN_DIFF_EXAMPLE_DESIGN_DIR, species = "human"))
   }
   if (key %in% names(FASTQ_EXAMPLE_LAYOUT)) {
-    src <- example_fastq_sources(key)
-    paths <- if (!example_fastqs_readable(src$shared, match_design = TRUE) &&
-        example_fastqs_readable(src$bundled, match_design = TRUE)) src$bundled else src$shared
     fields <- switch(key, rna = list(name = "example_dataset"), atac = list(name = "example_atac"),
       chip = list(name = "example_chip", species = "human", paired_end = "single"))
-    return(c(fields, paths))
+    return(c(fields, shared_example_fastq_paths(key)))
   }
   switch(
     key,
@@ -1948,8 +1941,7 @@ example_dataset_paths <- function(key, variant = "") {
 is_example_design <- function(path) {
   path <- normalizePath(path %||% "", winslash = "/", mustWork = FALSE)
   raw_designs <- lapply(names(FASTQ_EXAMPLE_LAYOUT), function(key) {
-    sources <- example_fastq_sources(key)
-    c(sources$shared$design_dir, sources$bundled$design_dir)
+    c(shared_example_fastq_paths(key)$design_dir, file.path(SCRIPTS_DIR, "test", FASTQ_EXAMPLE_LAYOUT[[key]][["manifest"]]))
   })
   directories <- c(unlist(raw_designs, use.names = FALSE), CUTRUN_EXAMPLE_DESIGN_DIR, CUTRUN_DIFF_EXAMPLE_DESIGN_DIR)
   examples <- normalizePath(file.path(directories, "design_matrix.txt"), winslash = "/", mustWork = FALSE)
@@ -4021,7 +4013,7 @@ design_matrix_ui <- function(df, project = NULL) {
 results_design_matrix_ui <- function(description = "Edit the saved experimental design used by downstream analyses.") {
   tagList(
     div(class = "cutrun-section-heading", tags$h4("Experimental design"), tags$p(description)),
-    tags$p(class = "muted small-note", "Double-click a cell to edit it, then save. Changes are written to this project's private results manifest; bundled example files and source FASTQs are never modified."),
+    tags$p(class = "muted small-note", "Double-click a cell to edit it, then save. Changes are written to this project's private results manifest. Example inputs and source FASTQs are read-only."),
     table_output("design_table"),
     div(class = "button-row", actionButton("save_results_design", "Save design matrix", class = "btn-primary")),
     verbatimTextOutput("results_design_save_status")
@@ -19582,7 +19574,7 @@ server <- function(input, output, session) {
     new_analysis_key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
     example <- example_dataset_paths(new_analysis_key)
     scrna_example_selected <- identical(new_analysis_key, "scrna") && isTRUE(scrna_example_mode())
-    # A normal new project must never inherit bundled example inputs. The
+    # A normal new project must never inherit shared example inputs. The
     # example paths are populated only by the explicit load-example
     # action below.
     default_fastq_dir <- ""
@@ -19890,7 +19882,8 @@ server <- function(input, output, session) {
     } else {
       if (!example_fastqs_readable(example, match_design = key %in% names(FASTQ_EXAMPLE_LAYOUT))) {
         example_dataset_feedback(list(name = example$name, loaded = FALSE,
-          message = "The example reads or sample design are missing or unreadable on this server. Ask your CodeSpring administrator to check the example files, or continue with your own data."))
+          message = paste("The shared example reads or sample design are missing or unreadable at",
+            dirname(example$fastq_dir), "on this server. Ask your CodeSpring administrator to check the example files, or continue with your own data.")))
         return()
       }
     }

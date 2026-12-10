@@ -3,7 +3,7 @@ root_settings <- c("EXAMPLE_DATA_ROOT", "CUTRUN_EXAMPLES_DIR", "CUTRUN_EXAMPLE_R
   "CUTRUN_EXAMPLE_FASTQ_DIR", "CUTRUN_EXAMPLE_DESIGN_DIR", "CUTRUN_DIFF_EXAMPLE_FASTQ_DIR", "CUTRUN_DIFF_EXAMPLE_DESIGN_DIR",
   "SCRNA_PBMC3K_SHARED_EXAMPLE_DIR")
 helpers <- c("%||%", "FASTQ_EXAMPLE_LAYOUT", "fastq_suffix_regex", "fastq_files", "safe_read_table", "split_fastq_path_list",
-  "analysis_key", "example_fastq_sources", "example_fastqs_readable", "resolve_missing_example_fastq", "example_dataset_paths",
+  "analysis_key", "shared_example_fastq_paths", "example_fastqs_readable", "resolve_legacy_example_fastq", "example_dataset_paths",
   "is_example_design", "shared_pbmc3k_readable", "example_pbmc3k_path", "scrna_manifest", "scrna_is_pbmc3k_example")
 expressions <- parse("app.R")
 load_definitions <- function(names) {
@@ -46,25 +46,32 @@ fixture <- function(paths, complete = TRUE) {
 }
 
 for (key in c("rna", "atac", "chip")) {
-  sources <- app$example_fastq_sources(key)
-  fixture(sources$bundled)
-  fixture(sources$shared, complete = FALSE)
-  stopifnot(identical(app$example_dataset_paths(key)$fastq_dir, sources$bundled$fastq_dir))
-  fixture(sources$shared)
+  shared <- app$shared_example_fastq_paths(key)
+  layout <- app$FASTQ_EXAMPLE_LAYOUT[[key]]
+  bundled <- list(fastq_dir = file.path(app$SCRIPTS_DIR, "test", layout[["fastq"]]),
+                  design_dir = file.path(app$SCRIPTS_DIR, "test", layout[["manifest"]]))
+  fixture(bundled)
+  fixture(shared, complete = FALSE)
+  missing_mate <- app$example_dataset_paths(key)
+  stopifnot(identical(missing_mate$fastq_dir, shared$fastq_dir),
+            !app$example_fastqs_readable(missing_mate, match_design = TRUE),
+            identical(app$resolve_legacy_example_fastq(bundled$fastq_dir, key), normalizePath(shared$fastq_dir)))
+  fixture(shared)
   selected <- app$example_dataset_paths(key)
-  stopifnot(identical(selected$fastq_dir, sources$shared$fastq_dir),
-            identical(selected$design_dir, sources$shared$design_dir),
+  stopifnot(identical(selected$fastq_dir, shared$fastq_dir),
+            identical(selected$design_dir, shared$design_dir),
+            app$example_fastqs_readable(selected, match_design = TRUE),
             app$is_example_design(file.path(selected$design_dir, "design_matrix.txt")),
-            app$is_example_design(file.path(sources$bundled$design_dir, "design_matrix.txt")),
-            identical(app$resolve_missing_example_fastq(sources$bundled$fastq_dir, key), sources$bundled$fastq_dir))
-  leaf <- app$FASTQ_EXAMPLE_LAYOUT[[key]][["fastq"]]
+            app$is_example_design(file.path(bundled$design_dir, "design_matrix.txt")))
+  leaf <- layout[["fastq"]]
   old <- file.path(app$CURRENT_HOME, ".codespring/runtime/releases/CodeSpringLab", strrep("a", 40), "scripts_DoNotTouch/test", leaf)
+  dir.create(old, recursive = TRUE)
   local_checkout <- file.path(app$CURRENT_HOME, "CodeSpringLab/scripts_DoNotTouch/test", leaf)
   other <- file.path(app$CURRENT_HOME, "work/test", leaf)
-  stopifnot(identical(app$resolve_missing_example_fastq(old, key), normalizePath(sources$shared$fastq_dir)),
-            identical(app$resolve_missing_example_fastq(local_checkout, key), normalizePath(sources$shared$fastq_dir)),
-            identical(app$resolve_missing_example_fastq(other, key), other),
-            identical(app$resolve_missing_example_fastq(old, "cutrun"), old))
+  stopifnot(identical(app$resolve_legacy_example_fastq(old, key), normalizePath(shared$fastq_dir)),
+            identical(app$resolve_legacy_example_fastq(local_checkout, key), normalizePath(shared$fastq_dir)),
+            identical(app$resolve_legacy_example_fastq(other, key), other),
+            identical(app$resolve_legacy_example_fastq(old, "cutrun"), old))
 }
 
 stopifnot(identical(app$example_dataset_paths("cutrun", "differential")$fastq_dir, app$CUTRUN_DIFF_EXAMPLE_FASTQ_DIR),
@@ -86,4 +93,4 @@ stopifnot(identical(app$scrna_manifest(project)$input_path, c(pbmc, old_column[[
 app$SCRNA_PBMC3K_EXAMPLE_OVERRIDE <- file.path(root, "override")
 stopifnot(identical(app$example_pbmc3k_path(), app$SCRNA_PBMC3K_EXAMPLE_OVERRIDE))
 unlink(root, recursive = TRUE)
-cat("Shared example preference, fallback, and saved path checks passed.\n")
+cat("Shared-only FASTQ examples and saved path checks passed.\n")

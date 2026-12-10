@@ -31,11 +31,11 @@ Select **Load RNA-seq example** in the new project form. For other analyses, ope
 
 The default shared root for RNA-seq, ATAC-seq, ChIP-seq, and PBMC 3k is `/grid/bsr/data/data/bsr_readable_data/example_data`. Set `CSL_EXAMPLE_DATA_ROOT` in the server environment before launch to use a copy at another location.
 
-- **RNA-seq**, **ATAC-seq**, and **ChIP-seq** use `rnaseq/`, `atacseq/`, and `chipseq/`. Each directory has a `fastq/` folder and `manifest/design_matrix.txt`. CodeSpring falls back to the files in its installed Lab checkout while the shared copies are being rolled out.
+- **RNA-seq**, **ATAC-seq**, and **ChIP-seq** read exclusively from the shared `rnaseq/`, `atacseq/`, and `chipseq/` directories. Each directory has a `fastq/` folder and `manifest/design_matrix.txt`.
 - **scRNA-seq** uses `pbmc3k/filtered_gene_bc_matrices/hg19` or the existing shared PBMC 3k reference folder. Set `CSL_SCRNA_PBMC3K_EXAMPLE_DIR` to select another copy.
 - **CUT&RUN** looks under `/grid/bsr/data/data/bsr_readable_data/CodeSpringFlow/examples` for `cutrun_nfcore_GSE145187/` (K562 peak calling) and `cutrun_nfcore_GSE228533/` (NUT carcinoma differential). `CSL_CUTRUN_EXAMPLE_ROOT` and `CSL_CUTRUN_DIFF_EXAMPLE_ROOT` override the individual example paths.
 
-The FASTQs and PBMC matrix are read-only inputs. CodeSpringApp copies a FASTQ example's design into the project's `data/manifest` directory so users can edit it. Existing projects keep their recorded inputs while available. If a recognized older Lab release path is missing, CodeSpring can resolve the same example in the shared directory.
+The FASTQs and PBMC matrix are read-only inputs. CodeSpringApp copies a FASTQ example's design into the project's `data/manifest` directory so users can edit it. When an existing project uses a recognized Lab example FASTQ path, CodeSpring resolves that path to the shared copy.
 
 For publication and checksum verification, see the shared example data section in the CodeSpringLab README.
 

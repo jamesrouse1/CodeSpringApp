@@ -323,12 +323,12 @@ blank_new_project <- app_env$new_project_from_inputs(list(
 ))
 assert(identical(blank_new_project$results_root, app_env$DEFAULT_RESULTS_ROOT), "a blank results field safely falls back to the current user's results root")
 assert(!app_env$is_example_design(blank_new_project$design_matrix_path), "a normal new project does not inherit an example design matrix")
-assert(!nzchar(blank_new_project$fastq_dir), "a normal new project does not inherit bundled example FASTQs")
+assert(!nzchar(blank_new_project$fastq_dir), "a normal new project does not inherit shared example FASTQs")
 assert(
   grepl('default_fastq_dir <- ""', app_text, fixed = TRUE) &&
     grepl('default_design_dir <- ""', app_text, fixed = TRUE) &&
     grepl('updateTextInput(session, "new_results_root", value = DEFAULT_RESULTS_ROOT)', app_text, fixed = TRUE),
-  "bundled example paths are loaded only by the explicit example-data action"
+  "shared example paths are loaded only by the explicit example-data action"
 )
 assert(
   grepl("setup-path-preview", app_text, fixed = TRUE) &&
@@ -1024,7 +1024,7 @@ assert(identical(human_chip_ref$genome_version, "human_gencode50") && grepl("hum
 assert(length(app_env$genome_reference_choices("mouse", "ChIP-seq")) == 1L, "ChIP setup offers only the current mouse reference")
 assert(length(app_env$genome_reference_choices("human", "ChIP-seq")) == 1L, "ChIP setup offers only the current human reference")
 chip_example <- app_env$example_dataset_paths("chip")
-assert(identical(chip_example$species, "human") && identical(chip_example$paired_end, "single"), "bundled human ChIP example selects GRCh38 and single-end reads")
+assert(identical(chip_example$species, "human") && identical(chip_example$paired_end, "single"), "shared human ChIP example selects GRCh38 and single-end reads")
 
 dir.create(file.path(root, "fastqc"), recursive = TRUE, showWarnings = FALSE)
 screen_path <- file.path(root, "fastqc", "A1_screen.txt")
@@ -1247,18 +1247,18 @@ assert(grepl("tabs or line breaks", unsafe_error), "tab characters rejected befo
 for (key in c("rna", "cutrun", "atac", "chip")) {
   example <- app_env$example_dataset_paths(key)
   example_design <- file.path(example$design_dir, "design_matrix.txt")
-  assert(dir.exists(example$fastq_dir) && file.exists(example_design), paste(key, "bundled example paths exist"))
+  assert(dir.exists(example$fastq_dir) && file.exists(example_design), paste(key, "shared example paths exist"))
   table <- app_env$safe_read_table(example_design)
-  assert(NROW(table) > 0 && !anyDuplicated(table$sample), paste(key, "bundled example design has unique samples"))
+  assert(NROW(table) > 0 && !anyDuplicated(table$sample), paste(key, "shared example design has unique samples"))
   reads <- trimws(unlist(strsplit(as.character(table$filename), "[;,]")))
   read_paths <- file.path(example$fastq_dir, reads[nzchar(reads)])
-  assert(all(file.exists(read_paths)), paste(key, "bundled example FASTQs match the design"))
+  assert(all(file.exists(read_paths)), paste(key, "shared example FASTQs match the design"))
   readable <- vapply(read_paths, function(path) {
     connection <- gzfile(path, open = "rt")
     on.exit(close(connection), add = TRUE)
     length(readLines(connection, n = 4L, warn = FALSE)) == 4L
   }, logical(1))
-  assert(all(readable), paste(key, "bundled example FASTQs are readable gzip data"))
+  assert(all(readable), paste(key, "shared example FASTQs are readable gzip data"))
 }
 assert(identical(app_env$example_dataset_paths("rna")$name, "example_dataset"), "RNA example project name matches the CodeSpringLab notebook output folder")
 rna_example <- app_env$example_dataset_paths("rna")
