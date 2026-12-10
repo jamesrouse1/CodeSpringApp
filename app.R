@@ -5855,9 +5855,10 @@ log_entries <- function(project, jobs = job_history(project)) {
   out
 }
 
-filter_log_entries <- function(entries, step = "All", job_id = "") {
+filter_log_entries <- function(entries, step = "All", job_id = "", sample = "") {
   if (!identical(step, "All")) entries <- entries[entries$tool == step, , drop = FALSE]
   if (nzchar(job_id)) entries <- entries[entries$job_id == job_id, , drop = FALSE]
+  if (nzchar(sample)) entries <- entries[entries$scope == sample, , drop = FALSE]
   entries
 }
 
@@ -10500,7 +10501,8 @@ scrna_alignment_sample_progress <- function(project, jobs = NULL, previous_cache
   failed_states <- c("TIMEOUT", "FAILED", "NODE_FAIL", "PREEMPTED", "OUT_OF_MEMORY", "BOOT_FAIL")
   cancelled_states <- c("CANCELLED", "CANCELLED+", "CA")
   rows <- lapply(as.character(manifest$sample_id), function(sample) {
-    latest <- latest_job_for_sample(jobs, "Alignment & counting", sample)
+    sample_jobs <- if ("sample" %in% names(jobs)) jobs[jobs$sample %in% sample, , drop = FALSE] else data.frame()
+    latest <- latest_job_for_sample(sample_jobs, "Alignment & counting", sample)
     state <- if (NROW(latest) && "slurm_state" %in% names(latest)) toupper(trimws(as.character(latest$slurm_state[[1]]))) else ""
     elapsed <- if (NROW(latest) && "elapsed" %in% names(latest)) as.character(latest$elapsed[[1]] %||% "") else ""
     output_dir <- scrna_cellranger_output_dir(project, sample)
@@ -10539,6 +10541,7 @@ scrna_alignment_sample_progress <- function(project, jobs = NULL, previous_cache
     data.frame(
       sample = sample,
       step = "Alignment & counting",
+      job_id = latest$job_id[1] %||% "",
       status = status,
       display_status = status,
       slurm_state = state,
@@ -10692,6 +10695,7 @@ sample_progress <- function(project, active_states = active_job_state_map(projec
       rows[[length(rows) + 1]] <- data.frame(
         sample = sample,
         step = step,
+        job_id = if (sample %in% latest_hit$sample) latest_hit$job_id[1] %||% "" else "",
         status = status,
         display_status = display_status,
         slurm_state = slurm_state,
@@ -10724,19 +10728,37 @@ status_class <- function(status) {
   paste("sample-status", key)
 }
 
-sample_progress_matrix_ui <- function(progress_df) {
+sample_progress_status_ui <- function(row, title = NULL) {
+  status <- row$status[[1]]
+  job_id <- row$job_id[1] %||% ""
+  badge <- tags$span(class = status_class(status), row$display_status[[1]])
+  if (!nzchar(job_id) && status %in% c("Not started", "Optional, not run")) {
+    return(tagAppendAttributes(badge, title = title))
+  }
+  step <- row$step[[1]]
+  sample <- row$sample[[1]]
+  label <- paste("Open", step, "logs for", sample)
+  tags$button(type = "button", class = "sample-log-button",
+    `data-csl-log-step` = canonical_log_tool(step), `data-csl-log-job` = job_id,
+    `data-csl-log-sample` = sample, `data-csl-log-status` = status,
+    `aria-label` = paste0(label, " (", row$display_status[[1]], ")"),
+    title = paste(c(label, title), collapse = "\n"), badge)
+}
+
+sample_progress_matrix_ui <- function(progress_df, detail_output = "sample_progress_detail_table") {
   if (!NROW(progress_df)) return(div(class = "empty-box", "No sample progress available yet."))
   steps <- unique(progress_df$step[order(step_order(progress_df$step))])
   samples <- unique(progress_df$sample)
-  if (length(samples) > SAMPLE_PROGRESS_NICE_LIMIT) {
+  if (DT_AVAILABLE && length(samples) > SAMPLE_PROGRESS_NICE_LIMIT) {
     return(div(
       class = "sample-matrix-wrap",
-      div(class = "adaptive-table-note", paste("Showing compact sample progress for", length(samples), "samples.")),
-      table_output("sample_progress_detail_table")
+      div(class = "adaptive-table-note", "Select a sample’s status to open its log."),
+      table_output(detail_output)
     ))
   }
   div(
     class = "sample-matrix-wrap",
+    tags$p(class = "muted small-note", "Select a sample’s status to open its log."),
     tags$table(
       class = "sample-matrix",
       tags$thead(
@@ -10759,13 +10781,8 @@ sample_progress_matrix_ui <- function(progress_df) {
               if ("metric_2_name" %in% names(hit) && nzchar(hit$metric_2_name[1])) paste0("\n", hit$metric_2_name[1], ": ", hit$metric_2_value[1]) else "",
               if (nzchar(hit$note[1])) paste0("\nNote: ", hit$note[1]) else ""
             )
-            tags$td(
-              tags$span(
-                class = status_class(hit$status[1]),
-                title = title,
-                hit$display_status[1]
-              )
-            )
+            status_ui <- sample_progress_status_ui(hit, title)
+            tags$td(class = if (identical(status_ui$name, "button")) "sample-log-cell", status_ui)
           })
         ))
       }))
@@ -10779,7 +10796,9 @@ sample_progress_detail_table <- function(progress_df) {
   out <- data.frame(
     Sample = progress_df$sample,
     Step = progress_df$step,
-    Status = progress_df$display_status,
+    Status = vapply(seq_len(NROW(progress_df)), function(i) {
+      as.character(sample_progress_status_ui(progress_df[i, , drop = FALSE]))
+    }, character(1)),
     `Time running` = ifelse(nzchar(time_running), time_running, "-"),
     check.names = FALSE,
     stringsAsFactors = FALSE
@@ -11118,6 +11137,7 @@ optimistic_step_progress <- function(project, step, input_mode = "", samples = N
     data.frame(
       sample = sample,
       step = step,
+      job_id = "",
       status = "Waiting",
       display_status = "Waiting",
       slurm_state = "Submitted",
@@ -15844,11 +15864,13 @@ tool_panel <- function(step, status, description, controls, button_id, button_la
   tags$details(
     id = paste0("tool_panel_", tolower(clean_name(step))),
     class = paste("tool-panel", cls),
-    open = if (identical(st, "Active")) TRUE else NULL,
+    `data-status-step` = status_step,
+    `data-status-class` = cls,
     tags$summary(
       div(class = "tool-summary",
           div(tags$strong(step), tags$span(description)),
-          div(class = "tool-right", status_pill(st), if (nzchar(mode)) tags$small(mode) else NULL)
+          div(class = "tool-right", status_pill(st),
+              tags$small(class = "tool-input-mode", hidden = if (!nzchar(mode)) "hidden" else NULL, mode))
       )
     ),
     div(class = "tool-body",
@@ -17219,6 +17241,11 @@ app_css <- "
 .sample-status.likely-failed, .sample-status.likely-failed-deleted, .sample-status.cancelled-deleted { background:#fff0ed; color:#9f2d20; border-color:#e5a397; }
 .sample-status.completed-deleted { background:#eefaf3; color:#315f4c; border-color:#b7dfc7; }
 .sample-status.optional-not-run { background:#f6f3fb; color:#5d4d79; border-color:#d9d0ea; }
+.sample-matrix td.sample-log-cell { padding:0; }
+.sample-log-button { width:100%; padding:9px 8px; border:0; background:transparent; cursor:pointer; }
+.sample-log-button .sample-status { cursor:inherit; }
+.sample-log-button:hover .sample-status { text-decoration:underline; }
+.sample-log-button:focus-visible { outline:2px solid #376695; outline-offset:-2px; }
 .project-card { background:white; border:1px solid #d8dde8; border-radius:8px; padding:14px; box-shadow:0 8px 20px rgba(15,23,36,.06); }
 .project-card-top { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:12px; }
 .project-title-wrap h3 { margin:2px 0 0 0; font-size:19px; font-weight:800; color:#17202f; overflow-wrap:anywhere; }
@@ -17694,25 +17721,39 @@ ui <- fluidPage(
           }, 150);
         }
       });
+      var cslCancelPipelineNavigation;
       window.cslOpenPipelineStep = function(panelId) {
-        var runTab = $('a[data-value=\"Run Pipeline\"]');
-        if (!runTab.length) {
-          runTab = $('a[data-toggle=\"tab\"]').filter(function() {
-            return $(this).text().trim() === 'Run Pipeline';
-          });
-        }
-        if (runTab.length) runTab.first().tab('show');
-        window.setTimeout(function() {
+        var runTab = $('#web_main_tabs > li > a[data-value=\"Run Pipeline\"]');
+        var cards = document.getElementById('run_step_cards');
+        var project = $('#project_id').val();
+        if (!cards || !runTab.length || !runTab.is(':visible')) return;
+        if (cslCancelPipelineNavigation) cslCancelPipelineNavigation();
+        runTab.tab('show');
+
+        function openStep() {
+          if ($('#project_id').val() !== project || !runTab.parent().hasClass('active')) return true;
           var panel = document.getElementById(panelId);
-          if (!panel) return;
-          panel.open = true;
-          try {
-            window.sessionStorage.setItem(cslToolPanelKey(panel), 'open');
-          } catch (error) {}
+          if (!panel || !panel.getClientRects().length) return false;
+          if (panel.matches('details')) panel.open = true;
           panel.scrollIntoView({behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
           panel.classList.add('pipeline-step-focus');
           window.setTimeout(function() { panel.classList.remove('pipeline-step-focus'); }, 1600);
-        }, 120);
+          return true;
+        }
+        if (openStep()) return;
+
+        // A first visit can wait for Shiny to mount the requested card.
+        var observer = new MutationObserver(function() {
+          if (openStep()) cancel();
+        });
+        function cancel() {
+          observer.disconnect();
+          window.clearTimeout(timeout);
+          cslCancelPipelineNavigation = null;
+        }
+        var timeout = window.setTimeout(cancel, 5000);
+        cslCancelPipelineNavigation = cancel;
+        observer.observe(cards, {childList: true, subtree: true});
       };
       function cslToolPanelKey(panel) {
         var project = ($('#project_id').val() || 'no-project').toString();
@@ -17736,12 +17777,14 @@ ui <- fluidPage(
         window.cslLastOpenToolPanels = signature;
         if (window.Shiny) Shiny.setInputValue('csl_open_tool_panels', {ids: ids, nonce: Date.now()}, {priority: 'event'});
       }
-      $(document).on('toggle', 'details.tool-panel', function() {
+      document.addEventListener('toggle', function(event) {
+        var panel = event.target;
+        if (!panel.isConnected || !panel.matches('details.tool-panel')) return;
         try {
-          window.sessionStorage.setItem(cslToolPanelKey(this), this.open ? 'open' : 'closed');
+          window.sessionStorage.setItem(cslToolPanelKey(panel), panel.open ? 'open' : 'closed');
         } catch (error) {}
         window.setTimeout(cslReportOpenToolPanels, 0);
-      });
+      }, true);
       $(function() {
         cslRestoreToolPanels(document);
         window.setTimeout(cslReportOpenToolPanels, 0);
@@ -18346,7 +18389,10 @@ server <- function(input, output, session) {
     preserve_reference_annotation <- is_scrna_project(p) &&
       identical(annotation_ui$method %||% "", "reference") &&
       "tool_panel_annotate_markers" %in% isolate(open_tool_panels())
-    if (!identical(status_signature(old_status), status_signature(status)) && !preserve_reference_annotation) {
+    # Bulk cards stay mounted while the scheduler updates their status badges.
+    # Single-cell results can also change which controls the workflow offers.
+    if (is_scrna_project(p) && !preserve_reference_annotation &&
+        !identical(status_signature(old_status), status_signature(status))) {
       run_cards_refresh(Sys.time())
     }
     progress_refresh(Sys.time())
@@ -18423,7 +18469,6 @@ server <- function(input, output, session) {
     holds[[step]] <- Sys.time()
     submission_holds(holds)
     project_status_state(optimistic_status(isolate(project_status_state()), step, input_mode))
-    run_cards_refresh(Sys.time())
     progress_refresh(Sys.time())
   }
 
@@ -20214,6 +20259,20 @@ server <- function(input, output, session) {
       run_cards_refresh(Sys.time())
     }
   }, ignoreInit = TRUE)
+
+  observeEvent(project_status_state(), {
+    if (!isTRUE(existing_project_selected())) return()
+    p <- current_project()
+    status <- project_status_state()
+    steps <- lapply(seq_len(NROW(status)), function(i) {
+      step <- status$step[[i]]
+      value <- status$status[[i]] %||% "Not started"
+      hide_mode <- identical(p$analysis_key, "rna") && step %in% c("DESeq2", "GSEA")
+      list(step = step, className = status_css_key(value), label = status_label(value),
+        mode = if (hide_mode) "" else status$input[[i]] %||% "")
+    })
+    session$sendCustomMessage("codespring-run-status", list(project = input$project_id, steps = steps))
+  })
 
   observeEvent(input$cutrun_normalization_mode, {
     choice <- selected_choice(input$cutrun_normalization_mode, c("CPM", "spikein", "none"), isolate(cutrun_normalization_choice()))
@@ -22205,18 +22264,20 @@ server <- function(input, output, session) {
   output$rna_overview_sample_progress_ui <- renderUI({
     if (!isTRUE(existing_project_selected()) || !identical(current_project()$analysis_key, "rna")) return(NULL)
     progress_refresh()
-    sample_progress_matrix_ui(sample_progress_state())
+    sample_progress_matrix_ui(sample_progress_state(), "rna_overview_sample_progress_detail")
   })
 
   output$atac_overview_sample_progress_ui <- renderUI({
     if (!isTRUE(existing_project_selected()) || !is_atac_project(current_project())) return(NULL)
     progress_refresh()
-    sample_progress_matrix_ui(sample_progress_state())
+    sample_progress_matrix_ui(sample_progress_state(), "atac_overview_sample_progress_detail")
   })
 
-  output$sample_progress_detail_table <- render_csl_table({
-    sample_progress_detail_table(sample_progress_state())
-  }, page_length = 20, scroll_y = "520px")
+  for (id in c("sample_progress_detail_table", "rna_overview_sample_progress_detail", "atac_overview_sample_progress_detail")) {
+    output[[id]] <- render_csl_table({
+      sample_progress_detail_table(sample_progress_state())
+    }, page_length = 20, scroll_y = "520px", escape = -3L, selection = "none")
+  }
 
   output$run_pipeline_stepper <- renderUI({
     if (!isTRUE(existing_project_selected())) return(NULL)
@@ -23771,9 +23832,19 @@ server <- function(input, output, session) {
     project_level_step_summary_ui(current_project(), job_history_state(), "DESeq2")
   })
 
-  completed_rna_comparisons <- reactive({
+  completed_rna_comparisons_state <- reactiveVal(NULL)
+  observe({
+    req(isTRUE(existing_project_selected()))
+    p <- current_project()
+    req(identical(p$analysis_key, "rna"))
     progress_refresh()
-    completed_deseq_comparison_catalog(current_project())
+    completed_rna_comparisons_state(list(project = p$id, catalog = completed_deseq_comparison_catalog(p)))
+  })
+  completed_rna_comparisons <- reactive({
+    p <- current_project()
+    state <- completed_rna_comparisons_state()
+    req(!is.null(state), identical(state$project, p$id))
+    state$catalog
   })
 
   rna_comparison_summaries <- reactive({
@@ -28060,7 +28131,11 @@ server <- function(input, output, session) {
       table_output("deseq_selected_table")
     } else image_or_file_ui(input$deseq_file)
   })
-  output$deseq_selected_table <- render_csl_table({ req(input$deseq_file); safe_read_table(input$deseq_file, 5000) }, page_length = 50)
+  output$deseq_selected_table <- render_csl_table({
+    req(input$deseq_file)
+    df <- safe_read_table(input$deseq_file, 5000)
+    df[, !names(df) %in% c("MLE_log2FoldChange", "MLE_lfcSE"), drop = FALSE]
+  }, page_length = 50)
   output$gsea_file_ui <- renderUI({
     req(identical(input$web_main_tabs %||% "", "Results Explorer"))
     progress_refresh()
@@ -28076,7 +28151,7 @@ server <- function(input, output, session) {
   output$all_file_ui <- renderUI({ req(identical(input$web_main_tabs %||% "", "Results Explorer")); progress_refresh(); file_select("all_file", "Result file", current_project()$data_dir, "\\.(txt|csv|tsv|html|png|pdf)$") })
   output$all_file_view <- renderUI({ req(input$all_file); image_or_file_ui(input$all_file) })
 
-  log_filter <- reactiveVal(list(project_id = "", step = "All", job_id = ""))
+  log_filter <- reactiveVal(list(project_id = "", step = "All", job_id = "", sample = "", status = ""))
   log_catalog <- reactiveVal(list(project_id = "", entries = data.frame()))
 
   observeEvent(input$view_submission_logs, {
@@ -28084,7 +28159,9 @@ server <- function(input, output, session) {
     target <- input$view_submission_logs
     step <- if (is.list(target)) first_scalar_string(target$step, "All") else "All"
     job_id <- if (is.list(target)) first_scalar_string(target$jobId, "") else ""
-    log_filter(list(project_id = current_project()$id, step = step, job_id = job_id))
+    sample <- if (is.list(target)) first_scalar_string(target$sample, "") else ""
+    status <- if (is.list(target)) first_scalar_string(target$status, "") else ""
+    log_filter(list(project_id = current_project()$id, step = step, job_id = job_id, sample = sample, status = status))
     updateTextInput(session, "log_find", value = "")
     updateTabsetPanel(session, "web_main_tabs", selected = "Logs")
   }, ignoreInit = TRUE)
@@ -28107,7 +28184,7 @@ server <- function(input, output, session) {
   active_log_filter <- reactive({
     project <- current_project()
     filter <- log_filter()
-    if (identical(filter$project_id, project$id)) filter else list(project_id = project$id, step = "All", job_id = "")
+    if (identical(filter$project_id, project$id)) filter else list(project_id = project$id, step = "All", job_id = "", sample = "", status = "")
   })
 
   observeEvent(input$log_tool_filter, {
@@ -28116,12 +28193,16 @@ server <- function(input, output, session) {
     if (identical(step, filter$step) || !step %in% c("All", project_log_entries()$tool)) return()
     filter$step <- step
     filter$job_id <- ""
+    filter$sample <- ""
+    filter$status <- ""
     log_filter(filter)
   }, ignoreNULL = TRUE)
 
   observeEvent(input$clear_log_job, {
     filter <- active_log_filter()
     filter$job_id <- ""
+    filter$sample <- ""
+    filter$status <- ""
     log_filter(filter)
   }, ignoreInit = TRUE)
 
@@ -28145,14 +28226,22 @@ server <- function(input, output, session) {
 
   output$log_job_scope_ui <- renderUI({
     filter <- active_log_filter()
-    if (!nzchar(filter$job_id)) return(NULL)
-    div(class = "log-job-scope", tags$strong(paste("Job", filter$job_id)),
+    if (!nzchar(filter$job_id) && !nzchar(filter$sample)) return(NULL)
+    scope <- c(if (nzchar(filter$sample)) filter$sample, if (nzchar(filter$job_id)) paste("Job", filter$job_id))
+    div(class = "log-job-scope", tags$strong(paste(scope, collapse = " · ")),
       actionLink("clear_log_job", "Show all logs for this step"))
   })
 
   filtered_log_choices <- reactive({
     filter <- active_log_filter()
-    log_file_choices(filter_log_entries(project_log_entries(), filter$step, filter$job_id))
+    entries <- filter_log_entries(project_log_entries(), filter$step, filter$job_id, filter$sample)
+    if (nzchar(filter$sample) && NROW(entries)) {
+      failed <- startsWith(filter$status, "Likely failed")
+      populated <- vapply(entries$path, file_size_for, numeric(1)) > 0
+      stream_order <- if (failed) c("error", "output", "submit") else c("output", "submit", "error")
+      entries <- entries[order(!populated, match(entries$log_type, stream_order)), , drop = FALSE]
+    }
+    log_file_choices(entries)
   })
 
   selected_log_path <- reactive({
@@ -28174,6 +28263,7 @@ server <- function(input, output, session) {
     has_logs <- length(filtered_log_choices()) > 0L
     if (!has_logs) return(div(class = "empty-box", role = "status",
       if (nzchar(filter$job_id)) "No log has been written for this job yet."
+      else if (nzchar(filter$sample)) paste("No", filter$step, "logs are available for", filter$sample, "yet.")
       else if (!identical(filter$step, "All")) paste("No logs are available for", filter$step, "yet.")
       else "No logs are available for this project yet."))
     tagList(

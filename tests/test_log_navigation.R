@@ -4,7 +4,8 @@ app <- new.env(parent = globalenv())
 helpers <- c("%||%", "first_scalar_string", "selected_choice", "pretty_tool_name",
   "canonical_log_tool", "log_label_from_path", "log_scope_from_job", "parse_log_filename",
   "log_entries", "filter_log_entries", "log_file_choices", "view_logs_button",
-  "read_log_excerpt", "file_size_for")
+  "read_log_excerpt", "file_size_for", "status_class", "sample_progress_status_ui",
+  "sample_progress_matrix_ui", "sample_progress_detail_table")
 definitions <- parse("app.R")
 for (expr in definitions) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) && is.symbol(expr[[2]]) &&
@@ -81,6 +82,37 @@ testServer(server, {
   stopifnot(identical(selected_log_path(), fastqc))
   session$setInputs(test_project = "other")
   stopifnot(length(filtered_log_choices()) == 0L, identical(active_log_filter()$step, "All"))
+})
+other_stdout <- log_file("output_featurecounts_treated_1.txt", "Count job started")
+other_stderr <- log_file("error_featurecounts_treated_1.txt", "Count job failed")
+legacy <- log_file("output_featurecounts_treated_10.txt", "Legacy sample log")
+job_rows <- rbind(job_rows,
+  data.frame(step = "featureCounts", sample = "treated_1", job_id = "103",
+    stdout = other_stdout, stderr = other_stderr, submit_log = ""))
+app$DT_AVAILABLE <- FALSE
+app$step_order <- function(step) match(step, c("FastQC", "featureCounts"))
+progress <- data.frame(sample = c("control_1", "treated_1", "treated_10", "untouched"),
+  step = "featureCounts", job_id = c("102", "103", "", ""),
+  status = c("Completed", "Likely failed", "Completed", "Not started"),
+  output_bytes = 0L, target = "", note = "")
+progress$display_status <- progress$status
+matrix_html <- as.character(app$sample_progress_matrix_ui(progress))
+compact <- app$sample_progress_detail_table(progress)
+stopifnot(grepl('data-csl-log-sample="treated_1"', matrix_html, fixed = TRUE),
+  grepl('data-csl-log-job="103"', matrix_html, fixed = TRUE),
+  !grepl('data-csl-log-sample="untouched"', matrix_html, fixed = TRUE),
+  grepl('data-csl-log-sample="treated_10"', compact$Status[compact$Sample == "treated_10"], fixed = TRUE))
+
+testServer(server, {
+  session$setInputs(web_main_tabs = "Logs", selected_log_file = counts)
+  session$setInputs(view_submission_logs = list(step = "featureCounts", jobId = "103",
+    sample = "treated_1", status = "Likely failed"))
+  stopifnot(identical(selected_log_path(), other_stderr),
+    setequal(unname(filtered_log_choices()), c(other_stdout, other_stderr)))
+  session$setInputs(view_submission_logs = list(step = "featureCounts", sample = "treated_10"))
+  stopifnot(identical(unname(filtered_log_choices()), legacy))
+  session$setInputs(view_submission_logs = list(step = "featureCounts", jobId = "103", sample = "control_1"))
+  stopifnot(length(filtered_log_choices()) == 0L)
 })
 unlink(workspace, recursive = TRUE)
 cat("Scoped project log navigation passed.\n")

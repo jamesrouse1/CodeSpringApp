@@ -31,6 +31,28 @@
     });
   }
 
+  $(document).one("shiny:connected", function () {
+    Shiny.addCustomMessageHandler("codespring-run-status", function (message) {
+      var project = document.getElementById("project_id");
+      if (!project || project.value !== message.project) return;
+
+      var steps = new Map(message.steps.map(function (step) { return [step.step, step]; }));
+      document.querySelectorAll("#run_step_cards details[data-status-step]").forEach(function (panel) {
+        var status = steps.get(panel.dataset.statusStep) ||
+          { className: "not-started", label: "Not started", mode: "" };
+        var pill = panel.querySelector("summary .status-pill");
+        var mode = panel.querySelector("summary .tool-input-mode");
+        panel.classList.remove(panel.dataset.statusClass);
+        panel.classList.add(status.className);
+        panel.dataset.statusClass = status.className;
+        pill.className = "status-pill " + status.className;
+        pill.textContent = status.label;
+        mode.textContent = status.mode;
+        mode.hidden = !status.mode;
+      });
+    });
+  });
+
   $(function () {
     var contextToggle = document.getElementById("explorer_context_toggle");
     contextToggle.addEventListener("click", function () {
@@ -49,7 +71,9 @@
       if (!window.Shiny) return;
       Shiny.setInputValue("view_submission_logs", {
         step: this.dataset.cslLogStep,
-        jobId: this.dataset.cslLogJob || ""
+        jobId: this.dataset.cslLogJob || "",
+        sample: this.dataset.cslLogSample || "",
+        status: this.dataset.cslLogStatus || ""
       }, { priority: "event" });
       var tab = document.querySelector("#web_main_tabs a[data-value='Logs']");
       if (tab && tab.getClientRects().length) tab.focus();
