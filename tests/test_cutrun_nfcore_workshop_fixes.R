@@ -372,11 +372,11 @@ assert(
 )
 assert(
   is.null(app_env$example_dataset_paths("rna", "differential")$design_dir) ||
-    identical(app_env$example_dataset_paths("rna", "differential")$design_dir, app_env$RNA_EXAMPLE_DESIGN_DIR),
+    identical(app_env$example_dataset_paths("rna", "differential")$design_dir, app_env$example_dataset_paths("rna")$design_dir),
   "the CUT&RUN variant must not change other analyses' examples"
 )
 assert(
-  isTRUE(app_env$is_bundled_example_design(file.path(app_env$CUTRUN_DIFF_EXAMPLE_DESIGN_DIR, "design_matrix.txt"))),
+  isTRUE(app_env$is_example_design(file.path(app_env$CUTRUN_DIFF_EXAMPLE_DESIGN_DIR, "design_matrix.txt"))),
   "the differential example design should be recognised as bundled"
 )
 

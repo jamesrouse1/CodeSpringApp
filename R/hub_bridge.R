@@ -87,6 +87,7 @@ hub_rna_step_scripts <- function(paired = TRUE) {
 
 hub_catalog <- function() {
   rna_refs <- genome_reference_catalog()
+  rna_example <- example_dataset_paths("rna")
   refs <- lapply(names(rna_refs), function(species) {
     lapply(names(rna_refs[[species]]), function(key) list(species = species, genome_version = key, label = rna_refs[[species]][[key]]$label))
   })
@@ -118,7 +119,7 @@ hub_catalog <- function() {
       batching = list(max_jobs_at_once = hub_submit_limit(), note = "Per-sample jobs go out in waves that stay under your Slurm job limit."),
       limits = list(max_samples = HUB_MAX_SAMPLES, max_fastq_dirs = HUB_MAX_FASTQ_DIRS, min_replicates_per_group = 2L,
                     max_genesets = HUB_MAX_GENESETS),
-      example = list(fastq_dir = RNA_EXAMPLE_FASTQ_DIR, design_matrix = file.path(RNA_EXAMPLE_DESIGN_DIR, "design_matrix.txt"),
+      example = list(fastq_dir = rna_example$fastq_dir, design_matrix = file.path(rna_example$design_dir, "design_matrix.txt"),
                      species = "mouse", paired_end = TRUE, deseq2 = list(column = "treatment", reference = "control", comparison = "treated"))
     ),
     atac = if (exists("hub_peak_catalog")) hub_peak_catalog("atac"),

@@ -45,6 +45,15 @@
       $(tab).tab("show");
       tab.focus();
     });
+    $(document).on("click", "button[data-csl-log-step]", function () {
+      if (!window.Shiny) return;
+      Shiny.setInputValue("view_submission_logs", {
+        step: this.dataset.cslLogStep,
+        jobId: this.dataset.cslLogJob || ""
+      }, { priority: "event" });
+      var tab = document.querySelector("#web_main_tabs a[data-value='Logs']");
+      if (tab && tab.getClientRects().length) tab.focus();
+    });
     document.querySelectorAll(tablists).forEach(addPicker);
     // Some standalone viewers have an unnamed tabset. Watch only the root
     // where Shiny replaces the viewer, including when changing projects.

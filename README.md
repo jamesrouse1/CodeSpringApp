@@ -6,7 +6,7 @@ It is designed for shared HPC environments where analyses should continue runnin
 
 ## Required Companion Repository
 
-CodeSpringApp runs the web interface, but it depends on CodeSpringLab for the analysis scripts, example data, reference settings, and RNA-seq Results Explorer. Install both repositories in your home directory on the server:
+CodeSpringApp runs the web interface and uses CodeSpringLab for analysis scripts, reference settings, and the RNA-seq Results Explorer. Install both repositories in your home directory on the server:
 
 ```bash
 cd ~
@@ -25,16 +25,19 @@ After the last authorized browser session disconnects, the app process stops aut
 
 Saved project configurations, job history, logs, and last-project selection are stored beneath the current Unix user's `~/.codespringweb` directory. They are not loaded from the cloned repositories, so one user does not inherit another user's project menu. Legacy project configs are migrated only when their exact results data path appears in that user's private job history.
 
-## Bundled Example Datasets
+## Shared Example Datasets
 
-Open **Try the example** in the new project form, then select **Use example dataset**. CodeSpring checks that the files are readable before filling in the form.
+Select **Load RNA-seq example** in the new project form. For other analyses, open **Try the example** and select **Use example dataset**. CodeSpring checks that the files are readable before filling in the form.
 
-- **RNA-seq** uses the six paired-end samples and design bundled under `CodeSpringLab/scripts_DoNotTouch/test`.
-- **scRNA-seq** uses the shared PBMC 3k filtered 10x matrix. Set `CSL_SCRNA_PBMC3K_EXAMPLE_DIR` before launch to use another copy of the extracted `hg19` matrix folder.
-- **CUT&RUN** includes a K562 peak-calling example (GSE145187) and a NUT carcinoma differential example (GSE228533). Set `CSL_CUTRUN_EXAMPLE_ROOT` and `CSL_CUTRUN_DIFF_EXAMPLE_ROOT` before launch to use other copies. Each root needs `fastq/` and `manifest/design_matrix.txt`.
-- **ATAC-seq** and **ChIP-seq** use FASTQs and designs bundled under `CodeSpringLab/scripts_DoNotTouch/test`.
+The default shared root for RNA-seq, ATAC-seq, ChIP-seq, and PBMC 3k is `/grid/bsr/data/data/bsr_readable_data/example_data`. Set `CSL_EXAMPLE_DATA_ROOT` in the server environment before launch to use a copy at another location.
 
-Example FASTQs remain read-only inputs. When the project is created, CodeSpringApp copies the bundled design matrix into that user's own `~/csl_results/<project>/data/manifest` directory and writes all results beneath the user's selected results root.
+- **RNA-seq**, **ATAC-seq**, and **ChIP-seq** use `rnaseq/`, `atacseq/`, and `chipseq/`. Each directory has a `fastq/` folder and `manifest/design_matrix.txt`. CodeSpring falls back to the files in its installed Lab checkout while the shared copies are being rolled out.
+- **scRNA-seq** uses `pbmc3k/filtered_gene_bc_matrices/hg19` or the existing shared PBMC 3k reference folder. Set `CSL_SCRNA_PBMC3K_EXAMPLE_DIR` to select another copy.
+- **CUT&RUN** looks under `/grid/bsr/data/data/bsr_readable_data/CodeSpringFlow/examples` for `cutrun_nfcore_GSE145187/` (K562 peak calling) and `cutrun_nfcore_GSE228533/` (NUT carcinoma differential). `CSL_CUTRUN_EXAMPLE_ROOT` and `CSL_CUTRUN_DIFF_EXAMPLE_ROOT` override the individual example paths.
+
+The FASTQs and PBMC matrix are read-only inputs. CodeSpringApp copies a FASTQ example's design into the project's `data/manifest` directory so users can edit it. Existing projects keep their recorded inputs while available. If a recognized older Lab release path is missing, CodeSpring can resolve the same example in the shared directory.
+
+For publication and checksum verification, see the shared example data section in the CodeSpringLab README.
 
 ## Folder Browser
 
@@ -373,7 +376,7 @@ CodeSpringApp stores and discovers project configs separately for each user unde
 
 Project configs inside the cloned CodeSpringLab or CodeSpringApp repositories are not displayed. This prevents example, test, or another user's projects from being distributed with the application.
 
-New projects start with empty input paths. Select **Use example dataset** to fill in example inputs for the selected analysis.
+New projects start with empty input paths. Load an example from Setup to fill in its input paths.
 
 For new projects, it creates project-local outputs under:
 

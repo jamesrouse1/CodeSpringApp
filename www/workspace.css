@@ -152,6 +152,20 @@ body > .container-fluid > .row > [class*="col-sm-"] {
   overflow-wrap: anywhere;
   margin: 0 0 23px;
 }
+.methods-draft { display: grid; gap: 10px; }
+.methods-draft h3, .methods-draft p { margin: 0; }
+.methods-draft textarea {
+  padding: 12px 14px;
+  color: var(--cs-ink);
+  line-height: 1.55;
+  resize: vertical;
+}
+.methods-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.methods-actions [role="status"] { color: var(--cs-muted); }
+.methods-references { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--cs-rule); }
+.methods-references summary { cursor: pointer; font-weight: 650; }
+.methods-references h3 { font-size: 17px; }
+.methods-references .button-row { margin-top: 12px; }
 .workspace-setup h3 { font-size: 18px; font-weight: 650; margin: 26px 0 12px; }
 .setup-fields, .setup-facts {
   display: grid;
@@ -189,7 +203,35 @@ body > .container-fluid > .row > [class*="col-sm-"] {
 .example-dataset-status p { margin: 3px 0 0; }
 .example-dataset-ready { background: #e9f5f1; color: #205a50; }
 .example-dataset-unavailable { background: #fff6e7; color: #744310; }
+.example-launch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  margin-bottom: 22px;
+  padding: 14px 16px;
+  background: #f3f8f6;
+  border: 1px solid var(--cs-rule);
+  border-radius: 9px;
+}
+.example-launch-copy { flex: 1 1 240px; }
+.example-launch-copy p { margin: 3px 0 0; color: var(--cs-muted); }
+.example-launch .btn { flex: 0 0 auto; color: #205a50; }
+.example-launch .example-dataset-status { flex-basis: 100%; }
+.example-launch .example-dataset-status:empty { display: none; }
+.example-launch .example-dataset-status > div { margin-top: 0; }
 .pbmc-example-exit { margin-bottom: 16px; }
+.workspace-setup .setup-project-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-delete-result {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--cs-rule);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.project-delete-result details { margin-top: 5px; }
+.project-delete-result p { white-space: pre-line; margin: 6px 0 0; }
 .workspace-setup .setup-next-actions { margin-bottom: 18px; }
 .setup-status > :not(:empty) {
   margin-top: 12px;
@@ -346,3 +388,13 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 .rna-location label:focus-within { outline: 2px solid var(--cs-accent); }
 .rna-preview caption { color: var(--cs-muted); }
 .rna-design-status { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--cs-rule); }
+
+#gsea_geneset { width: 100%; }
+#gsea_geneset .shiny-options-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+#gsea_geneset .checkbox { margin: 0; }
+#gsea_geneset .checkbox label { display: block; overflow-wrap: anywhere; }

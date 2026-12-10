@@ -5,7 +5,8 @@ for (expr in parse("app.R")) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
       as.character(expr[[2]])[1] %in% c("%||%", "clean_name", "read_uploaded_table",
         "standardize_uploaded_count_matrix", "write_counts_only_design", "trim_design_text",
-        "parse_metadata_cols", "is_atac_project", "is_cutrun_project", "is_chip_project", "analysis_key")) eval(expr, env)
+        "parse_metadata_cols", "is_atac_project", "is_cutrun_project", "is_chip_project", "analysis_key", "analysis_label",
+        "validate_completed_results")) eval(expr, env)
 }
 out <- tempfile()
 dir.create(out)
@@ -41,3 +42,6 @@ for (path in c(paths, pasilla[nzchar(pasilla)])) {
   stopifnot(identical(read.delim(design_path)$sample, x$samples))
   cat(sprintf("%s: verified all %d genes x %d samples\n", basename(path), x$genes, length(x$samples)))
 }
+dir.create(file.path(out, "counts"))
+file.copy(matrix_path, file.path(out, "counts", "count_matrix.txt"))
+stopifnot(!dir.exists(file.path(out, "star")), identical(env$validate_completed_results(out, "rna"), normalizePath(out)))

@@ -25,7 +25,13 @@ report_failure() {
 trap 'report_failure "$?"' ERR
 echo "Preparing counts" > stage
 source "${CSL_SCENIC_CONDA_SH:-/grid/it/data/elzar/easybuild/software/Anaconda3/2024.02-1/etc/profile.d/conda.sh}"
-conda activate "${CSL_SCENIC_ENV:-scenic_env}"
+# BSR's shared environment (tools/install-scenic-env in CodeSpringPipelines); fall back to the
+# person's own env named scenic_env when the shared one is not installed. CSL_SCENIC_ENV overrides.
+scenic_env="${CSL_SCENIC_ENV:-/grid/bsr/data/data/bsr_readable_data/pipelines/envs/scenic_env_pyscenic0.12.1}"
+[[ -d "$scenic_env" || -n "${CSL_SCENIC_ENV:-}" ]] || scenic_env=scenic_env
+conda activate "$scenic_env"
+# Only the env's packages: a personal ~/.local can shadow them (pySCENIC once landed there).
+export PYTHONNOUSERSITE=1
 if [[ "$object" == *.[rR][dD][sS] ]]; then
   "$rscript" --vanilla - "$object" <<'RS'
 suppressPackageStartupMessages(library(Seurat))
