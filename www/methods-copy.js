@@ -1,5 +1,6 @@
 document.addEventListener("click", async (event) => {
-  if (!event.target.closest("#copy_methods_draft")) return;
+  const button = event.target.closest("#copy_methods_draft");
+  if (!button) return;
   const draft = document.getElementById("methods_draft_text");
   const feedback = document.getElementById("methods_copy_feedback");
   if (!draft || !feedback) return;
@@ -14,10 +15,13 @@ document.addEventListener("click", async (event) => {
     }
   }
 
+  draft.hidden = false;
   draft.focus();
   draft.select();
   try {
     if (document.execCommand("copy")) {
+      draft.hidden = true;
+      button.focus({ preventScroll: true });
       feedback.textContent = "Copied";
       return;
     }

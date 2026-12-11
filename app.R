@@ -564,6 +564,8 @@ if (!file.exists(SAREK_MANIFEST_SHINY)) stop("Sarek Shiny module is missing: ", 
 if (!file.exists(CUTRUN_NFCORE_HELPERS)) stop("CUT&RUN nf-core helpers are missing: ", CUTRUN_NFCORE_HELPERS)
 source(file.path(APP_ROOT, "R", "scrna_umap.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "scrna_advanced.R"), local = TRUE)
+source(file.path(APP_ROOT, "R", "methods_references.R"), local = TRUE)
+source(file.path(APP_ROOT, "R", "workflow_methods.R"), local = TRUE)
 source(SAREK_MANIFEST_HELPERS, local = FALSE)
 source(SAREK_BAM_INSPECTOR_HELPERS, local = FALSE)
 source(SAREK_NEXTFLOW_INPUT_HELPERS, local = FALSE)
@@ -3872,6 +3874,10 @@ design_matrix_columns <- function(df) {
   c("include", "sample", setdiff(names(df), c("include", "sample", "filename", "status")), "filename", "status")
 }
 
+design_display_columns <- function(columns) {
+  c(setdiff(columns, "include"), intersect(columns, "include"))
+}
+
 default_metadata_cols <- function(project = NULL, analysis = NULL) {
   key <- if (!is.null(project)) analysis_key(project$analysis_key %||% project$analysis) else analysis_key(analysis %||% "rna")
   if (identical(key, "cutrun")) return(c("cell_type", "mark", "target_class", "seacr_stringency", "condition", "replicate", "control_sample"))
@@ -3959,24 +3965,31 @@ design_form_table_ui <- function(df, prefix = "design_form", columns = NULL, rea
   if (!NROW(df)) return(div(class = "empty-box", "No editable rows are available."))
   columns <- columns %||% design_matrix_columns(df)
   columns <- intersect(as.character(columns), names(df))
+  columns <- design_display_columns(columns)
   if (!length(columns)) return(div(class = "empty-box", "No editable columns are available."))
   df <- df[, columns, drop = FALSE]
   tags$div(
-    class = "design-form-table-wrap",
+    class = "design-form-table-wrap", tabindex = "0", role = "region", `aria-label` = "Sample design editor",
     tags$table(
       class = "table table-condensed design-form-table",
-      tags$thead(tags$tr(lapply(columns, function(column) tags$th(gsub("_", " ", column))))),
+      tags$thead(tags$tr(lapply(columns, function(column) {
+        label <- if (column == "filename") "Read files" else tools::toTitleCase(gsub("_", " ", column))
+        tags$th(scope = "col", class = paste0("design-column-", clean_name(column, "value")), label)
+      }))),
       tags$tbody(lapply(seq_len(NROW(df)), function(row) {
         tags$tr(lapply(columns, function(column) {
           value <- df[[column]][row] %||% ""
           control <- if (column %in% read_only) {
             tags$strong(as.character(value))
           } else if (identical(column, "include")) {
-            checkboxInput(design_form_input_id(row, column, prefix), label = NULL, value = as_design_bool(value))
+            checkboxInput(design_form_input_id(row, column, prefix),
+              label = tags$span(class = "sr-only", paste("Include sample row", row)), value = as_design_bool(value))
           } else if (identical(column, "status")) {
             tags$span(class = "design-row-status", as.character(value))
           } else {
-            textInput(design_form_input_id(row, column, prefix), label = NULL, value = as.character(value), width = "100%")
+            textInput(design_form_input_id(row, column, prefix),
+              label = tags$span(class = "sr-only", paste(gsub("_", " ", column), "for sample row", row)),
+              value = as.character(value), width = "100%")
           }
           tags$td(class = paste0("design-column-", clean_name(column, "value")), control)
         }))
@@ -3997,7 +4010,7 @@ scrna_sample_editor <- function(samples, prefix) {
 design_matrix_ui <- function(df, project = NULL) {
   if (!NROW(df)) return(div(class = "empty-box", "No editable design rows are available."))
   tagList(
-    tags$p(class = "muted small-note", "Every value below is editable, including matrices provided during project setup. Check Include for rows that should be saved and used by pipeline steps."),
+    tags$p(class = "muted small-note", "Edit sample names and metadata below. Use Include to select the samples for analysis."),
     if (!is.null(project) && is_cutrun_project(project)) tags$p(
       class = "muted small-note",
       "CUT&RUN target_class values: tf_or_other, histone_narrow, histone_broad, or control. seacr_stringency may be auto, stringent, or relaxed. Auto uses the SEACR panel default. Target class documents peak biology but does not silently change SEACR stringency."
@@ -4013,7 +4026,7 @@ design_matrix_ui <- function(df, project = NULL) {
 results_design_matrix_ui <- function(description = "Edit the saved experimental design used by downstream analyses.") {
   tagList(
     div(class = "cutrun-section-heading", tags$h4("Experimental design"), tags$p(description)),
-    tags$p(class = "muted small-note", "Double-click a cell to edit it, then save. Changes are written to this project's private results manifest. Example inputs and source FASTQs are read-only."),
+    tags$p(class = "muted small-note", "Double-click a cell to edit it, then save. Changes are written to this project's private results manifest; bundled example files and source FASTQs are never modified."),
     table_output("design_table"),
     div(class = "button-row", actionButton("save_results_design", "Save design matrix", class = "btn-primary")),
     verbatimTextOutput("results_design_save_status")
@@ -5549,146 +5562,6 @@ tool_reference_summary <- function(project) {
   out <- as.data.frame(do.call(rbind, rows), stringsAsFactors = FALSE)
   colnames(out) <- c("Type", "Name", "Version/reference", "Used for", "Input/reference", "Parameters/settings")
   out
-}
-
-methods_recorded_values <- function(rows, column) {
-  values <- trimws(as.character(rows[[column]]))
-  unique(values[!is.na(values) & nzchar(values)])
-}
-
-methods_completed_run_rows <- function(manifest, jobs) {
-  if (!NROW(manifest) || !all(c("step", "job_id") %in% names(manifest))) return(data.frame())
-  manifest$job_id <- trimws(as.character(manifest$job_id))
-  manifest <- manifest[!is.na(manifest$job_id) & nzchar(manifest$job_id), , drop = FALSE]
-  if (!NROW(manifest)) return(manifest)
-  targets <- if ("output_target" %in% names(manifest)) as.character(manifest$output_target) else rep("", NROW(manifest))
-  states <- rep("", NROW(manifest))
-  if (all(c("job_id", "slurm_state") %in% names(jobs))) {
-    jobs <- jobs[!duplicated(jobs$job_id, fromLast = TRUE), , drop = FALSE]
-    states <- toupper(trimws(as.character(jobs$slurm_state[match(manifest$job_id, jobs$job_id)])))
-    states[is.na(states)] <- ""
-  }
-  target_info <- file.info(targets)
-  saved_output <- !is.na(target_info$size) & (target_info$size > 0 | startsWith(basename(targets), "_STAGE_"))
-  if ("time" %in% names(manifest)) {
-    submitted <- suppressWarnings(as.POSIXct(manifest$time, format = "%Y-%m-%d %H:%M:%S"))
-    saved_output <- saved_output & (is.na(submitted) | (!is.na(target_info$mtime) & target_info$mtime >= submitted))
-  }
-  # Confirm a run using either the scheduler or a result written since submission
-  # when Slurm no longer has a state for that job.
-  completed <- states %in% c("COMPLETED", "COMPLETED+", "CD") |
-    (states %in% c("", "FINISHED OR NOT IN QUEUE") & saved_output)
-  mode <- if ("input_mode" %in% names(manifest)) as.character(manifest$input_mode) else rep("", NROW(manifest))
-  preparation <- canonical_job_step(manifest$step) == "DESeq2" & mode %in% "gene-name aggregated count matrix"
-  manifest[completed & !preparation, , drop = FALSE]
-}
-
-methods_sentence_for_step <- function(step, manifest_rows, project) {
-  refs <- methods_recorded_values(manifest_rows, "reference")
-  refs[startsWith(refs, "/")] <- basename(refs[startsWith(refs, "/")])
-  modes <- methods_recorded_values(manifest_rows, "input_mode")
-  ref_text <- if (length(refs)) paste0(" The recorded reference was ", paste(unique(refs), collapse = ", "), ".") else ""
-  mode_text <- if (length(modes)) paste0(" The run recorded ", paste(modes, collapse = ", "), ".") else ""
-  read_modes <- modes[modes %in% c("raw reads", "trimmed reads")]
-  reads_text <- if (length(read_modes)) paste(" using", paste(read_modes, collapse = " and ")) else ""
-  switch(
-    step,
-    "Input inspection" = paste0("The supplied single-cell matrix or processed object was inspected for raw counts, normalized data, reductions, clusters, and annotations.", mode_text),
-    "QC & doublets" = paste0("Single-cell quality control measured mitochondrial content and filtered cells and genes.", mode_text),
-    "Normalize & PCA" = paste0("Counts were normalized with the selected Seurat or Scanpy method, highly variable genes were selected, and principal-component analysis was calculated.", mode_text),
-    "Normalize, PCA & UMAP" = paste0("The single-cell embedding used normalization, principal-component analysis, and UMAP with graph-based clustering.", mode_text),
-    "UMAP & clustering" = paste0("A nearest-neighbor graph, UMAP coordinates, and graph-based cluster assignments were computed.", mode_text),
-    "Annotate & markers" = paste0("Cell annotations were assigned using marker-list scoring, a direct per-cell mapping, or Seurat reference transfer, and requested cluster markers were calculated.", mode_text),
-    "Signature scoring" = paste0("Named gene signatures were scored on normalized expression and stored as per-cell metadata.", mode_text),
-    "Differential expression" = paste0("Differential expression was tested on the selected single-cell groups.", mode_text),
-    "Pathway analysis" = paste0("Ranked pathway enrichment was performed with fgseaMultilevel using the selected completed differential-expression comparison and gene-set database.", mode_text),
-    "FastQC" = paste0("Read quality was assessed with FastQC", reads_text, "."),
-    "Cutadapt" = {
-      commands <- methods_recorded_values(manifest_rows, "command")
-      matches <- regmatches(commands, regexec("qsub_cutadapt_(PE|SE)\\.sh[[:space:]]+([0-9]+)[[:space:]]+([A-Za-z]+)([[:space:]]+([A-Za-z]+))?", commands))
-      settings <- unique(vapply(Filter(length, matches), function(x) {
-        adapters <- if (identical(x[[2]], "PE") && nzchar(x[[6]])) paste(x[[4]], "and", x[[6]]) else x[[4]]
-        paste0(x[[3]], " bp minimum read length with adapter sequence ", adapters)
-      }, character(1)))
-      paste0("Adapter trimming was performed with Cutadapt.", if (length(settings)) paste0(" The run used a ", paste(settings, collapse = ", "), "."))
-    },
-    "Bowtie2" = paste0(if (is_atac_project(project)) "ATAC-seq fragments were aligned with Bowtie2 and duplicate-removed CPM bigWigs scaled to one million mapped reads were generated." else if (is_chip_project(project)) "ChIP-seq target and input reads were aligned with Bowtie2; PCR duplicates were removed and CPM bigWigs were generated." else "CUT&RUN fragments were aligned with Bowtie2.", ref_text, mode_text),
-    "SEACR" = paste0("CUT&RUN peaks were called with SEACR from fragment bedGraphs using the selected global default and any per-sample seacr_stringency overrides. Target class was recorded separately and did not automatically change stringency.", ref_text, mode_text),
-    "Differential Peaks" = paste0(if (is_atac_project(project)) "Differential accessibility was tested on a MACS2 consensus peakset using DiffBind with DESeq2." else if (is_chip_project(project)) "Differential ChIP binding was tested with DiffBind using target-only MACS2 peaks and ChIP BAMs; matched inputs were applied during peak calling and were not counted as replicates." else "Differential CUT&RUN binding was tested separately by cell type and mark using DiffBind with DESeq2. Native SEACR intervals were preserved and spike-in BAMs were reused automatically when available.", ref_text, mode_text),
-    "MACS2 Peaks" = paste0(if (is_chip_project(project)) "ChIP-seq peaks were called with MACS2 against explicitly matched input controls using paired- or single-end mode as appropriate." else "ATAC-seq peaks were called with MACS2 using Tn5-aware shifting and annotated with Homer.", ref_text, mode_text),
-    "MACS2 (optional)" = paste0("Optional CUT&RUN peaks were called with MACS2.", ref_text, mode_text),
-    "Peak Overlap" = paste0("Per-sample shared peak BEDs were created by intersecting the selected completed peak caller/settings with BEDTools.", ref_text, mode_text),
-    "STAR" = paste0("Spliced alignments were generated with STAR", reads_text, ".", ref_text),
-    "Alignment & counting" = paste0("10x gene-expression FASTQs were aligned and quantified independently with Cell Ranger to generate filtered feature-barcode matrices.", ref_text, mode_text),
-    "featureCounts" = {
-      settings <- modes[grepl("(^|;)[[:space:]]*feature[[:space:]]+", modes)]
-      attributes <- unique(sub("^.*feature[[:space:]]+", "", settings))
-      attribute_text <- if (length(attributes)) paste0(" The GTF feature attribute was ", paste(attributes, collapse = " or "), ".") else ""
-      paste0("Gene-level counts were quantified with featureCounts.", ref_text, attribute_text)
-    },
-    "DESeq2" = {
-      if (NROW(manifest_rows)) {
-        paste0("Differential expression was tested with DESeq2 Wald tests. Benjamini–Hochberg adjusted P values were reported, and log2 fold changes were shrunk with apeglm for effect-size estimates.", mode_text)
-      } else if (identical(project$analysis_key, "rna") && nzchar(project$data_dir %||% "")) {
-        catalog <- completed_deseq_comparison_catalog(project)
-        contrasts <- if (NROW(catalog)) unique(paste(catalog$comparison, "versus", catalog$reference)) else character()
-        paste0("Differential expression was tested with DESeq2",
-          if (length(contrasts)) paste0(" for ", paste(contrasts, collapse = ", ")), ".")
-      } else "Differential expression was tested with DESeq2."
-    },
-    "GSEA" = paste0(if (NROW(manifest_rows)) "Genes were ranked by their signed DESeq2 Wald statistics for preranked enrichment with GSEApy." else
-      "Gene-set enrichment was performed with GSEApy.", mode_text),
-    "nf-core/cutandrun" = {
-      paths <- tryCatch(cutrun_nfcore_controller_paths(project, "nfcore_cutandrun"), error = function(e) NULL)
-      record <- if (!is.null(paths)) sarek_read_key_value_file(paths$submission_record) else character()
-      params <- if (!is.null(paths) && file.exists(paths$params_path)) {
-        tryCatch(jsonlite::read_json(paths$params_path, simplifyVector = TRUE), error = function(e) list())
-      } else list()
-      version <- methods_recorded_values(list(version = unname(record["pipeline_version"])), "version")
-      version <- if (length(version)) paste0(" v", version[[1]]) else ""
-      settings <- c(
-        if (length(params$normalisation_mode)) paste("normalization", params$normalisation_mode),
-        if (length(params$peakcaller)) paste("peak callers", params$peakcaller),
-        if (length(params$seacr_stringent)) paste("SEACR mode", params$seacr_stringent),
-        if (length(params$minimum_alignment_q_score)) paste("minimum alignment quality", params$minimum_alignment_q_score)
-      )
-      paste0("CUT&RUN reads were processed with the nf-core/cutandrun workflow", version, ".",
-        if (length(settings)) paste0(" The run used ", paste(settings, collapse = ", "), "."))
-    },
-    "RSEM (optional)" = paste0("Optional transcript/gene quantification was performed with RSEM.", ref_text, mode_text),
-    "Kallisto (optional)" = paste0("Optional transcript abundance quantification was performed with Kallisto.", ref_text, mode_text),
-    paste0(step, " was run.", ref_text, mode_text)
-  )
-}
-
-project_methods_text <- function(project, jobs = job_history(project), status = project_status(project, jobs = jobs),
-                                 manifest = read_run_manifest(project)) {
-  completed <- canonical_job_step(status$step[status$status %in% c("Complete", "Completed, Deleted")])
-  runs <- methods_completed_run_rows(manifest, jobs)
-  run_steps <- canonical_job_step(runs$step)
-  order <- pipeline_order(project)
-  if (is_scrna_project(project)) {
-    order <- append(order, c("Normalize & PCA", "UMAP & clustering"), match("PCA preview", order))
-    if (scrna_source_is_processed_object(project) && !"Normalize, PCA & UMAP" %in% run_steps) {
-      # Opening an existing object can mark its embedding as ready.
-      completed <- setdiff(completed, "Normalize, PCA & UMAP")
-    }
-  }
-  steps <- setdiff(order[order %in% c(completed, run_steps)], c("Design matrix", "Peak-Calling Summary", "Differential Peak Summary"))
-  if (!length(steps)) return("")
-  contexts <- if (isTRUE(project$counts_only)) {
-    "Analysis started from a supplied gene count matrix."
-  } else if (is_scrna_project(project) && !"Alignment & counting" %in% steps) {
-    "Single-cell expression features were inherited from the supplied matrix or object."
-  } else {
-    paste0(if (isTRUE(project$paired_end)) "Paired-end" else "Single-end",
-      " sequencing data were analyzed using ", project_reference_label(project), ".")
-  }
-  paragraphs <- vapply(steps, function(step) {
-    rows <- if (NROW(runs)) runs[run_steps == step, , drop = FALSE] else data.frame()
-    methods_sentence_for_step(step, rows, project)
-  }, character(1))
-  paste(c(contexts, unname(paragraphs)), collapse = "\n\n")
 }
 
 last_job_modes <- function(project) {
@@ -17890,12 +17763,13 @@ ui <- fluidPage(
   tags$header(class = "workspace-masthead",
     div(class = "masthead-inner",
       if (file.exists(LOGO_CSL_PATH)) div(class = "brand-mark",
-        tags$img(class = "product-logo", src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab")),
+        tags$img(class = "product-logo", width = 1024, height = 1024,
+          src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab")),
       div(class = "masthead-title",
         div(class = "brand-resource", "Bioinformatics Shared Resource"),
         h1("CodeSpring", span("App"))),
       tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri"),
-      if (file.exists(LOGO_PATH)) tags$img(class = "bsr-logo", width = 166, height = 100,
+      if (file.exists(LOGO_PATH)) tags$img(class = "bsr-logo", width = 1024, height = 1024,
         src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource")
     )
   ),
@@ -18093,14 +17967,14 @@ ui <- fluidPage(
                    "!(input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new')",
                    uiOutput("design_editor_heading"),
                    uiOutput("design_matrix_help_ui"),
-                   fluidRow(
-                     column(7, uiOutput("metadata_columns_control_ui")),
-                     column(5, br(), uiOutput("design_matrix_actions_ui"))
+                   div(class = "design-builder-toolbar",
+                     uiOutput("metadata_columns_control_ui"),
+                     uiOutput("design_matrix_actions_ui")
                    ),
                    uiOutput("design_editor_ui"),
-                   br(),
-                   actionButton("save_design", "Save design_matrix.txt", class = "btn-primary"),
-                   verbatimTextOutput("design_save_status")
+                   div(class = "design-builder-footer",
+                     actionButton("save_design", "Save design", class = "btn-primary"),
+                     verbatimTextOutput("design_save_status"))
                  )),
         tabPanel("Run Pipeline", icon = icon("play"), h2(class = "workspace-page-title", "Run pipeline"),
                  tags$p(class = "muted", "Choose a step to review its settings and submit a cluster job. Jobs continue after you close the browser. If input validation fails, open Logs for details."),
@@ -18129,8 +18003,7 @@ ui <- fluidPage(
                  uiOutput("methods_draft_ui"),
                  conditionalPanel("input.project_id && input.project_id != '__new__'",
                    tags$details(class = "methods-references",
-                     tags$summary("Tools and project references"),
-                     tags$p(class = "muted", "Reference details for the configured workflow."),
+                     tags$summary("Project configuration and available tools"),
                      h3("Tools"),
                      div(class = "methods-table-wrap", table_output("methods_tools_table")),
                      h3("Project reference"),
@@ -21886,7 +21759,7 @@ server <- function(input, output, session) {
   observeEvent(current_project(), {
     p <- current_project()
     scrna_embedding_manual_selection(character(0))
-    updateActionButton(session, "save_design", label = if (is_scrna_project(p)) "Save sample design" else "Save design_matrix.txt")
+    updateActionButton(session, "save_design", label = if (is_scrna_project(p)) "Save sample design" else "Save design")
     scrna_manifest_state(if (is_scrna_project(p)) scrna_manifest(p) else data.frame())
     metadata <- if (is_scrna_project(p) && NROW(scrna_manifest(p)) <= 1L) character(0) else default_metadata_cols(p)
     metadata_input <- if (is_cutrun_project(p)) {
@@ -21970,7 +21843,7 @@ server <- function(input, output, session) {
   apply_design_cell_edit <- function(info) {
     df <- design_state()
     if (!NROW(df) || is.null(info$row) || is.null(info$col)) return()
-    cols <- design_matrix_columns(df)
+    cols <- design_display_columns(design_matrix_columns(df))
     df <- df[, cols, drop = FALSE]
     row <- as.integer(info$row)
     col <- as.integer(info$col) + 1L
@@ -26203,7 +26076,7 @@ server <- function(input, output, session) {
   output$design_table <- render_csl_table({
     df <- design_state()
     if (!NROW(df)) return(data.frame())
-    df[, design_matrix_columns(df), drop = FALSE]
+    df[, design_display_columns(design_matrix_columns(df)), drop = FALSE]
   }, page_length = 50, editable = TRUE)
   output$atac_qc_sample_control <- renderUI({
     req(identical(input$web_main_tabs %||% "", "Results Explorer"))
@@ -28292,37 +28165,43 @@ server <- function(input, output, session) {
     paste(lines[matches], collapse = "\n")
   })
 
-  methods_draft <- reactiveVal("")
-  observe({
-    if (!isTRUE(existing_project_selected())) {
-      methods_draft("")
-      return()
-    }
-    if (!identical(input$web_main_tabs, "Methods")) return()
+  methods_draft <- reactive({
+    req(isTRUE(existing_project_selected()), identical(input$web_main_tabs, "Methods"))
     invalidateLater(PROGRESS_REFRESH_MS, session)
-    methods_draft(project_methods_text(current_project()))
+    project_methods_document(current_project())
   })
 
   output$methods_draft_ui <- renderUI({
     if (!isTRUE(existing_project_selected())) return(project_required_ui("Choose a project to generate methods text."))
     draft <- methods_draft()
-    if (!nzchar(draft)) return(div(class = "empty-box workspace-empty",
-      tags$p("A methods draft is available after a pipeline step finishes.")))
+    if (!length(draft$sections)) return(div(class = "empty-box workspace-empty",
+      tags$p("Complete an analysis step to generate computational methods.")))
     tags$section(class = "methods-draft",
-      tags$h3(id = "methods_draft_heading", "Methods draft"),
-      tags$p(class = "muted", "Generated from completed steps and recorded settings. Review the draft and add experimental details before publication."),
-      tags$textarea(draft, id = "methods_draft_text", class = "form-control", rows = 12,
-        readonly = NA, spellcheck = "false", `aria-labelledby` = "methods_draft_heading"),
+      tags$h3(id = "methods_draft_heading", "Computational methods"),
       div(class = "methods-actions",
         tags$button(type = "button", id = "copy_methods_draft", class = "btn btn-primary", "Copy methods"),
         downloadButton("download_methods_draft", "Download TXT"),
-        tags$span(id = "methods_copy_feedback", role = "status"))
+        tags$span(id = "methods_copy_feedback", role = "status")),
+      tags$p(class = "muted", "Review the recorded settings and add study-specific details before submission."),
+      tags$article(class = "methods-paper",
+        lapply(names(draft$sections), function(section) {
+          tags$section(tags$h4(section), tags$p(draft$sections[[section]]))
+        }),
+        if (length(draft$references)) tags$section(class = "methods-bibliography",
+          tags$h4("References"),
+          tags$ol(lapply(draft$references, function(item) {
+            tags$li(item[["text"]], tags$a(href = item[["url"]], target = "_blank",
+              rel = "noopener noreferrer", if (startsWith(item[["url"]], "https://doi.org/")) "DOI" else "Software website"))
+          }))
+        )),
+      tags$textarea(methods_document_text(draft), id = "methods_draft_text", class = "form-control",
+        rows = 12, hidden = "hidden", readonly = NA, spellcheck = "false", `aria-labelledby` = "methods_draft_heading")
     )
   })
 
   output$download_methods_draft <- downloadHandler(
     filename = function() paste0(clean_name(current_project()$name, "project"), "_methods.txt"),
-    content = function(file) writeLines(methods_draft(), file, useBytes = TRUE)
+    content = function(file) writeLines(enc2utf8(methods_document_text(methods_draft())), file, useBytes = TRUE)
   )
 
   output$methods_project_table <- render_methods_table({

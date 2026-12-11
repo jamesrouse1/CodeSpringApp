@@ -35,27 +35,35 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   mask-image: linear-gradient(to right, transparent, #000 62%);
 }
 .masthead-inner {
+  --masthead-logo-size: clamp(92px, 8.5vw, 116px);
   max-width: 1760px;
   margin: auto;
   display: grid;
   grid-template: "logo title bsr" auto "logo credits bsr" auto / auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: clamp(16px, 2vw, 30px);
-  padding: 24px var(--cs-margin);
+  padding: 16px var(--cs-margin);
 }
 .brand-mark {
   grid-area: logo;
-  position: relative;
-  overflow: hidden;
-  width: 78px;
-  aspect-ratio: 1;
   background: #0b1221;
-  border: 1px solid #35465a;
-  border-radius: 20px;
 }
-/* Use the helix detail from the supplied CodeSpringLab lockup. */
-.brand-mark .product-logo { position: absolute; width: 220%; max-width: none; height: auto; left: -60%; top: -36%; }
-.bsr-logo { grid-area: bsr; width: 124px; height: 72px; object-fit: cover; border-radius: 9px; background: white; }
+.brand-mark, .bsr-logo {
+  display: block;
+  width: var(--masthead-logo-size);
+  height: auto;
+  aspect-ratio: 1;
+  border: 1px solid rgb(174 209 214 / 32%);
+  border-radius: 12px;
+}
+.brand-mark .product-logo {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: inherit;
+}
+.bsr-logo { grid-area: bsr; object-fit: contain; background: white; }
 .masthead-title { grid-area: title; align-self: end; }
 .brand-resource { font-size: 10px; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; color: #aed1d6; }
 .masthead-title h1 { margin: 4px 0 0; color: white; font-size: clamp(30px, 3vw, 44px); line-height: 1; letter-spacing: -.052em; font-weight: 700; }
@@ -160,6 +168,22 @@ body > .container-fluid > .row > [class*="col-sm-"] {
   line-height: 1.55;
   resize: vertical;
 }
+.methods-draft textarea[hidden] { display: none; }
+.methods-paper {
+  display: grid;
+  gap: 20px;
+  max-width: 92ch;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid var(--cs-rule);
+  border-radius: 12px;
+  background: #fff;
+  line-height: 1.65;
+}
+.methods-paper h4 { margin: 0 0 6px; color: var(--cs-ink); font-size: 16px; font-weight: 650; }
+.methods-bibliography { padding-top: 16px; border-top: 1px solid var(--cs-rule); }
+.methods-bibliography ol { margin: 0; padding-left: 24px; }
+.methods-bibliography li + li { margin-top: 6px; }
+.methods-bibliography a { margin-left: 6px; }
 .methods-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .methods-actions [role="status"] { color: var(--cs-muted); }
 .methods-references { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--cs-rule); }
@@ -336,9 +360,11 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   .workspace-project-fields .shiny-input-container { width: 100%; }
 }
 @media (max-width: 600px) {
-  .masthead-inner { grid-template: "logo title bsr" auto "credits credits credits" auto / auto minmax(0, 1fr) auto; gap: 12px; padding: 16px; }
-  .brand-mark { width: 50px; border-radius: 13px; }
-  .bsr-logo { width: clamp(62px, 15vw, 83px); height: auto; aspect-ratio: 1.55; }
+  .masthead-inner {
+    --masthead-logo-size: clamp(78px, 17vw, 96px);
+    grid-template: "logo title bsr" auto "credits credits credits" auto / auto minmax(0, 1fr) auto;
+    gap: 12px;
+  }
   .masthead-title { align-self: center; }
   .brand-resource { font-size: 9px; line-height: 1.4; letter-spacing: .06em; }
   .masthead-title h1 { font-size: clamp(22px, 6vw, 32px); }
@@ -347,6 +373,13 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   #web_main_tabs > li > a { padding: 8px; }
   .setup-fields { grid-template-columns: minmax(0, 1fr); }
   .setup-properties > div { grid-template-columns: 1fr; gap: 3px; }
+}
+@media (max-width: 420px) {
+  .masthead-inner {
+    grid-template: "logo title" auto "bsr credits" auto / auto minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .masthead-credit { align-self: center; }
 }
 
 /* Shiny uses a negative radio-group margin by default. Give the label and

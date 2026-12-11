@@ -338,6 +338,24 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
   box-shadow: none;
 }
 .web-main :is(table.dataTable, .design-form-table, .sample-matrix, .tool-progress-table) { font-variant-numeric: tabular-nums; }
+.design-builder-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 18px; margin: 12px 0 16px; }
+.design-builder-toolbar > :first-child { flex: 1 1 16rem; max-width: 32rem; }
+.design-builder-toolbar .form-group { margin-bottom: 0; }
+.design-builder-toolbar .shiny-input-container { width: 100%; }
+.design-builder-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+.design-builder-footer pre { margin: 0; white-space: pre-wrap; }
+.design-builder-footer pre:empty { display: none; }
+.web-main .design-form-table-wrap { border-color: #d6e1e6; border-radius: 12px; }
+.web-main .design-form-table { --design-grid-line: #e4ebef; min-width: 100%; width: max-content; }
+.web-main .design-form-table td { padding: 8px 10px; background: #fff; border-top-color: var(--design-grid-line); }
+.web-main .design-form-table tbody tr:nth-child(even) td { background: #f7f9fb; }
+.web-main .design-form-table tbody tr:focus-within td { background: #eef6f4; }
+.web-main .design-form-table .design-column-include { position: sticky; right: 0; z-index: 1; text-align: center; border-left: 1px solid var(--design-grid-line); }
+.web-main .design-form-table th.design-column-include { z-index: 3; }
+.web-main .design-form-table .design-column-include label { min-height: 0; padding: 0; }
+.web-main .design-form-table .design-column-include input { position: static; margin: 2px 0; width: 17px; height: 17px; vertical-align: middle; }
+.web-main .design-form-table .form-control { border-color: #cddbe2; }
+.web-main .design-form-table .form-control:focus { border-color: #287d72; box-shadow: 0 0 0 2px #287d7226; }
 .web-main :is(table.dataTable, .design-form-table, .sample-matrix, .tool-progress-table) thead th {
   background-color: #e6efef !important;
   color: #28454b !important;
