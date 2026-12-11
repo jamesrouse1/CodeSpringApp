@@ -6,6 +6,7 @@ lab_root="${1:-$(cd -- "$repo_root/../CodeSpringLab-fix" && pwd)}"
 (cd "$repo_root" && bash tests/smoke_test_fetchngs.sh)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_input_discovery.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_shared_examples.R)
+(cd "$repo_root" && Rscript --vanilla tests/test_scrna_example_submission.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_umap_export.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_advanced.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scenic_submission.R)

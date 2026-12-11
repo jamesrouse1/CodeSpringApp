@@ -1871,17 +1871,24 @@ shared_example_fastq_paths <- function(key) {
   list(fastq_dir = file.path(shared, "fastq"), design_dir = file.path(shared, "manifest"))
 }
 
-example_fastqs_readable <- function(example, match_design = FALSE) {
+example_fastqs_readable <- function(example) {
   design <- file.path(example$design_dir, "design_matrix.txt")
   reads <- fastq_files(example$fastq_dir)
   if (dir.exists(design) || file.access(design, 4L) != 0L || !length(reads) || any(file.access(reads, 4L) != 0L)) return(FALSE)
   bytes <- file.info(c(design, reads))$size
   if (any(is.na(bytes) | bytes <= 0)) return(FALSE)
-  if (!match_design) return(TRUE)
   samples <- safe_read_table(design, col_classes = "character")
-  if (!NROW(samples) || !"filename" %in% names(samples) || any(is.na(samples$filename) | !nzchar(samples$filename))) return(FALSE)
-  expected <- unique(unlist(lapply(samples$filename, split_fastq_path_list), use.names = FALSE))
-  length(expected) > 0L && all(expected %in% basename(reads))
+  if (!NROW(samples) || !all(c("sample", "filename") %in% names(samples))) return(FALSE)
+  if (any(is.na(samples$sample) | !nzchar(trimws(samples$sample))) ||
+      anyDuplicated(trimws(samples$sample)) ||
+      any(is.na(samples$filename) | !nzchar(trimws(samples$filename)))) return(FALSE)
+  expected <- unique(unlist(lapply(gsub(";", ",", samples$filename, fixed = TRUE), split_fastq_path_list), use.names = FALSE))
+  length(expected) > 0L && all(vapply(expected, function(path) {
+    path <- path.expand(path)
+    absolute <- startsWith(path, "/")
+    full <- normalizePath(if (absolute) path else file.path(example$fastq_dir, path), winslash = "/", mustWork = FALSE)
+    full %in% reads || (!absolute && sum(basename(reads) == basename(path)) == 1L)
+  }, logical(1)))
 }
 
 resolve_legacy_example_fastq <- function(path, key) {
@@ -1904,8 +1911,10 @@ resolve_legacy_example_fastq <- function(path, key) {
   path
 }
 
-shared_pbmc3k_readable <- function() {
-  path <- SCRNA_PBMC3K_SHARED_EXAMPLE_DIR
+shared_pbmc3k_readable <- function(path = SCRNA_PBMC3K_SHARED_EXAMPLE_DIR) {
+  if (!dir.exists(path) && grepl("[.]h5$", path, ignore.case = TRUE)) {
+    return(isTRUE(file.access(path, 4L) == 0L && file.info(path)$size > 0L))
+  }
   if (!dir.exists(path) || file.access(path, 5L) != 0L) return(FALSE)
   files <- list.files(path, full.names = TRUE)
   info <- file.info(files)
@@ -13656,7 +13665,6 @@ cutrun_diffbind_sample_sheet <- function(project, reference_condition, min_repli
   nfcore_spikein <- nfcore && identical(cutrun_nfcore_project_normalisation(project), "Spikein")
   rows <- lapply(seq_len(NROW(design)), function(i) {
     sample <- as.character(design$sample[[i]])
-    metrics <- cutrun_alignment_values(project, sample)
     # nf-core runs follow the normalisation they were submitted with;
     # native runs follow the SEACR track configuration.
     use_spikein <- if (nfcore) nfcore_spikein else identical(track, "spikein")
@@ -13678,15 +13686,20 @@ cutrun_diffbind_sample_sheet <- function(project, reference_condition, min_repli
   sheet <- do.call(rbind, rows)
   sheet$CellType[!nzchar(sheet$CellType)] <- "all"
 
-  missing_inputs <- unique(c(
-    sheet$bamReads[!file.exists(sheet$bamReads) | vapply(sheet$bamReads, file_size_for, numeric(1)) <= 0],
-    sheet$Peaks[!file.exists(sheet$Peaks) | vapply(sheet$Peaks, file_size_for, numeric(1)) <= 0]
-  ))
-  spike_expected <- sheet$normalization_mode == "spikein"
-  missing_spike <- sheet$Spikein[spike_expected & (!file.exists(sheet$Spikein) | vapply(sheet$Spikein, file_size_for, numeric(1)) <= 0)]
-  missing_inputs <- unique(c(missing_inputs, missing_spike))
-  missing_inputs <- missing_inputs[nzchar(missing_inputs)]
-  if (length(missing_inputs)) stop(paste(c("Run Bowtie2 and the selected peak source successfully for every target sample first. Missing or empty inputs:", missing_inputs), collapse = "\n"))
+  missing_inputs_for <- function(paths, label, required = TRUE) {
+    size <- file.size(paths)
+    missing <- which(required & (is.na(size) | size <= 0 | dir.exists(paths) | file.access(paths, 4L) != 0L))
+    if (!length(missing)) return(character(0))
+    paths <- paths[missing]
+    path_detail <- ifelse(is.na(paths) | !nzchar(paths), "", paste0(" (", paths, ")"))
+    paste0(sheet$SampleID[missing], ": ", label, path_detail)
+  }
+  missing_inputs <- c(
+    missing_inputs_for(sheet$bamReads, "target BAM"),
+    missing_inputs_for(sheet$Peaks, "selected peak file"),
+    missing_inputs_for(sheet$Spikein, "spike-in BAM", sheet$normalization_mode == "spikein")
+  )
+  if (length(missing_inputs)) stop(paste(c("Complete alignment and peak calling for every target sample before running DiffBind. Missing, empty, or unreadable inputs:", missing_inputs), collapse = "\n"))
   invalid_peak_counts <- !is.finite(sheet$PeakCount) | sheet$PeakCount < min_peaks_per_sample
   if (any(invalid_peak_counts)) {
     detail <- paste0(sheet$SampleID[invalid_peak_counts], " (", ifelse(is.finite(sheet$PeakCount[invalid_peak_counts]), as.integer(sheet$PeakCount[invalid_peak_counts]), "unavailable"), ")")
@@ -14170,7 +14183,7 @@ scrna_fastq_manifest <- function(project) {
   manifest[manifest$input_type == "fastq_folder", , drop = FALSE]
 }
 
-scrna_resolved_manifest <- function(project, require_cellranger = TRUE) {
+scrna_resolved_manifest <- function(project, require_cellranger = TRUE, write_manifest = TRUE) {
   manifest <- validate_scrna_manifest(scrna_manifest(project))
   fastq <- manifest$input_type == "fastq_folder"
   if (!any(fastq)) return(list(data = manifest, path = project$scrna_input_manifest %||% project$design_matrix_path))
@@ -14184,8 +14197,10 @@ scrna_resolved_manifest <- function(project, require_cellranger = TRUE) {
     if (length(missing)) stop("Complete Alignment & counting for every FASTQ sample before running Input inspection. Missing filtered matrix: ", missing[[1]])
   }
   path <- file.path(project$data_dir, "manifest", "scrna_resolved_inputs.tsv")
-  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  utils::write.table(resolved, path, sep = "\t", row.names = FALSE, quote = FALSE)
+  if (isTRUE(write_manifest)) {
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    utils::write.table(resolved, path, sep = "\t", row.names = FALSE, quote = FALSE)
+  }
   list(data = resolved, path = path)
 }
 
@@ -14671,12 +14686,9 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   if (!nzchar(step_label)) return(record_preflight_failure(project, "scRNA processing", "Choose a valid single-cell pipeline stage.", "scrna"))
   manifest_path <- trimws(as.character(project$scrna_input_manifest %||% project$design_matrix_path %||% ""))
   if (!nzchar(manifest_path)) return(record_preflight_failure(project, step_label, "This project has no saved single-cell input record. Re-select the input object, then try again.", "scrna"))
-  manifest <- tryCatch(validate_scrna_manifest(scrna_manifest(project)), error = function(e) e)
-  if (inherits(manifest, "error")) return(record_preflight_failure(project, step_label, conditionMessage(manifest), "scrna"))
-  resolved_manifest <- tryCatch(scrna_resolved_manifest(project, require_cellranger = TRUE), error = function(e) e)
+  resolved_manifest <- tryCatch(scrna_resolved_manifest(project, require_cellranger = TRUE, write_manifest = FALSE), error = function(e) e)
   if (inherits(resolved_manifest, "error")) return(record_preflight_failure(project, step_label, conditionMessage(resolved_manifest), "scrna"))
   manifest <- resolved_manifest$data
-  manifest_path <- resolved_manifest$path
   locked_engine <- tolower(project$scrna_engine %||% "auto")
   requested_engine <- tolower(engine %||% "auto")
   if (locked_engine %in% c("seurat", "scanpy") && requested_engine %in% c("seurat", "scanpy") && !identical(locked_engine, requested_engine)) {
@@ -14880,8 +14892,6 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   de_comparison_values <- de_comparison_values[nzchar(de_comparison_values)]
   de_comparison <- if (length(de_comparison_values)) de_comparison_values[[1]] else ""
   out_dir <- file.path(project$data_dir, "scrna")
-  params_path <- file.path(project$data_dir, "manifest", "scrna_parameters.tsv")
-  dir.create(dirname(params_path), recursive = TRUE, showWarnings = FALSE)
   normalization <- tolower(normalization %||% "auto")
   if (identical(normalization, "auto")) normalization <- if (identical(resolved_engine, "seurat")) "sct" else "lognormalize"
   if (identical(resolved_engine, "scanpy")) normalization <- "lognormalize"
@@ -14895,10 +14905,6 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
     value = as.character(c(normalization, integration, batch_column, checked$cluster_resolution, checked$min_features, checked$min_counts, checked$max_features, checked$max_percent_mt, qc_preset, checked$n_pcs, checked$n_neighbors, checked$umap_min_dist, checked$umap_spread, umap_metric, umap_init_pos, checked$min_cells_per_gene, doublet_method, checked$doublet_rate, isTRUE(remove_doublets), marker_file, celltype_file, reference_file, reference_label_column, reference_ortholog_file, isTRUE(find_cluster_markers), marker_species, marker_ortholog_file, annotation_name, signature_file, signature_species, signature_ortholog_file, de_group_column, de_reference, paste(de_references, collapse = "||"), de_comparison, paste(de_comparisons, collapse = "||"), de_comparison_mode, de_annotation_column, paste(unique(as.character(de_annotation_values %||% "all")), collapse = "||"), de_annotation_mode, de_method, paste(unique(as.character(de_covariates %||% character(0))), collapse = ","), pathway_library, pathway_de_file, pathway_species, pathway_ortholog_file, pathway_gmt_file, checked$seed, checked$scvi_max_epochs, checked$harmony_theta, checked$harmony_lambda, checked$harmony_max_iter)),
     stringsAsFactors = FALSE
   )
-  # Keep the copied, editable project manifest normalized immediately before
-  # submission, rather than trusting an older source file that may have moved.
-  utils::write.table(manifest, manifest_path, sep = "\t", row.names = FALSE, quote = FALSE)
-  utils::write.table(params, params_path, sep = "\t", row.names = FALSE, quote = FALSE)
   qsub <- file.path(SCRIPTS_DIR, "singleCellRNAseq", "qsub_scrna_pipeline.sh")
   runner <- file.path(SCRIPTS_DIR, "singleCellRNAseq", "scrna_pipeline.sh")
   if (!file.exists(qsub) || !file.exists(runner)) return(record_preflight_failure(project, step_label, "CodeSpringLab single-cell runner scripts were not found. Update CodeSpringLab, then try again.", "scrna"))
@@ -14906,6 +14912,18 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   prior <- unname(prior_map[stage]) %||% ""
   prior_marker <- if (nzchar(prior)) file.path(out_dir, paste0("_STAGE_", toupper(prior), "_COMPLETE")) else ""
   if (nzchar(prior_marker) && !file.exists(prior_marker)) return(record_preflight_failure(project, step_label, paste0("Complete ", scrna_stage_step(prior), " before submitting this stage."), "scrna"))
+  # Slurm opens these paths when the worker starts, possibly after another
+  # submission or project edit. Give each job its own input and settings files.
+  submissions <- file.path(project$data_dir, "manifest", "scrna_submissions")
+  dir.create(submissions, recursive = TRUE, showWarnings = FALSE)
+  snapshot <- tempfile(paste0(stage, "-"), tmpdir = submissions)
+  if (!dir.create(snapshot, showWarnings = FALSE)) {
+    return(record_preflight_failure(project, step_label, "Could not save single-cell settings in the project results folder.", "scrna"))
+  }
+  manifest_path <- file.path(snapshot, "samples.tsv")
+  params_path <- file.path(snapshot, "parameters.tsv")
+  utils::write.table(manifest, manifest_path, sep = "\t", row.names = FALSE, quote = FALSE)
+  utils::write.table(params, params_path, sep = "\t", row.names = FALSE, quote = FALSE)
   scanpy_container_path <- if (identical(resolved_engine, "scanpy")) scanpy_container_check()$path else ""
   input_bytes <- scrna_stage_input_bytes(stage, resolved_engine, manifest, out_dir, reference_file)
   sbatch_options <- scrna_stage_resource_options(stage, input_bytes, resolved_engine)
@@ -19788,20 +19806,20 @@ server <- function(input, output, session) {
     example <- example_dataset_paths(key, input$example_cutrun_variant %||% "")
     if (is.null(example)) return()
     if (identical(key, "scrna")) {
-      example_rows <- tryCatch(
-        validate_scrna_manifest(scrna_matrix_input_rows(example$matrix_dir, example$sample_name, discover_children = FALSE)),
-        error = function(e) NULL
-      )
-      if (is.null(example_rows)) {
+      example_rows <- tryCatch(validate_scrna_manifest(
+        scrna_matrix_input_rows(example$matrix_dir, example$sample_name, discover_children = FALSE)),
+        error = function(e) NULL)
+      if (is.null(example_rows) || !all(vapply(example_rows$input_path, shared_pbmc3k_readable, logical(1)))) {
         example_dataset_feedback(list(name = example$name, loaded = FALSE,
-          message = "The shared PBMC 3k matrix is missing or unreadable on this server. Ask your CodeSpring administrator to check the example files, or continue with your own data."))
+          message = paste("The PBMC 3k matrix, features, or barcodes are missing, empty, or unreadable at",
+            example$matrix_dir, "on this server.")))
         return()
       }
     } else {
-      if (!example_fastqs_readable(example, match_design = key %in% names(FASTQ_EXAMPLE_LAYOUT))) {
+      if (!example_fastqs_readable(example)) {
         example_dataset_feedback(list(name = example$name, loaded = FALSE,
-          message = paste("The shared example reads or sample design are missing or unreadable at",
-            dirname(example$fastq_dir), "on this server. Ask your CodeSpring administrator to check the example files, or continue with your own data.")))
+          message = paste("The sample design and its listed FASTQs must be present and readable at",
+            dirname(example$fastq_dir), "on this server.")))
         return()
       }
     }
@@ -19825,12 +19843,14 @@ server <- function(input, output, session) {
       updateTextInput(session, "new_fastq_dir", value = example$fastq_dir)
       updateTextInput(session, "new_design_matrix_path", value = example$design_dir)
       updateTextInput(session, "new_results_root", value = DEFAULT_RESULTS_ROOT)
+      if (identical(key, "cutrun")) updateRadioButtons(session, "new_cutrun_backend", selected = "nfcore")
     }
     updateSelectInput(session, "new_species", selected = example$species %||% "mouse")
     if (!identical(key, "scrna")) updateRadioButtons(session, "new_paired_end", selected = example$paired_end %||% "paired")
     output$create_project_status <- renderText("")
     example_dataset_feedback(list(name = example$name, loaded = TRUE,
-      message = "The example reads and sample design are selected. Choose a project name and select Create project."))
+      message = if (identical(key, "scrna")) "The PBMC 3k count matrix is selected. Choose an engine and select Create project."
+        else "The example reads and sample design are selected. Choose a project name and select Create project."))
   })
 
   output$project_manage_ui <- renderUI({
@@ -23874,6 +23894,7 @@ server <- function(input, output, session) {
     p <- current_project()
     label <- scrna_stage_step(stage)
     pbmc_example <- scrna_is_pbmc3k_example(p)
+    tutorial <- if (pbmc_example) scrna_pbmc3k_tutorial_settings() else NULL
     tutorial_umap <- if (pbmc_example) scrna_umap_focus_settings(p, input$scrna_cluster_umap_focus %||% "local") else NULL
     multiple_inputs <- NROW(scrna_manifest(p)) > 1L
     single_biological_sample <- length(scrna_biological_sample_ids(p)) <= 1L
@@ -23906,14 +23927,14 @@ server <- function(input, output, session) {
         p,
         stage = stage,
         engine = p$scrna_engine %||% scrna_ui_engine(),
-        normalization = input$scrna_normalization %||% "auto",
+        normalization = input$scrna_normalization %||% tutorial$normalization %||% "auto",
         integration = integration_choice,
         batch_column = if (is.null(input$scrna_batch_column)) "sample_id" else input$scrna_batch_column,
-        cluster_resolution = input$scrna_cluster_resolution %||% 0.6,
-        min_features = input$scrna_min_features %||% 200,
-        min_counts = input$scrna_min_counts %||% 0,
-        max_features = input$scrna_max_features %||% 0,
-        max_percent_mt = input$scrna_max_percent_mt %||% 20,
+        cluster_resolution = input$scrna_cluster_resolution %||% tutorial$cluster_resolution %||% 0.6,
+        min_features = input$scrna_min_features %||% tutorial$min_features %||% 200,
+        min_counts = input$scrna_min_counts %||% tutorial$min_counts %||% 0,
+        max_features = input$scrna_max_features %||% tutorial$max_features %||% 0,
+        max_percent_mt = input$scrna_max_percent_mt %||% tutorial$max_percent_mt %||% 20,
         qc_preset = if (pbmc_example) "pbmc3k" else "",
         min_cells_per_gene = input$scrna_min_cells_per_gene %||% 3,
         n_pcs = if (identical(stage, "pca_preview")) 50 else input$scrna_cluster_n_pcs %||% tutorial_umap$n_pcs %||% 30,
@@ -23923,8 +23944,8 @@ server <- function(input, output, session) {
         umap_metric = input$scrna_umap_metric %||% "euclidean",
         umap_init_pos = input$scrna_umap_init_pos %||% "spectral",
         doublet_method = input$scrna_doublet_method %||% "auto",
-        doublet_rate = if (isTRUE(input$scrna_auto_doublet_rate)) 0 else input$scrna_doublet_rate %||% 0.05,
-        remove_doublets = isTRUE(input$scrna_remove_doublets),
+        doublet_rate = if (isTRUE(input$scrna_auto_doublet_rate %||% TRUE)) 0 else input$scrna_doublet_rate %||% 0.05,
+        remove_doublets = isTRUE(input$scrna_remove_doublets %||% tutorial$remove_doublets %||% TRUE),
         seed = input$scrna_seed %||% 1234,
         scvi_max_epochs = input$scrna_scvi_max_epochs %||% 400,
         harmony_theta = input$scrna_harmony_theta %||% 2,
@@ -23952,7 +23973,7 @@ server <- function(input, output, session) {
         annotation_name = input$scrna_annotation_name %||% "cell_type",
         signature_file = input$scrna_signature_file %||% "",
         signature_upload = input$scrna_signature_upload,
-        signature_source = input$scrna_signature_source %||% "manual",
+        signature_source = input$scrna_signature_source %||% (if (pbmc_example) "server" else "manual"),
         signature_manual = isolate(scrna_manual_entries(scrna_manual_signature_sets, p)),
         signature_species = "auto",
         signature_ortholog_file = "",

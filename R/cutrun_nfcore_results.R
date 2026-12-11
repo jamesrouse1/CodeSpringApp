@@ -379,7 +379,7 @@ cutrun_nfcore_match_sample_file <- function(
 
   if (
     !nzchar(group) ||
-    !nzchar(replicate)
+    !grepl("^[0-9]+$", replicate)
   ) {
     return("")
   }
@@ -411,67 +411,32 @@ cutrun_nfcore_match_sample_file <- function(
     nfcore_id
   )
 
-  lower_group <- tolower(
-    group
-  )
-
-  # First choice: literal nf-core sample ID.
-  hit <- grepl(
-    lower_id,
-    lower_names,
-    fixed = TRUE
-  )
+  # Require the complete replicate number. A plain substring match for R1
+  # also matches R10, which can tie with or stand in for the R1 output.
+  id_matches <- function(needle, names) {
+    likely <- grepl(needle, names, fixed = TRUE)
+    matched <- rep(FALSE, length(names))
+    matched[likely] <- vapply(names[likely], function(name) {
+      pos <- gregexpr(needle, name, fixed = TRUE)[[1L]]
+      ends <- pos + attr(pos, "match.length")
+      any(!grepl("^[0-9]", substring(name, ends)))
+    }, logical(1L), USE.NAMES = FALSE)
+    matched
+  }
+  literal_hit <- id_matches(lower_id, lower_names)
+  hit <- literal_hit
 
   # Conservative fallback for any punctuation-normalized filenames.
   if (!any(hit)) {
-    file_keys <- vapply(
-      lower_names,
-      cutrun_nfcore_result_key,
-      character(1)
-    )
-
-    id_key <- cutrun_nfcore_result_key(
-      nfcore_id
-    )
-
+    group_key <- cutrun_nfcore_result_key(group)
+    # Older outputs can spell the token as rep1 or replicate1. Match the
+    # token adjacent to its group so a read suffix cannot supply the match.
+    group_pattern <- paste(strsplit(group_key, "", fixed = TRUE)[[1L]], collapse = "[^a-z0-9]*")
     hit <- grepl(
-      id_key,
-      file_keys,
-      fixed = TRUE
-    )
-  }
-
-  # Last fallback: require both biological group and replicate token.
-  if (!any(hit)) {
-    group_hit <- grepl(
-      lower_group,
+      paste0(group_pattern, "[^a-z0-9]*(?:r|rep|replicate)", replicate, "(?![0-9])"),
       lower_names,
-      fixed = TRUE
+      perl = TRUE
     )
-
-    rep_patterns <- c(
-      paste0("_r", replicate),
-      paste0("-r", replicate),
-      paste0(".r", replicate),
-      paste0("_rep", replicate),
-      paste0("_replicate", replicate)
-    )
-
-    rep_hit <- Reduce(
-      `|`,
-      lapply(
-        rep_patterns,
-        function(pattern) {
-          grepl(
-            pattern,
-            lower_names,
-            fixed = TRUE
-          )
-        }
-      )
-    )
-
-    hit <- group_hit & rep_hit
   }
 
   candidates <- files[
@@ -504,19 +469,7 @@ cutrun_nfcore_match_sample_file <- function(
     )
   ] + 1000
 
-  score[
-    grepl(
-      lower_id,
-      candidate_names,
-      fixed = TRUE
-    )
-  ] <- score[
-    grepl(
-      lower_id,
-      candidate_names,
-      fixed = TRUE
-    )
-  ] + 500
+  score[literal_hit[hit]] <- score[literal_hit[hit]] + 500
 
   # Read-specific scoring is applied only to the filename portion AFTER
   # <group>_R<replicate>, so replicate R1 is never confused with read R1.

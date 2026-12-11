@@ -54,13 +54,13 @@ for (key in c("rna", "atac", "chip")) {
   fixture(shared, complete = FALSE)
   missing_mate <- app$example_dataset_paths(key)
   stopifnot(identical(missing_mate$fastq_dir, shared$fastq_dir),
-            !app$example_fastqs_readable(missing_mate, match_design = TRUE),
+            !app$example_fastqs_readable(missing_mate),
             identical(app$resolve_legacy_example_fastq(bundled$fastq_dir, key), normalizePath(shared$fastq_dir)))
   fixture(shared)
   selected <- app$example_dataset_paths(key)
   stopifnot(identical(selected$fastq_dir, shared$fastq_dir),
             identical(selected$design_dir, shared$design_dir),
-            app$example_fastqs_readable(selected, match_design = TRUE),
+            app$example_fastqs_readable(selected),
             app$is_example_design(file.path(selected$design_dir, "design_matrix.txt")),
             app$is_example_design(file.path(bundled$design_dir, "design_matrix.txt")))
   leaf <- layout[["fastq"]]
@@ -76,6 +76,15 @@ for (key in c("rna", "atac", "chip")) {
 
 stopifnot(identical(app$example_dataset_paths("cutrun", "differential")$fastq_dir, app$CUTRUN_DIFF_EXAMPLE_FASTQ_DIR),
           identical(app$example_pbmc3k_path(), app$SCRNA_PBMC3K_LEGACY_EXAMPLE_DIR))
+Sys.setenv(CSL_CUTRUN_EXAMPLE_ROOT = file.path(root, "cutrun_basic"))
+load_definitions(root_settings)
+for (variant in c("peaks", "differential")) {
+  example <- app$example_dataset_paths("cutrun", variant)
+  fixture(example, complete = FALSE)
+  stopifnot(!app$example_fastqs_readable(example))
+  fixture(example)
+  stopifnot(app$example_fastqs_readable(example))
+}
 pbmc <- app$SCRNA_PBMC3K_SHARED_EXAMPLE_DIR
 dir.create(pbmc, recursive = TRUE)
 writeLines("%%MatrixMarket matrix coordinate integer general", file.path(pbmc, "matrix.mtx"))
@@ -91,6 +100,12 @@ project <- list(scrna_input_manifest = manifest)
 stopifnot(identical(app$scrna_manifest(project)$input_path, c(pbmc, old_column[[2]])),
           identical(read.delim(manifest)$input_path, old_column), app$scrna_is_pbmc3k_example(project))
 app$SCRNA_PBMC3K_EXAMPLE_OVERRIDE <- file.path(root, "override")
-stopifnot(identical(app$example_pbmc3k_path(), app$SCRNA_PBMC3K_EXAMPLE_OVERRIDE))
+override <- app$example_pbmc3k_path()
+stopifnot(identical(override, app$SCRNA_PBMC3K_EXAMPLE_OVERRIDE), !app$shared_pbmc3k_readable(override))
+dir.create(override)
+file.copy(list.files(pbmc, full.names = TRUE), override)
+stopifnot(app$shared_pbmc3k_readable(override))
+cat("", file = file.path(override, "genes.tsv"))
+stopifnot(!app$shared_pbmc3k_readable(override))
 unlink(root, recursive = TRUE)
 cat("Shared-only FASTQ examples and saved path checks passed.\n")

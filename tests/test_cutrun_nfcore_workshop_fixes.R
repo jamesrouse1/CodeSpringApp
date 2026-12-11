@@ -255,7 +255,7 @@ seacr_dir <- file.path(result_paths$called_peaks, "seacr")
 dir.create(macs2_dir, recursive = TRUE)
 dir.create(seacr_dir, recursive = TRUE)
 
-for (rep in c("R1", "R2")) {
+for (rep in c("R1", "R2", "R10")) {
   prefix <- paste0(group, "_", rep)
   invisible(file.create(file.path(
     macs2_dir,
@@ -271,11 +271,36 @@ assert(
   paste("MACS2 peaks should resolve to the narrowPeak file, got:", macs2_peak)
 )
 
+other_replicate <- file.path(macs2_dir, paste0(group, "_R10_1.macs2_peaks.narrowPeak"))
+alternate_name <- file.path(macs2_dir, paste0(gsub("_", "-", group), "-rep1_1.macs2_peaks.narrowPeak"))
+invisible(file.create(other_replicate, alternate_name))
+assert(
+  identical(app_env$cutrun_nfcore_match_sample_file(results_project, "H3K4me3_rep1", other_replicate), ""),
+  "replicate 10 must not supply a missing replicate 1 output"
+)
+assert(
+  identical(app_env$cutrun_nfcore_match_sample_file(results_project, "H3K4me3_rep1", c(other_replicate, alternate_name)), alternate_name),
+  "punctuation-normalized replicate 1 must still match without using a read suffix"
+)
+
 seacr_peak <- app_env$cutrun_nfcore_peak_path(results_project, "H3K4me3_rep2", "SEACR")
 
 assert(
   identical(basename(seacr_peak), paste0(group, "_R2.seacr.peaks.stringent.bed")),
   paste("SEACR peaks should still resolve, got:", seacr_peak)
+)
+
+results_project$design_matrix_path <- file.path(results_root, "design_matrix.txt")
+utils::write.table(no_igg_design, results_project$design_matrix_path,
+  sep = "\t", row.names = FALSE, quote = FALSE)
+for (rep in 1:2) {
+  writeLines("chr1\t10\t20", file.path(seacr_dir, paste0(group, "_R", rep, ".seacr.peaks.stringent.bed")))
+}
+expect_error_matching(
+  app_env$cutrun_diffbind_sample_sheet(results_project, "Vehicle",
+    peak_source_id = "nfcore_seacr_stringent", min_peaks_per_sample = 1L),
+  "H3K4me3_rep1: target BAM",
+  "a missing nf-core BAM with no resolved path should fail before submitting DiffBind"
 )
 
 # -------------------------------------------------------------------------
