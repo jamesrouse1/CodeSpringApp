@@ -607,3 +607,11 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .status-log-button { font-family:inherit; cursor:pointer; }
 .status-log-button:hover { text-decoration:underline; }
 .status-log-button:focus-visible { outline:2px solid #376695; outline-offset:2px; }
+
+/* Delayed, indeterminate feedback for server work; no estimated percentage. */
+.csl-loading-feedback { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:1100; display:flex; align-items:center; gap:12px; padding:10px 16px; background:#fff; color:#263746; border:1px solid #d9e1e7; border-radius:8px; box-shadow:0 3px 16px #0002; pointer-events:none; font-size:14px; }
+.csl-loading-feedback[hidden] { display:none; }
+.csl-loading-track { width:72px; height:4px; overflow:hidden; background:#e5ebef; border-radius:4px; }
+.csl-loading-track::after { content:""; display:block; width:40%; height:100%; background:#376695; animation:csl-loading-slide 1.2s ease-in-out infinite alternate; }
+@keyframes csl-loading-slide { from { transform:translateX(0); } to { transform:translateX(150%); } }
+@media (prefers-reduced-motion:reduce) { .csl-loading-track::after { animation:none; width:100%; } }

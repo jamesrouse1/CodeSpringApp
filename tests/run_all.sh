@@ -35,3 +35,6 @@ lab_root="${1:-$(cd -- "$repo_root/../CodeSpringLab-fix" && pwd)}"
 (cd "$repo_root" && Rscript tests/test_hub_bridge.R "$lab_root")
 CSL_CODESPRINGLAB_ROOT="$lab_root" "$repo_root/run_codespringweb.sh" --check-config
 echo "All CodeSpringApp tests passed."
+
+(cd "$repo_root" && Rscript --vanilla tests/test_action_progress.R)
+(cd "$repo_root" && node tests/test_loading_feedback.js)

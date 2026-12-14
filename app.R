@@ -4757,6 +4757,18 @@ cancel_slurm_jobs <- function(ids) {
   output
 }
 
+with_action_progress <- function(message, expr, refresh = NULL) {
+  withProgress(message = message, detail = "Working…", value = 0.1, {
+    result <- force(expr)
+    if (is.function(refresh)) {
+      setProgress(value = 0.85, detail = "Refreshing status…")
+      refresh()
+    }
+    setProgress(value = 1, detail = "Finished")
+    result
+  })
+}
+
 cancel_active_step_jobs <- function(project, step, samples = NULL) {
   if (Sys.which("scancel") == "") {
     return("ERROR: scancel was not found. Job cancellation must be run on the SLURM server.")
@@ -17551,6 +17563,7 @@ ui <- fluidPage(
     shiny::includeCSS(file.path(APP_ROOT, "www", "workspace.css")),
     shiny::includeCSS(file.path(APP_ROOT, "www", "analysis-workspace.css")),
     shiny::includeScript(file.path(APP_ROOT, "www", "explorer-navigation.js")),
+    shiny::includeScript(file.path(APP_ROOT, "www", "loading-feedback.js")),
     shiny::includeScript(file.path(APP_ROOT, "www", "methods-copy.js")),
     tags$script(src = "https://cdn.jsdelivr.net/npm/igv@3.0.2/dist/igv.min.js"),
     tags$script(HTML("
@@ -18377,7 +18390,7 @@ server <- function(input, output, session) {
     run_message(paste("Submitting", label, "..."))
     set_tool_message(step, "")
     progress_refresh(Sys.time())
-    msg <- tryCatch(force(expr), error = function(e) paste("ERROR submitting", label, ":", conditionMessage(e)))
+    msg <- tryCatch(with_action_progress(paste("Submitting", label), force(expr)), error = function(e) paste("ERROR submitting", label, ":", conditionMessage(e)))
     receipt <- attr(msg, "receipt", exact = TRUE)
     run_message(if (is.null(receipt)) msg else "")
     set_tool_message(step, msg)
@@ -24756,10 +24769,10 @@ server <- function(input, output, session) {
         removeModal()
         run_message(paste("Canceling active", this_step, "jobs..."))
         set_tool_message(this_step, "")
-        msg <- tryCatch(cancel_active_step_jobs(current_project(), this_step, samples), error = function(e) paste("ERROR canceling", this_step, "jobs:", conditionMessage(e)))
+        msg <- tryCatch(with_action_progress(paste("Canceling active", this_step, "jobs"),
+          cancel_active_step_jobs(current_project(), this_step, samples), refresh = function() safe_refresh_progress_now("cancel")), error = function(e) paste("ERROR canceling", this_step, "jobs:", conditionMessage(e)))
         run_message(msg)
         set_tool_message(this_step, "")
-        safe_refresh_progress_now("cancel")
       }, ignoreInit = TRUE)
       observeEvent(input[[delete_button_id]], {
         p <- current_project()
@@ -24813,10 +24826,10 @@ server <- function(input, output, session) {
         removeModal()
         run_message(paste("Deleting", this_step, "data outputs..."))
         set_tool_message(this_step, "")
-        msg <- tryCatch(delete_step_data(current_project(), this_step, samples, method = method), error = function(e) paste("ERROR deleting", this_step, "data outputs:", conditionMessage(e)))
+        msg <- tryCatch(with_action_progress(paste("Deleting", this_step, "data"),
+          delete_step_data(current_project(), this_step, samples, method = method), refresh = function() safe_refresh_progress_now("delete data")), error = function(e) paste("ERROR deleting", this_step, "data outputs:", conditionMessage(e)))
         run_message(msg)
         set_tool_message(this_step, "")
-        safe_refresh_progress_now("delete data")
       }, ignoreInit = TRUE)
     })
   }
