@@ -33,7 +33,6 @@
 
   // Inspection can finish before Shiny has mounted the newly available steps.
   var pendingAdvances = new Map();
-  var submittedPanels = new Map();
   var advanceFrame = null;
 
   function activeProject() {
@@ -51,6 +50,12 @@
     if (panel) panel.open = open;
   }
 
+  function submittedPanel(panels, step, id) {
+    var matches = panels.filter(function (panel) { return panel.dataset.statusStep === step; });
+    if (id) return matches.find(function (panel) { return panel.id === id; });
+    return matches.find(function (panel) { return panel.open; }) || matches[0];
+  }
+
   function advancePanels() {
     if (!pendingAdvances.size) return;
     var host = document.getElementById("run_step_cards");
@@ -61,9 +66,7 @@
 
     pendingAdvances.forEach(function (message, key) {
       if (message.project !== activeProject()) { pendingAdvances.delete(key); return; }
-      var sourcePanels = panels.filter(function (panel) { return panel.dataset.statusStep === message.step; });
-      var source = sourcePanels.find(function (panel) { return panel.id === message.sourceId; }) ||
-        sourcePanels.find(function (panel) { return panel.open; }) || sourcePanels[0];
+      var source = submittedPanel(panels, message.step, message.sourceId);
       var following = message.order.slice(message.order.indexOf(message.step) + 1);
       var target;
       for (var i = 0; i < following.length && !target; i++) {
@@ -71,7 +74,8 @@
       }
       // The import view temporarily contains only inspection, until its result
       // determines which downstream controls apply. Other hidden branches are final.
-      if (!target && following.length && message.step === "Input inspection" && sourcePanels.length === panels.length) return;
+      if (!target && following.length && message.step === "Input inspection" &&
+          panels.every(function (panel) { return panel.dataset.statusStep === message.step; })) return;
       var moveFocus = source && source.contains(document.activeElement);
       setPanelOpen(source, false, message.project, message.sourceId);
       setPanelOpen(target, true, message.project);
@@ -80,13 +84,8 @@
     });
   }
 
-  $(document).on("click", "#run_step_cards .tool-run-actions button:not([data-csl-log-step])", function () {
-    var panel = this.closest("details.tool-panel[data-status-step]");
-    if (panel) submittedPanels.set(panel.dataset.statusStep, panel.id);
-  });
   $(document).on("change", "#project_id, #analysis", function () {
     pendingAdvances.clear();
-    submittedPanels.clear();
   });
   function afterCardsRender() {
     if (!pendingAdvances.size || advanceFrame !== null) return;
@@ -102,12 +101,22 @@
   $(document).on("shown.bs.tab", advancePanels);
 
   $(document).one("shiny:connected", function () {
+    Shiny.addCustomMessageHandler("codespring-step-submitted", function (message) {
+      if (message.project !== activeProject()) return;
+      pendingAdvances.delete(message.step);
+      var id = message.sourceId;
+      var host = document.getElementById("run_step_cards");
+      var panels = host ? Array.from(host.querySelectorAll("details.tool-panel[data-status-step]")) : [];
+      var source = submittedPanel(panels, message.step, id);
+      var moveFocus = source && source.contains(document.activeElement);
+      setPanelOpen(source, false, message.project, id);
+      if (moveFocus) source.querySelector("summary").focus();
+    });
     Shiny.addCustomMessageHandler("codespring-step-complete", function (message) {
       var order = [].concat(message.order || []);
       if (message.project !== activeProject() || !order.includes(message.step)) return;
       pendingAdvances.set(message.step, {project: message.project, step: message.step,
-        order: order, sourceId: submittedPanels.get(message.step)});
-      submittedPanels.delete(message.step);
+        order: order, sourceId: message.sourceId});
       advancePanels();
     });
     Shiny.addCustomMessageHandler("codespring-run-status", function (message) {

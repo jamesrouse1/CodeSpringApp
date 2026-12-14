@@ -5,9 +5,12 @@ helpers <- c(
   "format_comparison_label", "parse_comparison_label", "completed_deseq_comparison_catalog",
   "completed_project_level_runs", "parse_sbatch_job_id", "submit_screen_message",
   "append_plan_message", "sample_submission_message", "sample_submission_ui", "view_logs_button", "canonical_log_tool",
-  "write_gseapy_script", "write_gseapy_shell_script", "submit_gseapy_job", "submit_gseapy_jobs"
+  "write_gseapy_script", "write_gseapy_shell_script", "submit_gseapy_job", "submit_gseapy_jobs",
+  "pipeline_stepper_ui", "tool_panel_id", "status_label", "status_css_key", "analysis_key", "is_scrna_project",
+  "is_cutrun_project", "cutrun_backend", "is_nfcore_cutrun_project"
 )
-for (expression in parse("app.R")) {
+definitions <- parse("app.R")
+for (expression in definitions) {
   if (is.call(expression) && identical(expression[[1]], as.name("<-")) &&
       is.symbol(expression[[2]]) && as.character(expression[[2]]) %in% helpers) eval(expression)
 }
@@ -67,6 +70,44 @@ stopifnot(length(scripts) == 2L, any(grepl("_female_", scripts, fixed = TRUE)), 
 for (idx in c(1L, 2L, 5L)) writeLines("term,pvalue", submitted[[idx]]$target)
 done <- completed_project_level_runs(project, "GSEA")
 stopifnot(length(done) == 3L, length(unique(sub(" - .*$", "", done))) == 2L)
+
+# Exercise both progress surfaces with a real output tree and raw status labels.
+project$analysis_key <- "rna"
+steps <- c("DESeq2", "GSEA")
+run_step_meta <- function(project) data.frame(order = seq_along(steps), step = steps)
+current_project <- function() project
+existing_project_selected <- function() TRUE
+import_layout <- function() NULL
+progress_status <- function() data.frame(step = steps, status = "Complete",
+  input = "treatment: treated vs control", detail = "Complete: treated vs control - Hallmark")
+completed_rna_comparisons <- function() completed_deseq_comparison_catalog(project)
+server_definition <- Filter(function(x) is.call(x) && identical(x[[1]], quote(`<-`)) &&
+  identical(x[[2]], quote(server)), definitions)[[1]][[3]]
+outputs <- c("rna_comparison_summaries", "pipeline_progress_cards", "output$run_pipeline_stepper", "output$pipeline_stepper")
+statements <- Filter(function(x) is.call(x) && identical(x[[1]], quote(`<-`)) &&
+  deparse1(x[[2]]) %in% outputs, as.list(server_definition[[3]])[-1])
+stopifnot(length(statements) == length(outputs))
+server <- function(input, output, session) NULL
+body(server) <- as.call(c(list(quote(`{`), quote(progress_refresh <- reactiveVal(0L))), statements))
+testServer(server, {
+  check_counts <- function(counts) {
+    for (html in list(output$pipeline_stepper$html, output$run_pipeline_stepper$html)) {
+      stopifnot(!grepl("treated|control|Hallmark", html), all(vapply(unique(counts), function(count) {
+        label <- sprintf("<em>%d completed comparison%s</em>", count, if (count == 1L) "" else "s")
+        length(regmatches(html, gregexpr(label, html, fixed = TRUE))[[1]]) == sum(counts == count)
+      }, logical(1))))
+    }
+  }
+  check_counts(c(2L, 2L))
+  unlink(submitted[[5L]]$target)
+  progress_refresh(1L)
+  session$flushReact()
+  check_counts(c(2L, 1L))
+  unlink(c(submitted[[1L]]$target, submitted[[2L]]$target))
+  progress_refresh(2L)
+  session$flushReact()
+  check_counts(c(2L, 0L))
+})
 
 no_sets <- tryCatch(submit_gseapy_jobs(project, male, character(0)), error = conditionMessage)
 unknown_set <- tryCatch(submit_gseapy_jobs(project, male, c(hallmark, "unknown")), error = conditionMessage)

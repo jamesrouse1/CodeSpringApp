@@ -20,13 +20,31 @@ handlers['shiny:connected']();
 function panel(step, open = false, id = step) {
   return {id, open, dataset: {statusStep: step}, contains: () => false, getClientRects: () => [1]};
 }
-function complete(step, order, id = project.value) {
-  messages['codespring-step-complete']({project: id, step, order});
+function complete(step, order, id = project.value, sourceId = step) {
+  messages['codespring-step-complete']({project: id, step, sourceId, order});
+}
+function submit(step, id = project.value, sourceId = step) {
+  messages['codespring-step-submitted']({project: id, step, sourceId});
 }
 const order = ['Cutadapt', 'FastQC', 'Bowtie2', 'MACS2'];
 cards = [panel('Cutadapt', true), panel('FastQC'), panel('Bowtie2', true), panel('MACS2')];
+// Only a submission confirmed for this project affects its settings.
+submit('Cutadapt', 'another-project');
 complete('Cutadapt', order, 'another-project');
 assert(cards[0].open && !cards[1].open);
+const submitButton = {};
+let focused = false;
+document.activeElement = submitButton;
+cards[0].contains = el => el === submitButton;
+cards[0].querySelector = () => ({focus: () => { focused = true; document.activeElement = null; }});
+submit('Cutadapt');
+assert(!cards[0].open && !cards[1].open && cards[2].open && focused);
+assert.equal(storage.get('codespring-tool-panel:rna/A:Cutadapt'), 'closed');
+// Manual reopening while the job is running survives tab and output updates.
+cards[0].open = true;
+handlers['shown.bs.tab']();
+handlers['shiny:value']({name:'run_step_cards'});
+assert(cards[0].open && !cards[1].open && !frames.length);
 complete('Cutadapt', order);
 assert(!cards[0].open && cards[1].open && cards[2].open);
 assert.equal(storage.get('codespring-tool-panel:rna/A:FastQC'), 'open');
@@ -41,8 +59,12 @@ assert(!cards[1].open && cards[2].open);
 // Auxiliary actions and unrelated accordions stay as the user left them.
 const repair = panel('Bowtie2', true, 'repair');
 cards.splice(3, 0, repair);
-handlers.click.call({closest: () => repair});
-complete('Bowtie2', order);
+submit('Bowtie2', project.value, 'repair');
+assert(!repair.open && cards[2].open && !cards[4].open);
+// Reopening the accepted alias and a rejected attempt from the main Bowtie2
+// panel must still route completion to the originally accepted alias.
+repair.open = true;
+complete('Bowtie2', order, project.value, 'repair');
 assert(!repair.open && cards[2].open && cards[4].open);
 complete('MACS2', order);
 assert(!cards[4].open);
@@ -61,4 +83,4 @@ complete('Annotate', importOrder);
 handlers.change(); project.value = 'rna/B'; visible = true;
 handlers['shown.bs.tab']();
 assert(cards[1].open);
-console.log('Pipeline accordion completion, project scope and dynamic layouts passed.');
+console.log('Pipeline accordion submission, manual reopening, completion and project scope passed.');

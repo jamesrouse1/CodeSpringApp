@@ -75,12 +75,14 @@ setup <- quote({
   pipeline_order <- function(project) rna_pipeline_order()
   carry_forward_job_elapsed <- function(jobs, ...) jobs
   session$userData$events <- list()
+  session$userData$accepted <- list()
   session$sendCustomMessage <- function(type, message) {
     if (identical(type, "codespring-step-complete")) session$userData$events <- c(session$userData$events, list(message))
+    if (identical(type, "codespring-step-submitted")) session$userData$accepted <- c(session$userData$accepted, list(message))
   }
 })
 for (x in definitions) {
-  if (any(vapply(c("%||%", "active_slurm_states", "rna_pipeline_order"), function(name) assignment(x, name), logical(1)))) eval(x)
+  if (any(vapply(c("%||%", "active_slurm_states", "rna_pipeline_order", "tool_panel_id", "clean_name"), function(name) assignment(x, name), logical(1)))) eval(x)
 }
 server_body <- as.call(c(list(quote(`{`), setup), handlers))
 server <- eval(as.call(list(as.name("function"), formals(function(input, output, session) NULL), server_body)))
@@ -88,7 +90,8 @@ testServer(server, {
   session$setInputs(project_id = project$id, web_main_tabs = "Run Pipeline")
   msg <- paste(submitted, second, sep = "\n")
   run_submission("Cutadapt", msg)
-  stopifnot(length(pending_step_runs()) == 1L)
+  stopifnot(length(pending_step_runs()) == 1L,
+    identical(session$userData$accepted, list(list(project = project$id, step = "Cutadapt", sourceId = "tool_panel_cutadapt"))))
   status <- data.frame(step = "Cutadapt", status = "Complete")
   jobs <- data.frame(job_id = ids, slurm_state = c("COMPLETED", "RUNNING"))
   advance_completed_steps(project, jobs, status)
@@ -102,10 +105,30 @@ testServer(server, {
   run_submission("Cutadapt", structure(paste(submitted, "ERROR: sample b submission failed", sep = "\n"),
     receipt = list(jobs = data.frame(sample = c("a", "b"), job_id = c("501", "")))))
   advance_completed_steps(project, jobs, status)
-  stopifnot(length(session$userData$events) == 1L, length(pending_step_runs()) == 0L)
+  run_submission("Cutadapt", "ERROR: could not submit")
+  stopifnot(length(session$userData$events) == 1L, length(session$userData$accepted) == 1L, length(pending_step_runs()) == 0L)
   run_submission("Cutadapt", msg)
   jobs$slurm_state[2] <- "FAILED"
   advance_completed_steps(project, jobs, status)
-  stopifnot(length(session$userData$events) == 1L, length(pending_step_runs()) == 0L)
+  stopifnot(length(session$userData$events) == 1L, length(session$userData$accepted) == 2L, length(pending_step_runs()) == 0L)
+
+  # A rejected retry from an alias cannot redirect or cancel earlier work.
+  run_submission("Bowtie2", "Job ID: 610", panel_label = "Post-alignment Repair")
+  run_submission("Bowtie2", "ERROR: rejected retry")
+  watch <- pending_step_runs()[["Bowtie2"]]
+  stopifnot(identical(watch$source_id, "tool_panel_post_alignment_repair"), identical(watch$ids, "610"),
+    length(session$userData$accepted) == 3L)
+  # Both accepted runs must finish, with one handoff from the last accepted panel.
+  run_submission("Bowtie2", "Job ID: 611")
+  run_submission("Bowtie2", "ERROR: rejected retry", panel_label = "Post-alignment Repair")
+  both <- data.frame(job_id = c("610", "611"), slurm_state = c("RUNNING", "COMPLETED"))
+  ready <- data.frame(step = "Bowtie2", status = "Complete")
+  advance_completed_steps(project, both, ready)
+  stopifnot(length(session$userData$events) == 1L)
+  both$slurm_state[] <- "COMPLETED"
+  advance_completed_steps(project, both, ready)
+  advance_completed_steps(project, both, ready)
+  stopifnot(length(session$userData$events) == 2L, identical(session$userData$events[[2]]$sourceId, "tool_panel_bowtie2"),
+    length(pending_step_runs()) == 0L)
 })
 cat("Verified submission-to-refresh navigation and one-shot delivery in a Shiny session.\n")

@@ -15755,7 +15755,7 @@ pipeline_stepper_ui <- function(project, status = NULL, summaries = character())
     detail <- if ("detail" %in% names(status)) status$detail[hit] %||% "" else ""
     if (meta$step[i] %in% names(summaries)) detail <- summaries[[meta$step[i]]]
     cls <- status_css_key(st)
-    panel_id <- paste0("tool_panel_", tolower(clean_name(meta$step[i])))
+    panel_id <- tool_panel_id(meta$step[i])
     div(
         class = paste("pipeline-step pipeline-step-clickable", cls),
         tabindex = "0",
@@ -15780,12 +15780,14 @@ pipeline_stepper_ui <- function(project, status = NULL, summaries = character())
   div(class = "pipeline-stepper", cards)
 }
 
+tool_panel_id <- function(step) paste0("tool_panel_", tolower(clean_name(step)))
+
 tool_panel <- function(step, status, description, controls, button_id, button_label, progress_df = data.frame(), status_step = step, show_sample_progress = TRUE, show_job_actions = TRUE, button_ui = NULL) {
   st <- status$status[match(status_step, status$step)] %||% "Not started"
   mode <- status$input[match(status_step, status$step)] %||% ""
   cls <- status_css_key(st)
   tags$details(
-    id = paste0("tool_panel_", tolower(clean_name(step))),
+    id = tool_panel_id(step),
     class = paste("tool-panel", cls),
     `data-status-step` = status_step,
     `data-status-class` = cls,
@@ -15872,7 +15874,7 @@ drop_running_completed_labels <- function(running, complete) {
   running[!comparison_status_key(running) %in% comparison_status_key(complete)]
 }
 
-completed_project_level_runs <- function(project, step, jobs = NULL) {
+completed_project_level_runs <- function(project, step, jobs = NULL, comparisons_only = FALSE) {
   data_dir <- project$data_dir
   if (identical(step, "DESeq2")) {
     return(completed_deseq_comparison_catalog(project)$label %||% character(0))
@@ -15890,6 +15892,9 @@ completed_project_level_runs <- function(project, step, jobs = NULL) {
       dirs <- strsplit(dirname(rel), "/", fixed = TRUE)[[1]]
       comparison_idx <- tail(which(grepl("_vs_", dirs, fixed = TRUE)), 1L)
       if (!length(comparison_idx)) return("")
+      # Each contrast directory can contain reports for several databases.
+      # Include the enclosing model subset in its identity.
+      if (comparisons_only) return(paste(dirs[seq_len(comparison_idx)], collapse = "/"))
       db <- sub("\\.csv$", "", sub("^report\\.gseapy\\.", "", basename(file)))
       label <- parse_comparison_label(paste(dirs[[comparison_idx]], "-", db))
       scope <- paste(dirs[seq_len(comparison_idx - 1L)], collapse = "/")
@@ -18334,7 +18339,7 @@ server <- function(input, output, session) {
       outcome <- run_step_completion(step, watch$ids, jobs, status)
       if (identical(outcome, "complete")) {
         session$sendCustomMessage("codespring-step-complete", list(
-          project = project$id, step = step, order = unname(as.list(pipeline_order(project)))))
+          project = project$id, step = step, sourceId = watch$source_id, order = unname(as.list(pipeline_order(project)))))
       }
       if (!identical(outcome, "pending")) {
         watches[[step]] <- NULL
@@ -18494,7 +18499,7 @@ server <- function(input, output, session) {
     progress_refresh(Sys.time())
   }
 
-  run_submission <- function(label, expr, input_mode = "", samples = NULL) {
+  run_submission <- function(label, expr, input_mode = "", samples = NULL, panel_label = submission_step(label)) {
     if (isTRUE(current_project()$external_results)) {
       run_message("This is a read-only completed-results project. Pipeline submission is disabled; use Results Explorer to review the existing tracks and results.")
       return(invisible(NULL))
@@ -18507,10 +18512,17 @@ server <- function(input, output, session) {
     receipt <- attr(msg, "receipt", exact = TRUE)
     run_message(if (is.null(receipt)) msg else "")
     set_tool_message(step, msg)
-    watches <- isolate(pending_step_runs())
     ids <- run_step_job_ids(msg)
-    watches[[step]] <- if (length(ids)) list(project = current_project()$id, ids = ids) else NULL
-    pending_step_runs(watches)
+    if (length(ids)) {
+      watches <- isolate(pending_step_runs())
+      prior <- watches[[step]]
+      project_id <- current_project()$id
+      if (identical(prior$project, project_id)) ids <- union(prior$ids, ids)
+      source_id <- tool_panel_id(panel_label)
+      watches[[step]] <- list(project = project_id, ids = ids, source_id = source_id)
+      pending_step_runs(watches)
+      session$sendCustomMessage("codespring-step-submitted", list(project = project_id, step = step, sourceId = source_id))
+    }
     if (!is.null(receipt)) {
       submitted <- nzchar(receipt$jobs$job_id)
       followup <- receipt$jobs$followup %||% rep(FALSE, NROW(receipt$jobs))
@@ -22326,6 +22338,12 @@ server <- function(input, output, session) {
     )
   })
 
+  pipeline_progress_cards <- reactive({
+    p <- current_project()
+    summaries <- if (identical(p$analysis_key, "rna")) rna_comparison_summaries() else character()
+    pipeline_stepper_ui(p, progress_status(), summaries)
+  })
+
   output$pipeline_stepper <- renderUI({
     if (!isTRUE(existing_project_selected())) {
       return(project_required_ui("Choose a project in Setup to track its pipeline progress."))
@@ -22348,7 +22366,7 @@ server <- function(input, output, session) {
     }
 
     layout <- import_layout()
-    tagList(if (is_scrna_project(p) && !identical(layout$ready, FALSE)) scrna_import_badges(p), pipeline_stepper_ui(p, progress_status()),
+    tagList(if (is_scrna_project(p) && !identical(layout$ready, FALSE)) scrna_import_badges(p), pipeline_progress_cards(),
       if (is_scrna_project(p)) uiOutput("scenic_progress"))
   })
 
@@ -22403,10 +22421,7 @@ server <- function(input, output, session) {
 
   output$run_pipeline_stepper <- renderUI({
     if (!isTRUE(existing_project_selected())) return(NULL)
-    progress_refresh()
-    p <- current_project()
-    summaries <- if (identical(p$analysis_key, "rna")) rna_comparison_summaries() else character()
-    pipeline_stepper_ui(p, progress_status(), summaries)
+    pipeline_progress_cards()
   })
 
   output$run_resource_strip <- renderUI({
@@ -22504,7 +22519,7 @@ server <- function(input, output, session) {
           if (reuse_existing) checkboxInput("scrna_show_rebuild_steps", "Show optional QC, normalization, and reclustering controls", value = show_rebuild) else NULL
         ) else NULL,
         if (processed_source && existing_state$umap) tags$section(class = "tool-panel complete",
-          id = if (reuse_existing && !show_rebuild) paste0("tool_panel_", tolower(clean_name("Normalize, PCA & UMAP"))),
+          id = if (reuse_existing && !show_rebuild) tool_panel_id("Normalize, PCA & UMAP"),
           h3("UMAP from input object"), uiOutput("scrna_imported_map_preview"),
           actionButton("open_imported_map", "Explore UMAP", icon = icon("expand"))),
         if (has_fastq_inputs || !reuse_existing || show_rebuild) h3(class = "scrna-stage-heading", icon("filter"), "Input and quality control") else NULL,
@@ -23971,9 +23986,9 @@ server <- function(input, output, session) {
 
   rna_comparison_summaries <- reactive({
     progress_refresh()
-    runs <- completed_project_level_runs(current_project(), "GSEA", jobs = job_history_state())
+    runs <- completed_project_level_runs(current_project(), "GSEA", comparisons_only = TRUE)
     counts <- c(DESeq2 = NROW(completed_rna_comparisons()),
-      GSEA = length(unique(sub("[[:space:]]+-[[:space:]].*$", "", runs))))
+      GSEA = length(runs))
     stats::setNames(sprintf("%d completed comparison%s", counts, ifelse(counts == 1L, "", "s")), names(counts))
   })
   output$rna_deseq_comparison_count <- renderText(rna_comparison_summaries()[["DESeq2"]])
@@ -24734,7 +24749,7 @@ server <- function(input, output, session) {
         spikein_min_reads = input$cutrun_spikein_min_reads %||% "1000"
       ),
       paste("CUT&RUN", normalization_choice, "signal-track generation:", paste(samples, collapse = ", ")),
-      samples = samples
+      samples = samples, panel_label = "Signal Track Regeneration"
     )
   })
   observeEvent(input$run_atac_bowtie2, {
@@ -24744,7 +24759,7 @@ server <- function(input, output, session) {
   })
   observeEvent(input$run_atac_postprocess, {
     samples <- input$atac_postprocess_samples %||% character(0)
-    run_submission("Bowtie2", submit_atac_postprocess_jobs(current_project(), samples), paste("post-alignment repair:", paste(samples, collapse = ", ")), samples = samples)
+    run_submission("Bowtie2", submit_atac_postprocess_jobs(current_project(), samples), paste("post-alignment repair:", paste(samples, collapse = ", ")), samples = samples, panel_label = "Post-alignment Repair")
   })
   observeEvent(input$run_atac_macs2, {
     samples <- input$atac_macs2_samples %||% character(0)
