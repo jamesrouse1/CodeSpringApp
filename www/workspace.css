@@ -39,7 +39,7 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   max-width: 1760px;
   margin: auto;
   display: grid;
-  grid-template: "logo title bsr" auto "logo credits bsr" auto / auto minmax(0, 1fr) auto;
+  grid-template: "logo title bsr" auto / minmax(0, 1fr) fit-content(50%) minmax(0, 1fr);
   align-items: center;
   column-gap: clamp(16px, 2vw, 30px);
   padding: 18px var(--cs-margin);
@@ -61,6 +61,7 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
 }
 .masthead-partner {
   grid-area: bsr;
+  justify-self: end;
   position: relative;
   width: calc(1.52 * var(--masthead-logo-size));
   height: var(--masthead-logo-size);
@@ -82,11 +83,11 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   clip-path: inset(23% 7% 25%);
   mix-blend-mode: multiply;
 }
-.masthead-title { grid-area: title; align-self: end; }
+.masthead-title { grid-area: title; text-align: center; }
 .brand-resource { font-size: 10px; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; color: #aed1d6; }
 .masthead-title h1 { margin: 4px 0 0; color: white; font-size: clamp(30px, 3vw, 44px); line-height: 1; letter-spacing: -.052em; font-weight: 700; }
 .masthead-title h1 span { color: #7ae4cc; font-weight: 450; }
-.masthead-credit { grid-area: credits; align-self: start; color: #c5d4de; margin: 7px 0 0; font-size: 13px; }
+.masthead-credit { color: #c5d4de; margin: 7px 0 0; font-size: 13px; text-wrap: balance; }
 
 body > .container-fluid > .row {
   display: grid;
@@ -377,20 +378,21 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   .workspace-project-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 0 16px; }
   .workspace-project-fields .shiny-input-container { width: 100%; }
 }
-@media (max-width: 600px) {
+@media (max-width: 740px) {
   .masthead-inner {
     --masthead-logo-size: clamp(72px, 16vw, 92px);
-    grid-template: "logo bsr" auto "title bsr" auto "credits bsr" auto / minmax(0, 1fr) auto;
+    grid-template: "logo bsr" auto "title title" auto / minmax(0, 1fr) auto;
     gap: 8px 12px;
     padding: 15px var(--cs-margin);
   }
   .brand-mark { width: 220px; }
-  .masthead-title { align-self: center; }
   .brand-resource { font-size: 9px; line-height: 1.4; letter-spacing: .06em; }
   .masthead-title h1 { font-size: clamp(21px, 5.4vw, 30px); }
-  .masthead-credit { margin: 0; font-size: 12px; }
+  .masthead-credit { margin-top: 5px; font-size: 12px; }
   .masthead-partner { width: clamp(82px, 21vw, 126px); }
-  .masthead-partner::before { inset-block: -150px; left: -6px; transform: none; border-width: 2px; }
+  .masthead-partner::before { inset-block: -15px 0; left: -6px; transform: none; border-width: 2px; }
+}
+@media (max-width: 600px) {
   #web_main_tabs { gap: 3px; }
   #web_main_tabs > li > a { padding: 8px; }
   .setup-fields { grid-template-columns: minmax(0, 1fr); }

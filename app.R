@@ -17909,8 +17909,8 @@ ui <- fluidPage(
         src = "cshllogo_standard_RGB_KO.png", alt = "Cold Spring Harbor Laboratory"),
       div(class = "masthead-title",
         div(class = "brand-resource", "Bioinformatics Shared Resource"),
-        h1("CodeSpring", span("App"))),
-      tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri"),
+        h1("CodeSpring", span("App")),
+        tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri")),
       if (file.exists(LOGO_PATH)) div(class = "masthead-partner",
         tags$img(class = "bsr-logo", width = 1024, height = 1024,
           src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource"))
