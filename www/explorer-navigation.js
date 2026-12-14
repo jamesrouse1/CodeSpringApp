@@ -31,7 +31,85 @@
     });
   }
 
+  // Inspection can finish before Shiny has mounted the newly available steps.
+  var pendingAdvances = new Map();
+  var submittedPanels = new Map();
+  var advanceFrame = null;
+
+  function activeProject() {
+    var project = document.getElementById("project_id");
+    return project ? project.value : "";
+  }
+
+  function setPanelOpen(panel, open, project, previousId) {
+    var id = panel ? panel.id : previousId;
+    if (!id) return;
+    // The existing accordion restore logic uses this same key on a re-render.
+    try {
+      window.sessionStorage.setItem("codespring-tool-panel:" + project + ":" + id, open ? "open" : "closed");
+    } catch (error) { /* The current accordion still works without browser storage. */ }
+    if (panel) panel.open = open;
+  }
+
+  function advancePanels() {
+    if (!pendingAdvances.size) return;
+    var host = document.getElementById("run_step_cards");
+    if (!host || !host.getClientRects().length) return;
+    var panels = Array.from(host.querySelectorAll("details.tool-panel[data-status-step]"))
+      .filter(function (panel) { return panel.getClientRects().length; });
+    if (!panels.length) return;
+
+    pendingAdvances.forEach(function (message, key) {
+      if (message.project !== activeProject()) { pendingAdvances.delete(key); return; }
+      var sourcePanels = panels.filter(function (panel) { return panel.dataset.statusStep === message.step; });
+      var source = sourcePanels.find(function (panel) { return panel.id === message.sourceId; }) ||
+        sourcePanels.find(function (panel) { return panel.open; }) || sourcePanels[0];
+      var following = message.order.slice(message.order.indexOf(message.step) + 1);
+      var target;
+      for (var i = 0; i < following.length && !target; i++) {
+        target = panels.find(function (panel) { return panel.dataset.statusStep === following[i]; });
+      }
+      // The import view temporarily contains only inspection, until its result
+      // determines which downstream controls apply. Other hidden branches are final.
+      if (!target && following.length && message.step === "Input inspection" && sourcePanels.length === panels.length) return;
+      var moveFocus = source && source.contains(document.activeElement);
+      setPanelOpen(source, false, message.project, message.sourceId);
+      setPanelOpen(target, true, message.project);
+      if (moveFocus) (target || source).querySelector("summary").focus();
+      pendingAdvances.delete(key);
+    });
+  }
+
+  $(document).on("click", "#run_step_cards .tool-run-actions button:not([data-csl-log-step])", function () {
+    var panel = this.closest("details.tool-panel[data-status-step]");
+    if (panel) submittedPanels.set(panel.dataset.statusStep, panel.id);
+  });
+  $(document).on("change", "#project_id, #analysis", function () {
+    pendingAdvances.clear();
+    submittedPanels.clear();
+  });
+  function afterCardsRender() {
+    if (!pendingAdvances.size || advanceFrame !== null) return;
+    advanceFrame = window.requestAnimationFrame(function () {
+      advanceFrame = null;
+      advancePanels();
+    });
+  }
+  $(document).on("shiny:value", function (event) {
+    if (event.name === "run_step_cards") afterCardsRender();
+  });
+  $(document).on("shiny:bound", "#run_step_cards :input", afterCardsRender);
+  $(document).on("shown.bs.tab", advancePanels);
+
   $(document).one("shiny:connected", function () {
+    Shiny.addCustomMessageHandler("codespring-step-complete", function (message) {
+      var order = [].concat(message.order || []);
+      if (message.project !== activeProject() || !order.includes(message.step)) return;
+      pendingAdvances.set(message.step, {project: message.project, step: message.step,
+        order: order, sourceId: submittedPanels.get(message.step)});
+      submittedPanels.delete(message.step);
+      advancePanels();
+    });
     Shiny.addCustomMessageHandler("codespring-run-status", function (message) {
       var project = document.getElementById("project_id");
       if (!project || project.value !== message.project) return;

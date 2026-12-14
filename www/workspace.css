@@ -287,26 +287,26 @@ body > .container-fluid > .row > [class*="col-sm-"] {
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
-.workspace-setup .new-project-path-control:has(> .setup-path-preview) {
+.workspace-setup .setup-location-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px 10px;
 }
-.workspace-setup .new-project-path-control:has(> .setup-path-preview) > .form-group { margin-bottom: 0; }
-.workspace-setup .new-project-path-control:has(> .setup-path-preview) > :is(.btn, .path-browser-actions) {
+.workspace-setup .setup-location-field > .form-group { margin-bottom: 0; }
+.workspace-setup .setup-location-field > :is(.btn, .path-browser-actions) {
   grid-column: 2;
   grid-row: 1;
   margin: 0;
 }
-.workspace-setup .new-project-path-control:has(> .setup-path-preview) .btn { width: auto; min-height: 38px; }
-.workspace-setup .new-project-path-control:has(> .setup-path-preview) > :not(.form-group, .btn, .path-browser-actions) {
+.workspace-setup .setup-location-field .btn { width: auto; min-height: 38px; }
+.workspace-setup .setup-location-field > :not(.form-group, .btn, .path-browser-actions) {
   grid-column: 1 / -1;
   margin-bottom: 0;
 }
 @container workspace (max-width: 430px) {
-  .workspace-setup .new-project-path-control:has(> .setup-path-preview) { grid-template-columns: minmax(0, 1fr); }
-  .workspace-setup .new-project-path-control:has(> .setup-path-preview) > :is(.btn, .path-browser-actions) {
+  .workspace-setup .setup-location-field { grid-template-columns: minmax(0, 1fr); }
+  .workspace-setup .setup-location-field > :is(.btn, .path-browser-actions) {
     grid-column: 1;
     grid-row: auto;
     justify-self: start;

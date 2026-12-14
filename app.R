@@ -566,6 +566,7 @@ source(file.path(APP_ROOT, "R", "scrna_umap.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "scrna_advanced.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "methods_references.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "workflow_methods.R"), local = TRUE)
+source(file.path(APP_ROOT, "R", "run_step_completion.R"), local = TRUE)
 source(SAREK_MANIFEST_HELPERS, local = FALSE)
 source(SAREK_BAM_INSPECTOR_HELPERS, local = FALSE)
 source(SAREK_NEXTFLOW_INPUT_HELPERS, local = FALSE)
@@ -4596,9 +4597,9 @@ job_history <- function(project, force_refresh = FALSE) {
       jobs$slurm_state[matched] <- unname(state_map[jobs$job_id[matched]])
       jobs$elapsed[matched] <- unname(elapsed_map[jobs$job_id[matched]])
       jobs$slurm_job_name[matched] <- unname(name_map[jobs$job_id[matched]])
-      jobs$slurm_state[!matched & nzchar(jobs$job_id)] <- "Finished or not in queue"
+      jobs$slurm_state[jobs$job_id %in% sacct_ids] <- "Finished or not in queue"
     } else {
-      jobs$slurm_state[nzchar(jobs$job_id)] <- "Finished or not in queue"
+      jobs$slurm_state[jobs$job_id %in% sacct_ids] <- "Finished or not in queue"
     }
   }
   if (length(sacct_ids) && nzchar(Sys.which("sacct"))) {
@@ -4606,7 +4607,7 @@ job_history <- function(project, force_refresh = FALSE) {
     sac <- sac[nzchar(sac)]
     if (length(sac)) {
       parts <- strsplit(sac, "|", fixed = TRUE)
-      root_rows <- parts[vapply(parts, function(x) length(x) >= 6 && !grepl("\\.", x[1], fixed = TRUE), logical(1))]
+      root_rows <- parts[vapply(parts, function(x) length(x) >= 6 && !grepl(".", x[1], fixed = TRUE), logical(1))]
       if (length(root_rows)) {
         sac_ids <- vapply(root_rows, function(x) x[1], character(1))
         sac_state <- setNames(vapply(root_rows, function(x) x[2], character(1)), sac_ids)
@@ -4614,9 +4615,8 @@ job_history <- function(project, force_refresh = FALSE) {
         sac_start <- setNames(vapply(root_rows, function(x) x[4], character(1)), sac_ids)
         sac_end <- setNames(vapply(root_rows, function(x) x[5], character(1)), sac_ids)
         sac_name <- setNames(vapply(root_rows, function(x) x[6], character(1)), sac_ids)
-        queued <- jobs$slurm_state %in% c("Submitted", "Finished or not in queue")
-        matched <- jobs$job_id %in% sac_ids
-        jobs$slurm_state[matched & queued] <- unname(sac_state[jobs$job_id[matched & queued]])
+        matched <- jobs$job_id %in% intersect(sac_ids, sacct_ids)
+        jobs$slurm_state[matched] <- unname(sac_state[jobs$job_id[matched]])
         jobs$elapsed[matched] <- ifelse(nzchar(jobs$elapsed[matched]), jobs$elapsed[matched], unname(sac_elapsed[jobs$job_id[matched]]))
         jobs$start_time[matched] <- unname(sac_start[jobs$job_id[matched]])
         jobs$end_time[matched] <- unname(sac_end[jobs$job_id[matched]])
@@ -17539,18 +17539,6 @@ select.form-control {
   min-height:34px;
   line-height:1.2;
 }
-.setup-path-preview {
-  color:#506571;
-  font:12px/1.4 ui-monospace, Menlo, Consolas, monospace;
-  overflow-wrap:anywhere;
-}
-.setup-path-preview code {
-  padding:0;
-  color:inherit;
-  background:transparent;
-  font:inherit;
-}
-
 /* The server owns tab switching. These rules prevent standalone workflow
    tabs from appearing during the initial browser paint before Shiny connects. */
 body:not(:has(#analysis option[value='FetchNGS']:checked)) #web_main_tabs > li:has(> a[data-value='FetchNGS']),
@@ -17687,29 +17675,8 @@ ui <- fluidPage(
           $(this).text(cslFormatElapsed(base + Math.max(0, now - captured)));
         });
       }
-      function cslSyncFastqPathUi() {
-        $('.setup-path-preview').each(function() {
-          var inputId = String($(this).attr('data-path-source') || '');
-          var input = inputId ? document.getElementById(inputId) : null;
-          var value = input ? input.value.trim() : '';
-          this.hidden = !value;
-          $(this).find('code').text(value);
-          if (input) input.title = value;
-        });
-
-      }
       setInterval(cslTickElapsed, 1000);
       $(document).on('shiny:value.dt', cslTickElapsed);
-      $(document).on('input change', '#new_fastq_dir, #new_fastq_dir_add, #new_design_matrix_path, #new_results_root', cslSyncFastqPathUi);
-      $(document).on('change', '#project_id, #new_project_mode, #new_project_analysis, #new_fastq_location_mode', function() {
-        window.setTimeout(cslSyncFastqPathUi, 25);
-      });
-      $(document).on('shiny:connected shiny:value', function() {
-        window.setTimeout(cslSyncFastqPathUi, 25);
-      });
-      $(document).on('shown.bs.tab', 'a[data-toggle=\"tab\"]', function() {
-        window.setTimeout(cslSyncFastqPathUi, 25);
-      });
       $(document).on('dblclick', '#browser_choice', function() {
         $('#browser_open_choice').trigger('click');
       });
@@ -18282,6 +18249,7 @@ server <- function(input, output, session) {
   # the accepted submission visibly Active during that hand-off, but never
   # mask a terminal scheduler result or a completion marker.
   submission_holds <- reactiveVal(list())
+  pending_step_runs <- reactiveVal(list())
   featurecounts_matrix_autosubmitted <- reactiveVal(character(0))
   sample_size_cache <- reactiveVal(data.frame(path = character(), size = numeric(), checked = character(), stringsAsFactors = FALSE))
   sample_progress_state <- reactiveVal(data.frame())
@@ -18354,6 +18322,39 @@ server <- function(input, output, session) {
     jobs
   }
 
+  advance_completed_steps <- function(project, jobs, status) {
+    watches <- isolate(pending_step_runs())
+    if (!length(watches)) return(invisible(NULL))
+    for (step in names(watches)) {
+      watch <- watches[[step]]
+      if (!identical(watch$project, project$id)) {
+        watches[[step]] <- NULL
+        next
+      }
+      outcome <- run_step_completion(step, watch$ids, jobs, status)
+      if (identical(outcome, "complete")) {
+        session$sendCustomMessage("codespring-step-complete", list(
+          project = project$id, step = step, order = unname(as.list(pipeline_order(project)))))
+      }
+      if (!identical(outcome, "pending")) {
+        watches[[step]] <- NULL
+        next
+      }
+      # Allow time for accounting and shared files to catch up. If the jobs
+      # are gone and the step remains incomplete, stop polling this submission.
+      running <- any(jobs$job_id %in% watch$ids & jobs$slurm_state %in% active_slurm_states())
+      now <- Sys.time()
+      if (running) {
+        watches[[step]]$quiet_since <- NULL
+      } else if (is.null(watch$quiet_since)) {
+        watches[[step]]$quiet_since <- now
+      } else if (difftime(now, watch$quiet_since, units = "mins") >= 5) {
+        watches[[step]] <- NULL
+      }
+    }
+    pending_step_runs(watches)
+  }
+
   refresh_progress_now <- function() {
     if (!isTRUE(existing_project_selected())) {
       job_history_state(data.frame())
@@ -18405,6 +18406,7 @@ server <- function(input, output, session) {
     sample_size_cache(res$cache)
     sample_progress_state(res$table)
     project_status_state(status)
+    advance_completed_steps(p, jobs, status)
     annotation_ui <- isolate(scrna_annotation_ui_state(p))
     preserve_reference_annotation <- is_scrna_project(p) &&
       identical(annotation_ui$method %||% "", "reference") &&
@@ -18505,6 +18507,10 @@ server <- function(input, output, session) {
     receipt <- attr(msg, "receipt", exact = TRUE)
     run_message(if (is.null(receipt)) msg else "")
     set_tool_message(step, msg)
+    watches <- isolate(pending_step_runs())
+    ids <- run_step_job_ids(msg)
+    watches[[step]] <- if (length(ids)) list(project = current_project()$id, ids = ids) else NULL
+    pending_step_runs(watches)
     if (!is.null(receipt)) {
       submitted <- nzchar(receipt$jobs$job_id)
       followup <- receipt$jobs$followup %||% rep(FALSE, NROW(receipt$jobs))
@@ -19688,9 +19694,8 @@ server <- function(input, output, session) {
     default_fastq_dir <- ""
     default_design_dir <- ""
     scrna_results_location_control <- if (identical(new_analysis_key, "scrna")) tagList(
-      div(class = "new-project-path-control",
+      div(class = "new-project-path-control setup-location-field",
         textInput("new_results_root", "Results output storage location", value = DEFAULT_RESULTS_ROOT, placeholder = paste("Defaults to", DEFAULT_RESULTS_ROOT)),
-        tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", hidden = NA, tags$code()),
         actionButton("browse_new_results_root", "Browse server", class = "btn-default")
       )
     ) else NULL
@@ -19873,9 +19878,8 @@ server <- function(input, output, session) {
           ),
           uiOutput("new_fastq_folder_list_ui")
       )),
-      div(class = "new-project-path-control",
+      div(class = "new-project-path-control setup-location-field",
           textInput("new_design_matrix_path", "Design matrix folder", value = default_design_dir, placeholder = "Optional; folder containing or receiving design_matrix.txt"),
-          tags$div(class = "setup-path-preview", `data-path-source` = "new_design_matrix_path", hidden = NA, tags$code()),
           actionButton("browse_new_design_matrix_path", "Browse server", class = "btn-default"),
           tags$p(class = "muted", "Leave this blank to create the design matrix in the Samples & Design tab after the project is created.")
       ),
@@ -19909,9 +19913,8 @@ server <- function(input, output, session) {
       ),
       if (!scrna_example_selected && !identical(new_analysis_key, "scrna")) conditionalPanel(
         "input.new_project_mode != 'existing_results'",
-        div(class = "new-project-path-control",
+        div(class = "new-project-path-control setup-location-field",
             textInput("new_results_root", "Results root", value = "", placeholder = paste("Optional; defaults to", DEFAULT_RESULTS_ROOT)),
-            tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", hidden = NA, tags$code()),
             actionButton("browse_new_results_root", "Browse server", class = "btn-default")
         )
       ),
@@ -20289,6 +20292,7 @@ server <- function(input, output, session) {
     sample_progress_state(data.frame())
     project_status_state(data.frame())
     submission_holds(list())
+    pending_step_runs(list())
     tool_messages(list())
     run_message("")
     genome_browser_mode_state("")
@@ -22238,13 +22242,7 @@ server <- function(input, output, session) {
       job_history_state()
     )
 
-    if (
-      length(
-        active_job_state_map_from_jobs(
-          jobs
-        )
-      )
-    ) {
+    if (length(isolate(pending_step_runs())) || length(active_job_state_map_from_jobs(jobs))) {
       safe_refresh_progress_now(
         "auto refresh"
       )

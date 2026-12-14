@@ -331,12 +331,10 @@ assert(
   "shared example paths are loaded only by the explicit example-data action"
 )
 assert(
-  grepl("setup-path-preview", app_text, fixed = TRUE) &&
-    grepl('`data-path-source` = "new_design_matrix_path"', app_text, fixed = TRUE) &&
-    grepl('`data-path-source` = "new_results_root"', app_text, fixed = TRUE) &&
-    grepl("cslSyncFastqPathUi", app_text, fixed = TRUE) &&
-    grepl("workspace-setup", app_text, fixed = TRUE),
-  "project setup exposes scrollable full-path previews in the workspace"
+  !grepl("setup-path-preview", app_text, fixed = TRUE) &&
+    grepl('actionButton("browse_new_design_matrix_path"', app_text, fixed = TRUE) &&
+    grepl('actionButton("browse_new_results_root"', app_text, fixed = TRUE),
+  "setup offers browsing without duplicating the editable design or results paths"
 )
 assert(
   grepl('textInput("new_results_root", "Results output storage location", value = DEFAULT_RESULTS_ROOT', app_text, fixed = TRUE) &&
