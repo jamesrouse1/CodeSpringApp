@@ -14,6 +14,7 @@ lab_root="${1:-$(cd -- "$repo_root/../CodeSpringLab-fix" && pwd)}"
 (cd "$repo_root" && Rscript --vanilla tests/test_log_navigation.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_sample_submission_receipt.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_project_deletion.R)
+(cd "$repo_root" && Rscript --vanilla tests/test_project_creation_conflicts.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_rna_counts_import.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_rna_gsea_submission.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_methods_draft.R)

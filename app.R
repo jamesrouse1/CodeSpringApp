@@ -2209,6 +2209,21 @@ delete_project_results <- function(project) {
   )
 }
 
+project_creation_conflict <- function(project, saved_projects = list()) {
+  cfg <- file.path(project_config_dir(project$analysis_key), paste0(clean_name(project$name, "project"), ".py"))
+  result_dir <- project_result_dir(project)
+  config_exists <- file.exists(cfg)
+  results_exist <- !isTRUE(project$external_results) && file.exists(result_dir)
+  if (!config_exists && !results_exist) return(NULL)
+  saved <- Filter(function(x) identical(normalizePath(x$source_config %||% "", mustWork = FALSE),
+    normalizePath(cfg, mustWork = FALSE)), saved_projects)
+  same_location <- !config_exists || (length(saved) == 1L && !isTRUE(saved[[1]]$external_results) &&
+    identical(project_result_dir(saved[[1]]), result_dir))
+  list(path = result_dir, config = cfg,
+    can_replace = !isTRUE(project$external_results) && same_location &&
+      project_result_dir_is_safe(project) && (!file.exists(result_dir) || dir.exists(result_dir)))
+}
+
 write_project_config <- function(project) {
   cfg_dir <- project_config_dir(project$analysis_key)
   dir.create(cfg_dir, recursive = TRUE, showWarnings = FALSE)
@@ -19538,8 +19553,7 @@ server <- function(input, output, session) {
         textInput("new_results_root", "Results output storage location", value = DEFAULT_RESULTS_ROOT, placeholder = paste("Defaults to", DEFAULT_RESULTS_ROOT)),
         tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", hidden = NA, tags$code()),
         actionButton("browse_new_results_root", "Browse server", class = "btn-default")
-      ),
-      checkboxInput("new_clear_existing_results", "Clear existing results if this project folder already exists", value = FALSE)
+      )
     ) else NULL
     tagList(
       h2(if (scrna_example_selected) "Create a PBMC 3k project" else "Create a project"),
@@ -19710,19 +19724,15 @@ server <- function(input, output, session) {
       ),
       conditionalPanel("input.new_fastq_location_mode == 'one'", div(class = "new-project-path-control raw-fastq-path-control",
           textInput("new_fastq_dir", "Raw FASTQ parent folder", value = default_fastq_dir, placeholder = "Choose with Browse or paste a server path"),
-          tags$div(class = "setup-path-preview raw-fastq-path-preview", `data-path-source` = "new_fastq_dir", hidden = NA, tags$code()),
-          actionButton("browse_new_fastq_dir", "Browse server", class = "btn-default"),
-          tags$p(class = "muted", "The app searches this folder and all readable subfolders for FASTQ files. Source files remain in place and are never copied or modified.")
+          actionButton("browse_new_fastq_dir", "Browse server", class = "btn-default")
       )),
       conditionalPanel("input.new_fastq_location_mode == 'multiple'", div(class = "new-project-path-control raw-fastq-path-control",
           textInput("new_fastq_dir_add", "Add one raw FASTQ parent folder", value = "", placeholder = "Paste one server path, then click Add folder"),
-          tags$div(class = "setup-path-preview raw-fastq-path-preview", `data-path-source` = "new_fastq_dir_add", hidden = NA, tags$code()),
           div(class = "path-browser-actions",
               actionButton("browse_new_fastq_dirs", "Browse server", class = "btn-default"),
               actionButton("add_new_fastq_dir", "Add folder", class = "btn-primary")
           ),
-          uiOutput("new_fastq_folder_list_ui"),
-          tags$p(class = "muted", "Add each batch or delivery parent folder once. Every readable subfolder is searched recursively and all detected FASTQs are treated as one input pool. Absolute source paths are saved; files are not copied or modified.")
+          uiOutput("new_fastq_folder_list_ui")
       )),
       div(class = "new-project-path-control",
           textInput("new_design_matrix_path", "Design matrix folder", value = default_design_dir, placeholder = "Optional; folder containing or receiving design_matrix.txt"),
@@ -19764,8 +19774,7 @@ server <- function(input, output, session) {
             textInput("new_results_root", "Results root", value = "", placeholder = paste("Optional; defaults to", DEFAULT_RESULTS_ROOT)),
             tags$div(class = "setup-path-preview", `data-path-source` = "new_results_root", hidden = NA, tags$code()),
             actionButton("browse_new_results_root", "Browse server", class = "btn-default")
-        ),
-        checkboxInput("new_clear_existing_results", "Clear existing results if this project folder already exists", value = FALSE)
+        )
       ),
       actionButton("create_project_config", "Create project", class = "btn-primary"),
       div(class = "setup-status", role = "status", textOutput("create_project_status"))
@@ -20530,7 +20539,25 @@ server <- function(input, output, session) {
     }, error = function(e) div(class = "rna-import-error", role = "alert", conditionMessage(e)))
   })
 
-  observeEvent(input$create_project_config, {
+  pending_project_replacement <- reactiveVal(NULL)
+  show_project_name_conflict <- function(p, conflict) {
+    pending_project_replacement(if (isTRUE(conflict$can_replace)) p else NULL)
+    showModal(modalDialog(
+      title = "Project already exists",
+      tags$p(tags$strong(p$name), " is already in use. Choose a new name to keep the existing project."),
+      textInput("replacement_project_name", "New project name", value = paste0(p$name, "_2")),
+      if (isTRUE(conflict$can_replace)) tagList(
+        tags$p("Or delete the existing results and create this project again. Active jobs will be cancelled. This cannot be undone."),
+        tags$p("Results folder: ", tags$code(conflict$path))
+      ) else tags$p("This name belongs to a project in another location or to imported results. Choose a new name to keep those files safe."),
+      easyClose = FALSE,
+      footer = tagList(modalButton("Cancel"),
+        actionButton("rename_new_project", "Use new name", class = "btn-primary"),
+        if (isTRUE(conflict$can_replace)) actionButton("confirm_replace_project", "Delete existing results and create project", class = "btn-danger"))
+    ))
+  }
+
+  create_project_from_form <- function(confirmed_project = NULL) {
     if (!nzchar(trimws(input$new_project_name %||% ""))) {
       output$create_project_status <- renderText("ERROR: Enter a project name before creating the project.")
       return()
@@ -20540,6 +20567,16 @@ server <- function(input, output, session) {
       return()
     }
     p <- new_project_from_inputs(new_project_input_values())
+    conflict <- project_creation_conflict(p, discover_projects())
+    if (!is.null(conflict) && !(isTRUE(conflict$can_replace) && identical(confirmed_project, p))) {
+      show_project_name_conflict(p, conflict)
+      return(invisible(NULL))
+    }
+    # A confirmation applies only to the exact project shown in the dialog.
+    if (!is.null(confirmed_project) && !identical(confirmed_project, p)) {
+      output$create_project_status <- renderText("Project settings changed. Select Create project again to review them.")
+      return(invisible(NULL))
+    }
     msg <- tryCatch({
       if (isTRUE(p$external_results)) {
         p$data_dir <- validate_completed_results(p$data_dir, p$analysis_key)
@@ -20562,14 +20599,8 @@ server <- function(input, output, session) {
         if (is.null(count_result)) stop("Choose a count matrix before creating the project.")
         prepare_count_design(count_result)
       }
-      if (dir_has_contents(result_dir)) {
-        if (!isTRUE(input$new_clear_existing_results)) {
-          stop(
-            "A project results folder already exists at ", result_dir,
-            ". Check 'Clear existing results if this project folder already exists' to start fresh, ",
-            "or choose a different project name."
-          )
-        }
+      if (!is.null(conflict)) {
+        if (!identical(confirmed_project, p) || !isTRUE(conflict$can_replace)) stop("Confirm the existing project before replacing it.")
         cleanup <- cancel_active_project_jobs(p)
         if (startsWith(cleanup, "ERROR")) stop(cleanup)
         deleted <- delete_project_results(p)
@@ -20682,6 +20713,32 @@ server <- function(input, output, session) {
       }
     }, error = function(e) paste("ERROR:", conditionMessage(e)))
     output$create_project_status <- renderText(msg)
+  }
+
+  observeEvent(input$create_project_config, {
+    pending_project_replacement(NULL)
+    create_project_from_form()
+  })
+
+  observeEvent(input$rename_new_project, {
+    name <- trimws(input$replacement_project_name %||% "")
+    current <- clean_name(input$new_project_name %||% "", "project")
+    if (!nzchar(name) || identical(clean_name(name, "project"), current)) {
+      showNotification("Enter a different project name.", type = "error")
+      return()
+    }
+    pending_project_replacement(NULL)
+    updateTextInput(session, "new_project_name", value = name)
+    removeModal()
+    output$create_project_status <- renderText("New name selected. Select Create project to continue; the existing project is unchanged.")
+  })
+
+  observeEvent(input$confirm_replace_project, {
+    confirmed <- pending_project_replacement()
+    if (is.null(confirmed)) return()
+    pending_project_replacement(NULL)
+    removeModal()
+    create_project_from_form(confirmed_project = confirmed)
   })
 
   metadata_cols_from_input <- reactive({
