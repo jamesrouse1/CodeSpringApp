@@ -17575,62 +17575,66 @@ pipeline_welcome_ui <- function(analysis, actions = TRUE) {
   key <- analysis_key(analysis)
   stages <- switch(key,
     rna = c(
-      "Cutadapt & FastQC" = "Trim adapters and check read quality.",
-      "STAR" = "Align reads to the reference genome.",
-      "featureCounts" = "Count reads assigned to each gene.",
-      "DESeq2" = "Test which genes change expression between conditions.",
-      "GSEApy" = "Identify pathways enriched among those genes."),
+      "Prepare reads" = "Cutadapt trims adapters and FastQC reports read quality.",
+      "Align reads" = "STAR maps reads to the reference genome, including reads that span splice junctions.",
+      "Count reads per gene" = "featureCounts assigns aligned reads to genes to build a count matrix.",
+      "Compare conditions" = "DESeq2 estimates expression changes and tests which genes differ between groups.",
+      "Identify pathways" = "GSEApy tests whether genes in a pathway cluster near either end of the ranked gene list."),
     scrna = c(
-      "Cell Ranger" = "Build a gene-by-cell count matrix when starting from 10x FASTQs.",
-      "Seurat or Scanpy" = "Filter and normalize cells, cluster similar cells, and visualize them with UMAP.",
-      "Marker genes" = "Use expression patterns across clusters to assign cell types.",
-      "DESeq2" = "Compare conditions within a cell type using counts summed per biological sample.",
-      "fgsea" = "Test which pathways are enriched in a ranked gene list."),
+      "Count transcripts" = "When starting from 10x FASTQs, Cell Ranger counts RNA molecules for each gene in each cell.",
+      "Cluster cells" = "Seurat or Scanpy filters and normalizes the data, groups cells by expression, and displays them with UMAP.",
+      "Assign cell types" = "Compare marker expression across clusters to identify cell populations.",
+      "Compare conditions" = "Within each cell type, sum counts per biological sample and test expression changes with DESeq2.",
+      "Identify pathways" = "fgsea tests which pathways are enriched in the ranked genes for each comparison."),
     atac = c(
-      "Cutadapt & FastQC" = "Trim adapters and check read quality.",
-      "Bowtie2" = "Align fragments to the reference genome.",
-      "MACS2 & HOMER" = "Call peaks of accessible chromatin and annotate their genomic locations.",
-      "DiffBind & DESeq2" = "Test which regions change accessibility between conditions."),
+      "Prepare reads" = "Cutadapt trims adapters and FastQC reports read quality.",
+      "Align reads" = "Bowtie2 maps the sequenced fragments to the reference genome.",
+      "Find accessible regions" = "MACS2 calls peaks of accessible chromatin and HOMER annotates their genomic locations.",
+      "Compare accessibility" = "DiffBind and DESeq2 test which regions differ in accessibility between conditions."),
     cutrun = c(
-      "Cutadapt & FastQC" = "Trim adapters and check read quality.",
-      "Bowtie2" = "Align fragments to locate the chromatin signal.",
-      "SEACR" = "Call enriched regions. MACS2 is also available for peak calling.",
-      "DiffBind & DESeq2" = "Compare binding across conditions using counts in peaks."),
+      "Prepare reads" = "Cutadapt trims adapters and FastQC reports read quality.",
+      "Map fragments" = "Bowtie2 aligns fragments to the genome to locate the signal from the target protein or histone mark.",
+      "Call peaks" = "SEACR identifies regions enriched for the target. MACS2 is an optional peak caller.",
+      "Compare binding" = "DiffBind and DESeq2 use counts within peaks to test for differences between conditions."),
     chip = c(
-      "Cutadapt & FastQC" = "Trim adapters and check read quality.",
-      "Bowtie2" = "Align ChIP and input-control reads to the genome.",
-      "MACS2" = "Find regions enriched in ChIP relative to the matched input.",
-      "DiffBind & DESeq2" = "Test which peaks show differences in binding between conditions."),
+      "Prepare reads" = "Cutadapt trims adapters and FastQC reports read quality.",
+      "Align reads" = "Bowtie2 maps reads from the ChIP samples and their input controls to the genome.",
+      "Call peaks" = "MACS2 identifies regions enriched in each ChIP sample relative to its matched input.",
+      "Compare binding" = "DiffBind and DESeq2 test which peaks differ in binding between conditions."),
     fetchngs = c(
-      "nf-core/fetchngs" = "Run the retrieval workflow in Nextflow using public accessions.",
-      "ENA" = "Look up sequencing runs and collect their sample metadata.",
-      "SRA Toolkit" = "Retrieve reads as FASTQ files when downloads are enabled."),
+      "Enter accessions" = "Provide public sequencing accessions to nf-core/fetchngs, which runs in Nextflow.",
+      "Collect metadata" = "The workflow looks up sequencing runs and sample information in the European Nucleotide Archive (ENA).",
+      "Download reads" = "Choose FASTQ downloads to retrieve reads with the SRA Toolkit, or finish with metadata alone."),
     sarek = c(
-      "nf-core/sarek" = "Run the workflow in Nextflow using the sample sheet and selected analysis settings.",
-      "GATK HaplotypeCaller or Mutect2" = "Call germline variants with HaplotypeCaller or somatic variants with Mutect2.",
-      "Ensembl VEP" = "Predict the effects of variants when annotation is enabled."))
+      "Set up samples" = "Supply the sample sheet and study design to nf-core/sarek, which runs in Nextflow.",
+      "Call variants" = "Use GATK HaplotypeCaller for germline variants or Mutect2 for somatic variants in tumor samples.",
+      "Annotate variants" = "Enable Ensembl VEP to predict how variants may affect genes and transcripts."))
   description <- switch(key,
-    rna = "Measure gene expression and compare conditions. Start with sequencing reads or import a gene count matrix for downstream analysis.",
-    scrna = "Identify cell populations and compare how they respond across samples. Start with 10x reads, a count matrix, or a Seurat or AnnData object.",
+    rna = "Measure gene expression across samples and find genes and pathways that differ between conditions. Begin with raw reads or an existing gene count matrix.",
+    scrna = "Identify the cell types in a sample and compare their responses across conditions. Begin with 10x reads, a count matrix, or a Seurat or AnnData object.",
     atac = "Map open chromatin and find regions that become more or less accessible between conditions.",
-    cutrun = "Map where a protein or histone mark is enriched on chromatin. Follow the steps below or use nf-core/cutandrun for processing and peak calling.",
-    chip = "Map where a protein or histone mark is enriched relative to input DNA and compare enrichment between conditions.",
-    fetchngs = "Find the samples in a public sequencing study and retrieve their metadata, with the option to download the reads.",
-    sarek = "Identify DNA variants in whole-genome sequencing data and explore their predicted effects.")
+    cutrun = "Map a protein or histone mark on chromatin and compare binding across conditions. You can also use nf-core/cutandrun for read processing and peak calling.",
+    chip = "Find genomic regions enriched for a protein or histone mark relative to input DNA, then compare binding across conditions.",
+    fetchngs = "Explore samples from a public sequencing study and retrieve the metadata and reads for your analysis.",
+    sarek = "Identify germline or somatic variants in whole-genome sequencing data and explore their predicted effects.")
   contacts <- c("James Rouse" = "rouse@cshl.edu", "Aarushi Gajri" = "gajri@cshl.edu", "Rad Utama" = "utama@cshl.edu")
   tags$section(class = "pipeline-welcome",
-    h1(paste0("Welcome to BSR's CodeSpringApp ", analysis, " pipeline!")),
-    tags$p(class = "welcome-description", description),
-    tags$ol(class = "welcome-workflow", `aria-label` = paste(analysis, "workflow overview"),
-      lapply(names(stages), function(tool) tags$li(
-        span(class = "workflow-dot", `aria-hidden` = "true"),
-        div(class = "workflow-stage", tags$strong(tool), tags$p(stages[[tool]]))))),
-    if (actions) div(class = "welcome-actions",
-      tags$button(type = "button", class = "btn btn-primary", `data-project-action` = "start_new_project", "Create new project"),
-      tags$button(type = "button", class = "btn btn-default", `data-project-action` = "choose_existing_project", "Select existing project")),
+    tags$header(class = "welcome-hero",
+      div(class = "welcome-hero-copy",
+        h1(span(class = "welcome-brand", "Welcome to BSR's CodeSpringApp"), " ",
+          span(class = "welcome-title", paste(analysis, "pipeline"))),
+        tags$p(class = "welcome-description", description),
+        if (actions) div(class = "welcome-actions",
+          tags$button(type = "button", class = "btn btn-primary", `data-project-action` = "start_new_project", "Create new project"),
+          tags$button(type = "button", class = "btn btn-default", `data-project-action` = "choose_existing_project", "Select existing project")))),
+    div(class = "welcome-workflow-panel",
+      h2("Analysis workflow"),
+      tags$ol(class = "welcome-workflow", `aria-label` = paste(analysis, "workflow overview"),
+        lapply(names(stages), function(stage) tags$li(
+          tags$strong(stage), tags$p(stages[[stage]]))))),
     tags$footer(class = "welcome-contact",
-      tags$p("Questions? Contact the BSR team."),
-      tags$ul(lapply(names(contacts), function(name) tags$li(span(name),
+      h2("Questions? Contact the BSR team"),
+      tags$ul(lapply(names(contacts), function(name) tags$li(tags$span(name),
         tags$a(href = paste0("mailto:", contacts[[name]]), contacts[[name]]))))))
 }
 
@@ -19616,7 +19620,7 @@ server <- function(input, output, session) {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
     p <- filtered_projects()
     choices <- project_select_choices(p, input$analysis %||% "RNA-seq")
-    choices <- c("No project selected" = "", choices)
+    choices <- c("", choices)
     selected <- isolate(input$project_id) %||% ""
     if (!selected %in% unname(choices)) selected <- ""
     tagList(
@@ -19627,9 +19631,10 @@ server <- function(input, output, session) {
     selected <- input$project_id %||% ""
     project <- filtered_projects()[[selected]]
     is_new <- identical(selected, "__new__")
+    if (!is_new && is.null(project)) return(NULL)
     div(class = "project-selection-summary",
-      tags$small(if (is_new) "Project setup" else if (is.null(project)) "Workspace" else "Selected project"),
-      tags$strong(if (is_new) "New project" else if (is.null(project)) "No project selected" else project$label))
+      tags$small(if (is_new) "Project setup" else "Selected project"),
+      tags$strong(if (is_new) "New project" else project$label))
   })
   # Deep links still need a selected project while its controls are collapsed.
   outputOptions(output, "project_ui", suspendWhenHidden = FALSE)

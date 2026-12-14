@@ -8,8 +8,9 @@ for (label in e$ANALYSIS_CATALOG$label) {
   key <- e$analysis_key(label)
   has_projects <- !e$is_standalone_analysis(label)
   html <- as.character(e$pipeline_welcome_ui(label, actions = has_projects))
-  heading <- paste0("<h1>Welcome to BSR's CodeSpringApp ", htmltools::htmlEscape(label), " pipeline!</h1>")
-  stopifnot(grepl(heading, html, fixed = TRUE), grepl(expected_tools[[key]], html, fixed = TRUE),
+  heading <- paste(htmltools::htmlEscape(label), "pipeline</span>")
+  stopifnot(grepl("Welcome to BSR's CodeSpringApp", html, fixed = TRUE), grepl(heading, html, fixed = TRUE),
+    grepl(paste0("<p>[^<]*", expected_tools[[key]]), html),
     grepl("welcome-workflow", html), grepl("data-project-action", html) == has_projects)
   for (email in c("rouse@cshl.edu", "gajri@cshl.edu", "utama@cshl.edu")) {
     stopifnot(grepl(paste0('href="mailto:', email, '"'), html, fixed = TRUE))
@@ -24,11 +25,11 @@ body <- as.call(c(list(quote(`{`),setup), outputs))
 server <- eval(as.call(list(quote(`function`),formals(function(input,output,session) NULL),body)),e)
 testServer(server, {
  session$setInputs(analysis='RNA-seq',project_id='')
- stopifnot(grepl('No project selected',output$project_selected_summary$html),grepl('pipeline-welcome',output$pipeline_welcome$html))
+ stopifnot(is.null(output$project_selected_summary),grepl('pipeline-welcome',output$pipeline_welcome$html))
  session$setInputs(project_id='rna/demo')
  stopifnot(grepl('Selected project',output$project_selected_summary$html),is.null(output$pipeline_welcome))
  session$setInputs(analysis='ATAC-seq')
- stopifnot(grepl('No project selected',output$project_selected_summary$html))
+ stopifnot(is.null(output$project_selected_summary))
  session$setInputs(project_id='__new__')
  stopifnot(grepl('New project',output$project_selected_summary$html),is.null(output$pipeline_welcome))
 })

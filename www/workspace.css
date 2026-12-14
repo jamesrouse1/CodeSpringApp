@@ -451,22 +451,60 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   .setup-detail-section .setup-properties > div { grid-template-columns:1fr; gap:6px; }
 }
 
-.pipeline-welcome { padding:clamp(24px,4vw,56px); margin:12px 0 28px; border:1px solid #dce8e7; border-radius:20px; background:radial-gradient(ellipse at top right,#e5f5f1 0,transparent 60%),#fff; }
-.pipeline-welcome h1 { max-width: 28ch; margin: 0 0 16px; font-size: clamp(28px, 3.4vw, 44px); line-height: 1.12; letter-spacing: -.035em; color: #173c38; text-wrap: balance; }
-.welcome-description { max-width: 72ch; color: #48625e; font-size: 16px; line-height: 1.65; }
-.welcome-workflow { display: flex; padding: 0; margin: 28px 0; list-style: none; }
-.welcome-workflow li { flex: 1; min-width: 0; position: relative; padding-right: 16px; }
-.workflow-dot { position: relative; z-index: 1; display: block; width: 12px; height: 12px; margin-bottom: 12px; border: 2px solid #43877b; border-radius: 50%; background: #eff8f5; }
-.welcome-workflow li:not(:last-child)::after { content: ""; position: absolute; top: 5px; left: 8px; right: 0; height: 1px; background: #a9cec5; }
-.workflow-stage strong { color: #234a43; }
-.workflow-stage p { margin: 5px 0 0; line-height: 1.5; color: #48625e; }
-.welcome-actions { display:flex; flex-wrap:wrap; gap:12px; }
-.welcome-actions .btn { padding:12px 18px; border-radius:9px; }
-.welcome-contact { margin-top: 24px; padding-top: 16px; border-top: 1px solid #d4e4df; }
-.welcome-contact p { font-weight: 600; color: #234a43; }
-.welcome-contact ul { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 0; list-style: none; }
-.welcome-contact li { display: grid; gap: 2px; }
-.welcome-contact a { color: #166455; text-decoration: underline; }
+.pipeline-welcome {
+  container-type: inline-size;
+  margin: 4px 0 24px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #cfdddd;
+  border-radius: 14px;
+}
+.welcome-hero {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(24px, 4vw, 50px);
+  background: linear-gradient(115deg, #eff7f4 20%, #e2efea 75%, #c6e3dd);
+  border-bottom: 1px solid #cbded8;
+}
+/* The contour motif echoes the app masthead and stays clear of the copy. */
+.welcome-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 48%;
+  z-index: -1;
+  background: repeating-radial-gradient(ellipse at 145% 135%, transparent 0 17px, #6fae9e 18px, transparent 19px 26px);
+  mask-image: linear-gradient(100deg, transparent 10%, #0009);
+  pointer-events: none;
+}
+.pipeline-welcome h1 { margin: 0; color: #123e38; }
+.welcome-brand { display: block; color: #395e58; font-size: 15px; font-weight: 550; letter-spacing: .015em; }
+.welcome-title { display: block; margin-top: 8px; font-size: clamp(32px, 5cqi, 58px); line-height: 1.08; font-weight: 650; letter-spacing: -.045em; }
+.welcome-description { max-width: min(61ch, 75%); margin: 16px 0 0; color: #36524f; font-size: 16px; line-height: 1.6; text-wrap: pretty; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.welcome-actions .btn { min-height: 42px; padding: 10px 17px; }
+.welcome-workflow-panel { padding: clamp(24px, 3.5vw, 42px); }
+.pipeline-welcome h2 { margin: 0; color: #153b38; font-size: 21px; font-weight: 630; letter-spacing: -.025em; }
+.welcome-workflow { display: flex; padding: 0; margin: 24px 0 0; list-style: none; }
+.welcome-workflow li { flex: 1; position: relative; min-width: 0; padding: 22px 16px 0 0; }
+.welcome-workflow li:last-child { padding-right: 0; }
+.welcome-workflow li::before { content: ""; position: absolute; top: 0; left: 0; width: 10px; height: 10px; background: #187769; border: 2px solid white; box-shadow: 0 0 0 1px #94bfb5; border-radius: 50%; box-sizing: border-box; }
+.welcome-workflow li:not(:last-child)::after { content: ""; position: absolute; top: 4px; left: 12px; right: 3px; height: 1px; background: #c4dbd5; }
+.welcome-workflow strong { color: #1c403b; font-size: 15px; line-height: 1.3; }
+.welcome-workflow p { margin: 6px 0 0; color: #48605f; font-size: 14px; line-height: 1.55; }
+.welcome-contact { padding: 20px clamp(24px, 3.5vw, 42px); border-top: 1px solid #dce6e2; background: #f6f9f8; }
+.welcome-contact h2 { font-size: 15px; letter-spacing: 0; }
+.welcome-contact ul { display: flex; flex-wrap: wrap; gap: 14px 38px; margin: 12px 0 0; padding: 0; list-style: none; }
+.welcome-contact li { display: grid; gap: 2px; color: #2a4744; font-size: 13px; }
+.welcome-contact a { color: #0c695c; text-decoration: underline; text-underline-offset: 3px; }
+@container (max-width: 740px) {
+  .welcome-description { max-width: 100%; }
+  .welcome-hero::after { opacity: .38; }
+  .welcome-workflow { display: grid; gap: 0; }
+  .welcome-workflow li { padding: 0 0 16px 24px; }
+  .welcome-workflow li:last-child { padding-bottom: 0; }
+  .welcome-workflow li::before { top: 6px; }
+  .welcome-workflow li:not(:last-child)::after { top: 19px; left: 4px; right: auto; bottom: -2px; width: 1px; height: auto; }
+}
 .project-gallery-header { margin-bottom:22px; }
 .project-gallery-header p { color:#647571; margin-bottom:16px; }
 .project-gallery-header label { font-size:12px; color:#526b66; }
@@ -483,11 +521,4 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 .gallery-open { display:flex; justify-content:space-between; border-top:1px solid #e1ece8; padding-top:12px; margin-top:auto; font-size:12px; color:#176958; }
 @media (max-width:600px) {
   .project-gallery { grid-template-columns:1fr; }
-}
-@media (max-width: 960px) {
-  .welcome-workflow { flex-direction: column; }
-  .welcome-workflow li { display: grid; grid-template-columns: 12px 1fr; gap: 12px; padding: 0 0 16px; }
-  .workflow-dot { margin: 4px 0 0; }
-  .welcome-workflow li:not(:last-child)::after { top: 10px; left: 5px; bottom: -5px; width: 1px; height: auto; }
-  .welcome-workflow li:last-child { padding-bottom: 0; }
 }
