@@ -3,6 +3,10 @@ methods_references <- list(
     text = "Andrews S. FastQC: A quality control tool for high throughput sequence data [software]. Babraham Bioinformatics.",
     url = "https://www.bioinformatics.babraham.ac.uk/projects/fastqc/"
   ),
+  fastqscreen = c(
+    text = "Wingett SW, Andrews S. FastQ Screen: A tool for multi-genome mapping and quality control. F1000Res. 2018;7:1338.",
+    url = "https://doi.org/10.12688/f1000research.15931.2"
+  ),
   cutadapt = c(
     text = "Martin M. Cutadapt removes adapter sequences from high-throughput sequencing reads. EMBnet.journal. 2011;17(1):10–12.",
     url = "https://doi.org/10.14806/ej.17.1.200"
@@ -32,7 +36,7 @@ methods_references <- list(
     url = "https://doi.org/10.1073/pnas.0506580102"
   ),
   msigdb = c(
-    text = "Liberzon A et al. The Molecular Signatures Database (MSigDB) hallmark gene set collection. Cell Syst. 2015;1:417–425.",
+    text = "Liberzon A et al. The Molecular Signatures Database Hallmark Gene Set Collection. Cell Syst. 2015;1:417–425.",
     url = "https://doi.org/10.1016/j.cels.2015.12.004"
   ),
   enrichr = c(
@@ -84,8 +88,8 @@ methods_references <- list(
     url = "https://doi.org/10.1038/s41587-020-0439-x"
   ),
   cutandrun = c(
-    text = "nf-core. nf-core/cutandrun [software]. Zenodo.",
-    url = "https://doi.org/10.5281/zenodo.5653535"
+    text = "Hodgetts TL et al. nf-core/cutandrun: A Nextflow pipeline for the analysis of CUT&RUN, CUT&Tag and TIP-seq datasets. J Open Source Softw. 2026;11:9672.",
+    url = "https://doi.org/10.21105/joss.09672"
   ),
   nextflow = c(
     text = "Di Tommaso P et al. Nextflow enables reproducible computational workflows. Nat Biotechnol. 2017;35:316–319.",
@@ -103,6 +107,18 @@ methods_references <- list(
     text = "Wolf FA, Angerer P, Theis FJ. SCANPY: large-scale single-cell gene expression data analysis. Genome Biol. 2018;19:15.",
     url = "https://doi.org/10.1186/s13059-017-1382-0"
   ),
+  seurat_anchors = c(
+    text = "Stuart T et al. Comprehensive Integration of Single-Cell Data. Cell. 2019;177:1888–1902.e21.",
+    url = "https://doi.org/10.1016/j.cell.2019.05.031"
+  ),
+  louvain = c(
+    text = "Blondel VD et al. Fast unfolding of communities in large networks. J Stat Mech. 2008;2008:P10008.",
+    url = "https://doi.org/10.1088/1742-5468/2008/10/P10008"
+  ),
+  leiden = c(
+    text = "Traag VA, Waltman L, van Eck NJ. From Louvain to Leiden: guaranteeing well-connected communities. Sci Rep. 2019;9:5233.",
+    url = "https://doi.org/10.1038/s41598-019-41695-z"
+  ),
   sct = c(
     text = "Hafemeister C, Satija R. Normalization and variance stabilization of single-cell RNA-seq data using regularized negative binomial regression. Genome Biol. 2019;20:296.",
     url = "https://doi.org/10.1186/s13059-019-1874-1"
@@ -112,7 +128,7 @@ methods_references <- list(
     url = "https://doi.org/10.1038/s41592-019-0619-0"
   ),
   scdblfinder = c(
-    text = "Germain PL et al. Doublet identification in single-cell sequencing data using scDblFinder. F1000Res. 2021;10:979.",
+    text = "Germain PL et al. Doublet identification in single-cell sequencing data using scDblFinder. Version 2. F1000Res. 2022;10:979.",
     url = "https://doi.org/10.12688/f1000research.73600.2"
   ),
   scrublet = c(

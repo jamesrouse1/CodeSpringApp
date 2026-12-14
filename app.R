@@ -9506,19 +9506,42 @@ peak_annotation_results_ui <- function() {
   )
 }
 
-cutrun_files_by_category <- function(project, category = "all") {
-  category <- category %||% "all"
-  files <- switch(category,
-    qc = unlist(lapply(file.path(project$data_dir, c("fastqc", "fastqc_cutadapt")), function(path) if (dir.exists(path)) list.files(path, pattern = "\\.(html|zip)$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE) else character(0)), use.names = FALSE),
-    alignment = result_file_choices(project, "bowtie2", "\\.(bam|bai|txt|jpg|jpeg|png|pdf)$"),
-    signal = result_file_choices(project, "bowtie2", "\\.(bw|bedgraph)$"),
-    peaks = result_file_choices(project, c("seacr", "cutrun_dedup_sensitivity", "macs2", "peak_overlap", "cutrun_peak_qc", "peak_annotation"), "\\.(bed|narrowPeak|broadPeak|xls|txt|tsv)$"),
-    differential = result_file_choices(project, "cutrun_diffbind", "\\.(bed|txt|tsv|csv|png|pdf|rds)$"),
-    result_file_choices(project, c("fastqc", "fastqc_cutadapt", "bowtie2", "seacr", "cutrun_dedup_sensitivity", "macs2", "peak_overlap", "cutrun_peak_qc", "cutrun_diffbind", "peak_annotation"), "\\.(html|zip|bam|bai|bw|bedgraph|bed|narrowPeak|broadPeak|xls|txt|tsv|csv|png|jpg|jpeg|pdf|rds)$")
-  )
-  files <- unname(files)
-  files <- sort(unique(files[file.exists(files)]))
-  stats::setNames(files, relative_result_labels(project, files))
+chromatin_tool_files <- function(project) {
+  folders <- c("fastqc", "fastqc_cutadapt", "cutadapt", "bowtie2", "macs2", "peak_annotation", "diffbind")
+  if (is_cutrun_project(project)) folders <- c(folders, "seacr", "cutrun_diffbind", "cutrun_dedup_sensitivity",
+    "peak_overlap", "cutrun_peak_qc", "cutrun_summaries")
+  root <- normalizePath(project$data_dir, winslash = "/", mustWork = FALSE)
+  if (!dir.exists(root)) return(list())
+  roots <- file.path(root, folders)
+  nfcore <- NULL
+  if (is_nfcore_cutrun_project(project)) {
+    nfcore <- cutrun_nfcore_results_paths(project)
+    roots <- c(roots, nfcore$raw_fastqc, dirname(nfcore$trimmed_fastqc), nfcore$alignment,
+      nfcore$bedgraph, nfcore$bigwig, nfcore$called_peaks, nfcore$multiqc)
+  }
+  files <- sort(list.files(roots[dir.exists(roots)], recursive = TRUE, full.names = TRUE))
+  relative <- substring(files, nchar(root) + 2L)
+  folder <- sub("/.*", "", relative)
+  tools <- atac_file_tool_label(folder, files)
+  if (!is.null(nfcore)) {
+    inside <- function(dir) startsWith(files, paste0(dir, "/"))
+    tools[inside(dirname(nfcore$trimmed_fastqc))] <- "Trim Galore"
+    tools[inside(nfcore$raw_fastqc) | inside(nfcore$trimmed_fastqc)] <- "FastQC"
+    tools[inside(nfcore$alignment)] <- "Bowtie2"
+    tools[inside(nfcore$bedgraph) | inside(nfcore$bigwig)] <- "Signal tracks"
+    tools[inside(nfcore$multiqc)] <- "MultiQC"
+    peaks <- inside(nfcore$called_peaks)
+    tools[peaks] <- "Peak calling"
+    tools[peaks & grepl("macs[23]|\\.(narrowPeak|broadPeak)$|_summits\\.bed$", relative, ignore.case = TRUE)] <- "MACS2"
+    tools[peaks & grepl("seacr|stringent|relaxed", relative, ignore.case = TRUE)] <- "SEACR"
+  }
+  split(stats::setNames(files, relative), tools)
+}
+
+chromatin_file_tool_choices <- function(tools) {
+  order <- c("FastQC", "FastQ Screen", "Cutadapt", "Bowtie2", "MACS2", "SEACR", "DiffBind", "Peak annotation")
+  tools <- sort(unique(as.character(tools)))
+  c(intersect(order, tools), setdiff(tools, order))
 }
 
 result_file_sample <- function(project, path, samples = NULL) {
@@ -9675,14 +9698,20 @@ atac_files_by_category <- function(project, category = "all") {
   stats::setNames(files, relative_result_labels(project, files))
 }
 
-atac_file_tool_label <- function(folder) {
+atac_file_tool_label <- function(folder, paths = NULL) {
   labels <- c(
     fastqc = "FastQC",
-    fastqc_cutadapt = "FastQC (trimmed)",
+    fastqc_cutadapt = "FastQC",
     cutadapt = "Cutadapt",
     bowtie2 = "Bowtie2",
     macs2 = "MACS2",
     diffbind = "DiffBind",
+    cutrun_diffbind = "DiffBind",
+    seacr = "SEACR",
+    cutrun_dedup_sensitivity = "Deduplication sensitivity",
+    peak_overlap = "Peak overlap",
+    cutrun_peak_qc = "Peak QC",
+    cutrun_summaries = "CUT&RUN summaries",
     peak_annotation = "Peak annotation",
     manifest = "Manifest",
     log = "Logs",
@@ -9690,8 +9719,11 @@ atac_file_tool_label <- function(folder) {
     shiny = "App files",
     project = "Project-level"
   )
-  folder <- trimws(as.character(folder %||% "project"))
+  folder <- trimws(as.character(folder))
   label <- unname(labels[folder])
+  if (!is.null(paths)) {
+    label[folder %in% c("fastqc", "fastqc_cutadapt") & grepl("_screen\\.", basename(paths), ignore.case = TRUE)] <- "FastQ Screen"
+  }
   ifelse(is.na(label) | !nzchar(label), gsub("_", " ", folder, fixed = TRUE), label)
 }
 
@@ -9719,7 +9751,7 @@ atac_result_file_catalog <- function(project) {
     if (nzchar(sample)) sample else "Project-level"
   }, character(1))
   catalog <- data.frame(
-    Tool = atac_file_tool_label(folder),
+    Tool = atac_file_tool_label(folder, absolute),
     Sample = sample_labels,
     File = basename(absolute),
     Size = vapply(info$size, human_byte_count, character(1)),
@@ -9922,7 +9954,7 @@ chip_results_explorer_ui <- function() {
           tabPanel("Volcano", br(), uiOutput("atac_diffbind_volcano_ui"))
         ))
       )),
-      tabPanel("Files", br(), uiOutput("atac_file_ui"), uiOutput("atac_file_view"))
+      tabPanel("Files", br(), uiOutput("chromatin_file_tool_ui"), uiOutput("atac_file_ui"), uiOutput("atac_file_view"))
     ))
   ))
 }
@@ -10279,7 +10311,7 @@ cutrun_results_explorer_ui <- function() {
             sidebarLayout(
               sidebarPanel(
                 width = 3,
-                selectInput("cutrun_file_category", "Category", choices = c("QC reports" = "qc", "Alignment" = "alignment", "Signal tracks" = "signal", "Peaks" = "peaks", "Differential binding" = "differential", "All files" = "all"), selected = "qc", selectize = FALSE),
+                uiOutput("chromatin_file_tool_ui"),
                 uiOutput("cutrun_file_sample_ui"),
                 uiOutput("cutrun_file_ui"),
                 tags$hr(),
@@ -27109,26 +27141,24 @@ server <- function(input, output, session) {
     atac_result_file_catalog(p)
   })
   output$atac_file_tool_ui <- renderUI({
-    tools <- sort(unique(as.character(atac_result_files()$Tool)))
-    tools <- tools[nzchar(tools)]
-    selected <- selected_choice(input$atac_file_tool, c("all", tools), "all")
-    selectInput("atac_file_tool", "Tool", choices = c("All tools" = "all", stats::setNames(tools, tools)), selected = selected, selectize = FALSE)
+    tools <- chromatin_file_tool_choices(atac_result_files()$Tool)
+    if (!length(tools)) return(tags$p("No result files are available yet."))
+    selectInput("atac_file_tool", "Tool", choices = tools, selected = selected_choice(isolate(input$atac_file_tool), tools), selectize = FALSE)
   })
   atac_files_for_tool <- reactive({
     files <- atac_result_files()
-    tool <- as.character(input$atac_file_tool %||% "all")
-    if (!identical(tool, "all")) files <- files[files$Tool == tool, , drop = FALSE]
-    files
+    tool <- selected_choice(input$atac_file_tool, chromatin_file_tool_choices(files$Tool))
+    files[files$Tool %in% tool, , drop = FALSE]
   })
   output$atac_file_sample_ui <- renderUI({
     samples <- sort(unique(as.character(atac_files_for_tool()$Sample)))
     samples <- samples[nzchar(samples)]
-    selected <- selected_choice(input$atac_file_sample, c("all", samples), "all")
+    selected <- selected_choice(isolate(input$atac_file_sample), c("all", samples), "all")
     selectInput("atac_file_sample", "Sample", choices = c("All samples / project-level" = "all", stats::setNames(samples, samples)), selected = selected, selectize = FALSE)
   })
   atac_files_filtered <- reactive({
     files <- atac_files_for_tool()
-    sample <- as.character(input$atac_file_sample %||% "all")
+    sample <- selected_choice(input$atac_file_sample, c("all", files$Sample), "all")
     if (!identical(sample, "all")) files <- files[files$Sample == sample, , drop = FALSE]
     files
   })
@@ -27256,26 +27286,38 @@ server <- function(input, output, session) {
     progress_refresh(Sys.time())
     showNotification(paste("Deleted", basename(path)), type = "message")
   }, ignoreInit = TRUE)
-  output$atac_file_ui <- renderUI({
+  chromatin_files_by_tool <- reactive({
     progress_refresh()
     p <- current_project()
-    categories <- c("All files" = "all", "QC reports" = "qc", "Alignment" = "alignment", "Signal tracks" = "signal", "Peaks" = "peaks", "Differential results" = "differential")
-    category <- selected_choice(input$atac_file_category, categories, "all")
-    choices <- atac_files_by_category(p, category)
-    assay <- if (is_chip_project(p)) "ChIP-seq" else "ATAC-seq"
-    tagList(
-      selectInput("atac_file_category", "File category", choices = categories, selected = category, selectize = FALSE),
-      if (!length(choices)) div(class = "empty-box", paste("No", assay, "files found in this category yet.")) else
-        selectInput("atac_file", paste(assay, "result file"), choices = choices, selected = selected_choice(input$atac_file, choices, choices[[1]]), selectize = FALSE)
-    )
+    req(is_chip_project(p) || is_cutrun_project(p))
+    chromatin_tool_files(p)
+  })
+  output$chromatin_file_tool_ui <- renderUI({
+    tools <- chromatin_file_tool_choices(names(chromatin_files_by_tool()))
+    if (!length(tools)) return(tags$p("No result files are available yet."))
+    selectInput("chromatin_file_tool", "Tool", choices = tools, selected = selected_choice(isolate(input$chromatin_file_tool), tools), selectize = FALSE)
+  })
+  chromatin_files_for_tool <- reactive({
+    grouped <- chromatin_files_by_tool()
+    tool <- selected_choice(input$chromatin_file_tool, chromatin_file_tool_choices(names(grouped)))
+    if (!length(tool)) return(character())
+    grouped[[tool]]
+  })
+  output$atac_file_ui <- renderUI({
+    choices <- chromatin_files_for_tool()
+    if (!length(choices)) return(NULL)
+    selectInput("atac_file", "Result file", choices = choices, selected = selected_choice(isolate(input$atac_file), choices), selectize = FALSE)
+  })
+  chip_files_preview <- reactive({
+    validated_project_result_path(current_project(), selected_choice(input$atac_file, chromatin_files_for_tool()))
   })
   output$atac_file_view <- renderUI({
-    path <- validated_project_result_path(current_project(), input$atac_file)
+    path <- chip_files_preview()
     if (!nzchar(path)) return(div(class = "empty-box", "Choose a result file from the current project."))
     if (tolower(tools::file_ext(path)) %in% c("txt", "tsv", "csv", "bed", "bedgraph", "bdg", "xls", "narrowpeak", "broadpeak")) table_output("atac_selected_table") else image_or_file_ui(path, "850px")
   })
   output$atac_selected_table <- render_csl_table({
-    path <- validated_project_result_path(current_project(), input$atac_file)
+    path <- chip_files_preview()
     validate(need(nzchar(path), "Choose a result file from the current project."))
     safe_read_result_table(path, 10000)
   }, page_length = 50)
@@ -28064,33 +28106,35 @@ server <- function(input, output, session) {
   output$cutrun_diffbind_heatmap_ui <- renderUI({
     image_or_file_ui(file.path(selected_cutrun_diffbind_dir(), "differential_peak_heatmap.png"), "760px")
   })
-  output$cutrun_file_ui <- renderUI({
-    req(identical(input$web_main_tabs %||% "", "Results Explorer"))
-    progress_refresh()
+  cutrun_files_for_sample <- reactive({
     p <- current_project()
-    choices <- cutrun_files_by_category(p, input$cutrun_file_category %||% "qc")
+    choices <- chromatin_files_for_tool()
     sample_choices <- cutrun_file_sample_choices(p, choices)
     selected_sample <- selected_choice(input$cutrun_file_sample, sample_choices, "__all__")
-    choices <- filter_result_files_by_sample(p, choices, selected_sample)
-    if (!length(choices)) return(div(class = "empty-box", "No files are available for this sample in the selected category."))
-    paths <- unname(choices)
-    selectInput("cutrun_file", "Result file", choices = choices, selected = selected_choice(input$cutrun_file, paths, paths[[1]]), selectize = FALSE)
+    filter_result_files_by_sample(p, choices, selected_sample)
+  })
+  cutrun_files_preview <- reactive({
+    validated_project_result_path(current_project(), selected_choice(input$cutrun_file, cutrun_files_for_sample()))
+  })
+  output$cutrun_file_ui <- renderUI({
+    choices <- cutrun_files_for_sample()
+    if (!length(choices)) return(NULL)
+    selectInput("cutrun_file", "Result file", choices = choices, selected = selected_choice(isolate(input$cutrun_file), choices), selectize = FALSE)
   })
   output$cutrun_file_sample_ui <- renderUI({
     req(identical(input$web_main_tabs %||% "", "Results Explorer"))
-    progress_refresh()
-    choices <- cutrun_files_by_category(current_project(), input$cutrun_file_category %||% "qc")
+    choices <- chromatin_files_for_tool()
     sample_choices <- cutrun_file_sample_choices(current_project(), choices)
     selectInput(
       "cutrun_file_sample",
       "Sample",
       choices = sample_choices,
-      selected = selected_choice(input$cutrun_file_sample, sample_choices, "__all__"),
+      selected = selected_choice(isolate(input$cutrun_file_sample), sample_choices, "__all__"),
       selectize = FALSE
     )
   })
   output$cutrun_file_metadata_ui <- renderUI({
-    path <- validated_project_result_path(current_project(), input$cutrun_file)
+    path <- cutrun_files_preview()
     if (!nzchar(path)) return(NULL)
     info <- file.info(path)
     div(class = "cutrun-file-meta",
@@ -28101,7 +28145,7 @@ server <- function(input, output, session) {
     )
   })
   output$cutrun_file_view <- renderUI({
-    path <- validated_project_result_path(current_project(), input$cutrun_file)
+    path <- cutrun_files_preview()
     if (!nzchar(path)) return(div(class = "empty-box", "Choose a result file from the current project."))
     ext <- tolower(tools::file_ext(path))
     if (ext %in% c("txt", "tsv", "csv", "bed", "bedgraph", "narrowpeak", "broadpeak", "xls")) {
@@ -28113,7 +28157,7 @@ server <- function(input, output, session) {
     }
   })
   output$cutrun_selected_table <- render_csl_table({
-    path <- validated_project_result_path(current_project(), input$cutrun_file)
+    path <- cutrun_files_preview()
     validate(need(nzchar(path), "Choose a result file from the current project."))
     safe_read_result_table(path, 5000)
   }, page_length = 50)
@@ -28466,14 +28510,15 @@ server <- function(input, output, session) {
     if (!isTRUE(existing_project_selected())) return(project_required_ui("Choose a project to generate methods text."))
     draft <- methods_draft()
     if (!length(draft$sections)) return(div(class = "empty-box workspace-empty",
-      tags$p("Complete an analysis step to generate computational methods.")))
+      tags$p(if (isTRUE(current_project()$external_results)) "The imported results contain no completed run records for a methods draft."
+        else "Complete an analysis step to generate computational methods.")))
     tags$section(class = "methods-draft",
       tags$h3(id = "methods_draft_heading", "Computational methods"),
       div(class = "methods-actions",
         tags$button(type = "button", id = "copy_methods_draft", class = "btn btn-primary", "Copy methods"),
         downloadButton("download_methods_draft", "Download TXT"),
         tags$span(id = "methods_copy_feedback", role = "status")),
-      tags$p(class = "muted", "Review the recorded settings and add study-specific details before submission."),
+      tags$p(class = "muted", "Before publication, verify software versions and the reference release. Add the study design, biological replicates per group, and library preparation and sequencing details from your study records."),
       tags$article(class = "methods-paper",
         lapply(names(draft$sections), function(section) {
           tags$section(tags$h4(section), tags$p(draft$sections[[section]]))
