@@ -431,3 +431,22 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 }
 #gsea_geneset .checkbox { margin: 0; }
 #gsea_geneset .checkbox label { display: block; overflow-wrap: anywhere; }
+
+.project-choice-actions { display:grid; gap:8px; margin:4px 0 16px; }
+.project-choice-actions .btn { width:100%; white-space:normal; text-align:left; padding:10px 12px; }
+.project-selection-summary { display:grid; gap:4px; padding:12px 0; overflow-wrap:anywhere; }
+.project-selection-summary small { color:var(--cs-muted); }
+.project-selection-summary strong { font-size:15px; }
+.setup-detail-sections { display:grid; gap:18px; margin-top:24px; }
+.setup-detail-section { background:#fff; border:1px solid var(--cs-rule); border-radius:10px; padding:20px 24px; min-width:0; }
+.setup-detail-section h3 { margin:0 0 14px; font-size:17px; }
+.setup-detail-section .setup-properties > div:first-child { border-top:0; }
+.setup-detail-section .setup-properties > div { grid-template-columns:minmax(110px, 18%) minmax(0,1fr); padding:12px 0; }
+.setup-detail-section .setup-locations dd { background:#f7f9fa; padding:8px 10px; border-radius:5px; line-height:1.6; }
+.setup-technical-details { margin-top:12px; color:var(--cs-muted); }
+.setup-technical-details summary { cursor:pointer; font-size:13px; }
+.setup-technical-details[open] summary { margin-bottom:10px; }
+@media (max-width:640px) {
+  .setup-detail-section { padding:16px; }
+  .setup-detail-section .setup-properties > div { grid-template-columns:1fr; gap:6px; }
+}

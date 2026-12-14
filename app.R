@@ -17838,7 +17838,11 @@ ui <- fluidPage(
         div(class = "project-controls-heading", icon("folder-open"), "Project controls"),
         div(class = "workspace-project-fields",
           selectInput("analysis", "Analysis type", choices = analysis_choices(), selected = read_last_analysis(), selectize = FALSE),
-          conditionalPanel("input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'", uiOutput("project_ui"))),
+          conditionalPanel("input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
+            div(class = "project-choice-actions",
+              actionButton("choose_existing_project", "Select existing project", class = "btn-default"),
+              actionButton("start_new_project", "Create new project", class = "btn-primary")),
+            uiOutput("project_ui"))),
         conditionalPanel(
           "input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
           tags$p(class = "muted small-note", "Saved projects are private to the Unix account running this app."),
@@ -19532,10 +19536,47 @@ server <- function(input, output, session) {
     if (is.null(selected) || !selected %in% unname(choices)) {
       selected <- if (remembered %in% unname(choices)) remembered else if (last %in% unname(choices)) last else "__new__"
     }
-    selectInput("project_id", "Project Name", choices = choices, selected = selected, selectize = FALSE)
+    tagList(
+      div(style = "display:none", selectInput("project_id", "Project", choices = choices, selected = selected, selectize = FALSE)),
+      div(class = "project-selection-summary",
+        tags$small(if (identical(selected, "__new__")) "Project setup" else "Selected project"),
+        tags$strong(if (identical(selected, "__new__")) "New project" else names(choices)[match(selected, unname(choices))])))
   })
   # Deep links still need a selected project while its controls are collapsed.
   outputOptions(output, "project_ui", suspendWhenHidden = FALSE)
+
+  observeEvent(input$start_new_project, {
+    updateSelectInput(session, "project_id", selected = "__new__")
+    updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$choose_existing_project, {
+    choices <- project_select_choices(filtered_projects(), input$analysis %||% "RNA-seq")
+    choices <- choices[unname(choices) != "__new__"]
+    if (!length(choices)) {
+      showModal(modalDialog(title = "No saved projects yet",
+        tags$p("Create a new project to get started with this pipeline."),
+        footer = modalButton("Close")))
+      return()
+    }
+    selected <- selected_choice(input$project_id, unname(choices), unname(choices)[[1]])
+    showModal(modalDialog(title = "Select existing project",
+      selectizeInput("existing_project_choice", "Project", choices = choices, selected = selected,
+        options = list(placeholder = "Search projects")),
+      footer = tagList(modalButton("Cancel"), actionButton("open_existing_project", "Open project", class = "btn-primary"))))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$open_existing_project, {
+    selected <- input$existing_project_choice %||% ""
+    choices <- project_select_choices(filtered_projects(), input$analysis %||% "RNA-seq")
+    if (identical(selected, "__new__") || !selected %in% unname(choices)) {
+      showNotification("That project is no longer available. Select another project.", type = "warning")
+      return()
+    }
+    updateSelectInput(session, "project_id", selected = selected)
+    updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
+    removeModal()
+  }, ignoreInit = TRUE)
 
   output$new_project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
@@ -20253,14 +20294,23 @@ server <- function(input, output, session) {
       tags$dl(class = "setup-facts",
         fact("Analysis", p$analysis), fact("Species", genome_species(p)),
         fact("Input", input_label)),
-      h3("Reference"),
-      tags$dl(class = "setup-properties",
-        fact("Genome", project_reference_label(p)), fact("Reference key", genome_reference_key(p))),
-      h3("Project locations"),
-      tags$dl(class = "setup-properties setup-locations",
-        fact("Results root", p$results_root), fact("Data folder", p$data_dir),
-        fact("FASTQ folders", project_fastq_dirs(p)), fact("Design matrix", p$design_matrix_path),
-        fact("Project configuration", p$source_config))
+      div(class = "setup-detail-sections",
+        tags$section(class = "setup-detail-section",
+          h3("Reference"),
+          tags$dl(class = "setup-properties",
+            fact("Genome", project_reference_label(p))),
+          tags$details(class = "setup-technical-details",
+            tags$summary("Reference identifier"),
+            tags$dl(class = "setup-properties", fact("Reference key", genome_reference_key(p))))),
+        tags$section(class = "setup-detail-section",
+          h3("Project locations"),
+          tags$dl(class = "setup-properties setup-locations",
+            fact("Results", p$data_dir), fact("FASTQ folders", project_fastq_dirs(p)),
+            fact("Design matrix", p$design_matrix_path)),
+          tags$details(class = "setup-technical-details",
+            tags$summary("Additional locations"),
+            tags$dl(class = "setup-properties setup-locations",
+              fact("Results root", p$results_root), fact("Project configuration", p$source_config)))))
     )
   })
 

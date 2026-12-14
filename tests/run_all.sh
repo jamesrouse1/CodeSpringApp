@@ -39,3 +39,5 @@ echo "All CodeSpringApp tests passed."
 
 (cd "$repo_root" && Rscript --vanilla tests/test_action_progress.R)
 (cd "$repo_root" && node tests/test_loading_feedback.js)
+
+(cd "$repo_root" && Rscript --vanilla tests/test_project_controls.R)
