@@ -44,17 +44,14 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   column-gap: clamp(16px, 2vw, 30px);
   padding: 18px var(--cs-margin);
 }
-.brand-mark, .masthead-partner {
-  position: relative;
-  height: var(--masthead-logo-size);
-}
 .brand-mark {
   grid-area: logo;
-  width: calc(1.22 * var(--masthead-logo-size));
-  overflow: hidden;
-  mix-blend-mode: lighten;
+  display: block;
+  width: clamp(190px, 21vw, 304px);
+  max-width: 100%;
+  height: auto;
 }
-.brand-mark .product-logo, .masthead-partner .bsr-logo {
+.masthead-partner .bsr-logo {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -62,11 +59,11 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   max-width: none;
   transform: translate(-50%, -50%);
 }
-/* The square source images contain generous margins around the artwork. */
-.brand-mark .product-logo { width: 143%; }
 .masthead-partner {
   grid-area: bsr;
+  position: relative;
   width: calc(1.52 * var(--masthead-logo-size));
+  height: var(--masthead-logo-size);
   isolation: isolate;
 }
 .masthead-partner::before {
@@ -383,10 +380,11 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 @media (max-width: 600px) {
   .masthead-inner {
     --masthead-logo-size: clamp(72px, 16vw, 92px);
-    grid-template: "logo title bsr" auto "credits credits bsr" auto / auto minmax(0, 1fr) auto;
+    grid-template: "logo bsr" auto "title bsr" auto "credits bsr" auto / minmax(0, 1fr) auto;
     gap: 8px 12px;
     padding: 15px var(--cs-margin);
   }
+  .brand-mark { width: 220px; }
   .masthead-title { align-self: center; }
   .brand-resource { font-size: 9px; line-height: 1.4; letter-spacing: .06em; }
   .masthead-title h1 { font-size: clamp(21px, 5.4vw, 30px); }
@@ -400,7 +398,6 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 }
 @media (max-width: 420px) {
   .masthead-inner { column-gap: 8px; padding-inline: 10px; }
-  .brand-mark { width: 70px; }
   .masthead-partner { width: 80px; }
 }
 

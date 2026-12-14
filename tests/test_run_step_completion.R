@@ -38,13 +38,23 @@ write.table(records, e$JOBS_PATH, sep = "\t", row.names = FALSE)
 e$queue_available <- TRUE; e$queue <- "502|RUNNING|00:30|test"; e$acct <- "501|COMPLETED|01:20|start|end|test"
 e$Sys.which <- function(cmd) if (cmd == "squeue" && !e$queue_available) "" else cmd
 e$system2 <- function(cmd, ...) if (cmd == "squeue") e$queue else e$acct
+e$clock <- Sys.time()
+e$Sys.time <- function() e$clock
 states <- function() unname(e$job_history(project, force_refresh = TRUE)$slurm_state)
 stopifnot(identical(states(), c("COMPLETED", "RUNNING")))
-# A poll while job 502 remains in the queue must preserve job 501's completion.
-stopifnot(identical(states(), c("COMPLETED", "RUNNING")))
+# An empty duration in a later poll must retain the original clock anchor.
+captured <- as.numeric(e$clock)
+e$clock <- e$clock + 20
+e$queue <- "502|RUNNING||test"
+refresh <- e$job_history(project, force_refresh = TRUE)
+stopifnot(identical(refresh$slurm_state, c("COMPLETED", "RUNNING")),
+  identical(refresh$elapsed, c("01:20", "00:30")), all(refresh$elapsed_captured == captured))
 # If squeue is unavailable, sacct can resolve a previously running job directly.
 e$queue_available <- FALSE; e$acct <- "502|COMPLETED|01:21|start|end|test"
-stopifnot(identical(states(), rep("COMPLETED", 2)))
+final <- e$job_history(project, force_refresh = TRUE)
+stopifnot(identical(final$slurm_state, rep("COMPLETED", 2)),
+  identical(final$elapsed, c("01:20", "01:21")),
+  identical(final$elapsed_captured, c(captured, as.numeric(e$clock))))
 # An empty queue response while another job is pending also retains old results.
 records <- rbind(records, data.frame(project = "demo", step = "Cutadapt", output = "job_id: 503"))
 write.table(records, e$JOBS_PATH, sep = "\t", row.names = FALSE)

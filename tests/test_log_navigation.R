@@ -5,7 +5,8 @@ helpers <- c("%||%", "first_scalar_string", "selected_choice", "pretty_tool_name
   "canonical_log_tool", "log_label_from_path", "log_scope_from_job", "parse_log_filename",
   "log_entries", "filter_log_entries", "log_file_choices", "view_logs_button",
   "read_log_excerpt", "file_size_for", "status_class", "sample_progress_status_ui",
-  "sample_progress_matrix_ui", "sample_progress_detail_table", "status_pill", "status_css_key", "status_label", "sample_progress_step_table", "sample_progress_step_ui")
+  "sample_progress_matrix_ui", "sample_progress_detail_table", "status_pill", "status_css_key", "status_label", "sample_progress_step_table", "sample_progress_step_ui",
+  "sample_elapsed_html", "elapsed_to_seconds", "format_elapsed_seconds")
 definitions <- parse("app.R")
 for (expr in definitions) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) && is.symbol(expr[[2]]) &&
@@ -121,6 +122,26 @@ step_table <- app$sample_progress_step_table(progress, "featureCounts")
 stopifnot(grepl('data-csl-log-sample="treated_1"', step_html, fixed = TRUE),
   grepl('data-csl-log-job="103"', step_table$Status[step_table$Sample == "treated_1"], fixed = TRUE),
   grepl('data-csl-log-step="FastQC"', as.character(app$status_pill("Completed", "FastQC")), fixed = TRUE))
+
+# The elapsed value belongs to the scheduler snapshot, even if a user opens a
+# panel later. Only running and completing jobs advance between snapshots.
+timed <- progress[rep(1L, 5L), , drop = FALSE]
+timed$sample <- letters[1:5]
+timed$slurm_state <- c("RUNNING", "COMPLETING", "PENDING", "SUSPENDED", "COMPLETED")
+timed$status <- timed$display_status <- c("Running", "Running", "Waiting", "Waiting", "Completed")
+timed$time_running <- c("04:11", "1-00:00:01", "00:00", "01:22", "23:59:59")
+timed$elapsed_captured <- as.numeric(Sys.time()) - 7
+timed$elapsed_captured <- as.integer(timed$elapsed_captured)
+for (view in list(app$sample_progress_step_table(timed, "featureCounts"), app$sample_progress_detail_table(timed))) {
+  clock <- view[["Time running"]]
+  stopifnot(identical(unname(grepl('class="elapsed-live"', clock, fixed = TRUE)), c(TRUE, TRUE, FALSE, FALSE, FALSE)),
+    grepl('data-base="251"', clock[[1L]], fixed = TRUE),
+    grepl('data-base="86401"', clock[[2L]], fixed = TRUE),
+    all(grepl(sprintf('data-captured="%d"', timed$elapsed_captured[1L]), clock[1:2], fixed = TRUE)),
+    identical(clock[5L], "23:59:59"))
+}
+timed_html <- as.character(app$sample_progress_step_ui(timed, "featureCounts"))
+stopifnot(length(regmatches(timed_html, gregexpr('<span class="elapsed-live"', timed_html, fixed = TRUE))[[1L]]) == 2L)
 testServer(server, {
   session$setInputs(web_main_tabs = "Logs")
   session$setInputs(view_submission_logs = list(step = "featureCounts", jobId = "103", sample = "treated_1"))

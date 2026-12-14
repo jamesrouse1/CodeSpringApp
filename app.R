@@ -62,9 +62,9 @@ smart_numeric_render_js <- function(kind = "numeric", pvalue = FALSE, digits = 3
            return parseFloat(match[1]) * Math.pow(1024, powers[unit]);
          }
          if (kind === 'duration') {
-           var duration = text.match(/^(?:([0-9]+)-)?([0-9]+):([0-9]{2}):([0-9]{2})$/);
+           var duration = text.match(/^(?:([0-9]+)-)?(?:([0-9]+):)?([0-9]+):([0-9]{2})$/);
            if (!duration) return null;
-           return (parseInt(duration[1] || '0', 10) * 86400) + (parseInt(duration[2], 10) * 3600) + (parseInt(duration[3], 10) * 60) + parseInt(duration[4], 10);
+           return (parseInt(duration[1] || '0', 10) * 86400) + (parseInt(duration[2] || '0', 10) * 3600) + (parseInt(duration[3], 10) * 60) + parseInt(duration[4], 10);
          }
          var number = parseFloat(text.replace(/,/g, '').replace(/%%$/, ''));
          return isFinite(number) ? number : null;
@@ -87,7 +87,7 @@ smart_table_column_defs <- function(df, default_width = "118px") {
   pvalue_cols <- pvalue_columns(df)
   for (index in seq_len(NCOL(df))) {
     column <- df[[index]]
-    kind <- numeric_sort_kind(column)
+    kind <- if (identical(names(df)[[index]], "Time running")) "duration" else numeric_sort_kind(column)
     pvalue <- names(df)[[index]] %in% pvalue_cols
     if (is.character(column) && nzchar(kind)) {
       defs[[length(defs) + 1L]] <- list(targets = index - 1L, type = "num", render = smart_numeric_render_js(kind, pvalue))
@@ -185,9 +185,16 @@ render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y 
       )
       df <- normalize_csl_table_data(df)
       if (!NROW(df)) return(data.frame())
-      df <- format_pvalues_for_display(df)
-      utils::head(df, 50)
-    }, striped = TRUE, bordered = TRUE, spacing = "s")
+      df <- utils::head(format_pvalues_for_display(df), 50)
+      if (is.numeric(escape)) {
+        for (i in seq_len(NCOL(df))[escape]) {
+          if (is.character(df[[i]])) df[[i]] <- htmltools::htmlEscape(df[[i]])
+        }
+      }
+      df
+    }, striped = TRUE, bordered = TRUE, spacing = "s",
+       sanitize.text.function = if (is.numeric(escape)) identity else NULL,
+       sanitize.colnames.function = htmltools::htmlEscape)
   }
 }
 
@@ -1518,10 +1525,8 @@ replace_fetchngs_run_accession_input <- function(input_path, value, run_dir) {
   backup_path
 }
 
-LOGO_CSL_PATH <- file.path(SCRIPTS_DIR, "Logo_CSL.png")
 LOGO_PATH <- file.path(SCRIPTS_DIR, "Logo.png")
 FLOWCHART_PATH <- file.path(SCRIPTS_DIR, "flowchart.png")
-if (file.exists(LOGO_CSL_PATH)) addResourcePath("csl_logo", dirname(LOGO_CSL_PATH))
 if (file.exists(LOGO_PATH)) addResourcePath("codespring_logo", dirname(LOGO_PATH))
 if (file.exists(FLOWCHART_PATH)) addResourcePath("codespring_flowchart", dirname(FLOWCHART_PATH))
 
@@ -4555,6 +4560,7 @@ job_history <- function(project, force_refresh = FALSE) {
   jobs$job_id <- vapply(as.character(jobs$output), extract_job_id, character(1))
   jobs$slurm_state <- ifelse(nzchar(jobs$job_id), "Submitted", "No job id")
   jobs$elapsed <- ""
+  jobs$elapsed_captured <- NA_real_
   jobs$start_time <- ""
   jobs$end_time <- ""
   jobs$slurm_job_name <- ""
@@ -4565,8 +4571,8 @@ job_history <- function(project, force_refresh = FALSE) {
     previous_hit <- match(jobs$job_id, previous$job_id)
     restore <- !is.na(previous_hit) & nzchar(jobs$job_id)
     jobs$slurm_state[restore] <- as.character(previous$slurm_state[previous_hit[restore]])
-    for (column in intersect(c("elapsed", "start_time", "end_time"), names(previous))) {
-      jobs[[column]][restore] <- as.character(previous[[column]][previous_hit[restore]])
+    for (column in intersect(c("elapsed", "elapsed_captured", "start_time", "end_time"), names(previous))) {
+      jobs[[column]][restore] <- previous[[column]][previous_hit[restore]]
     }
   }
   refreshable_states <- c("Submitted", "Finished or not in queue", active_slurm_states())
@@ -4595,7 +4601,9 @@ job_history <- function(project, force_refresh = FALSE) {
       name_map <- setNames(vapply(parts, function(x) if (length(x) >= 4) x[4] else "", character(1)), ids_seen)
       matched <- jobs$job_id %in% names(state_map)
       jobs$slurm_state[matched] <- unname(state_map[jobs$job_id[matched]])
-      jobs$elapsed[matched] <- unname(elapsed_map[jobs$job_id[matched]])
+      timed <- jobs$job_id %in% names(elapsed_map)[nzchar(elapsed_map)]
+      jobs$elapsed[timed] <- unname(elapsed_map[jobs$job_id[timed]])
+      jobs$elapsed_captured[timed] <- as.numeric(Sys.time())
       jobs$slurm_job_name[matched] <- unname(name_map[jobs$job_id[matched]])
       jobs$slurm_state[jobs$job_id %in% sacct_ids] <- "Finished or not in queue"
     } else {
@@ -4617,7 +4625,9 @@ job_history <- function(project, force_refresh = FALSE) {
         sac_name <- setNames(vapply(root_rows, function(x) x[6], character(1)), sac_ids)
         matched <- jobs$job_id %in% intersect(sac_ids, sacct_ids)
         jobs$slurm_state[matched] <- unname(sac_state[jobs$job_id[matched]])
-        jobs$elapsed[matched] <- ifelse(nzchar(jobs$elapsed[matched]), jobs$elapsed[matched], unname(sac_elapsed[jobs$job_id[matched]]))
+        timed <- matched & jobs$job_id %in% names(sac_elapsed)[nzchar(sac_elapsed)]
+        jobs$elapsed[timed] <- unname(sac_elapsed[jobs$job_id[timed]])
+        jobs$elapsed_captured[timed] <- as.numeric(Sys.time())
         jobs$start_time[matched] <- unname(sac_start[jobs$job_id[matched]])
         jobs$end_time[matched] <- unname(sac_end[jobs$job_id[matched]])
         missing_name <- matched & !nzchar(jobs$slurm_job_name)
@@ -4645,7 +4655,7 @@ job_history <- function(project, force_refresh = FALSE) {
   jobs$slurm_state[grepl("^CANCELLED", jobs$slurm_state, ignore.case = TRUE)] <- "CANCELLED"
   jobs$slurm_state[grepl("^COMPLETED", jobs$slurm_state, ignore.case = TRUE)] <- "COMPLETED"
   jobs$slurm_state[app_cancelled] <- "CANCELLED"
-  keep <- intersect(c("time", "step", "sample", "job_id", "slurm_state", "elapsed", "start_time", "end_time", "input_mode", "target", "stdout", "stderr", "submit_log"), names(jobs))
+  keep <- intersect(c("time", "step", "sample", "job_id", "slurm_state", "elapsed", "elapsed_captured", "start_time", "end_time", "input_mode", "target", "stdout", "stderr", "submit_log"), names(jobs))
   result <- jobs[, keep, drop = FALSE]
   assign(cache_key, list(checked = Sys.time(), file_signature = file_signature, value = result), envir = JOB_HISTORY_CACHE)
   result
@@ -4661,7 +4671,7 @@ job_history_display <- function(project) {
     if ("submit_log" %in% names(jobs) && nzchar(row[["submit_log"]] %||% "")) labels <- c(labels, "submission")
     if (length(labels)) paste(labels, collapse = " / ") else ""
   })
-  drop <- intersect(c("stdout", "stderr", "submit_log"), names(jobs))
+  drop <- intersect(c("stdout", "stderr", "submit_log", "elapsed_captured"), names(jobs))
   jobs[, setdiff(names(jobs), drop), drop = FALSE]
 }
 
@@ -5369,31 +5379,21 @@ recent_submission <- function(time, max_age_seconds = 300, now = Sys.time()) {
   is.finite(age) & age >= 0 & age <= max_age_seconds
 }
 
-escape_job_table <- function(df) {
-  if (!NROW(df)) return(df)
-  out <- df
-  for (nm in names(out)) {
-    if (is.character(out[[nm]])) out[[nm]] <- htmltools::htmlEscape(out[[nm]])
+sample_elapsed_html <- function(progress_df) {
+  if (is.null(progress_df$time_running)) return(rep("-", NROW(progress_df)))
+  elapsed <- trimws(as.character(progress_df$time_running))
+  elapsed[is.na(elapsed) | !nzchar(elapsed)] <- "-"
+  out <- htmltools::htmlEscape(elapsed)
+  captured <- progress_df$elapsed_captured
+  running <- toupper(progress_df$slurm_state) %in% c("RUNNING", "COMPLETING")
+  live <- which(running & is.finite(captured) & grepl("^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]{2}$", elapsed))
+  if (length(live)) {
+    base <- vapply(elapsed[live], elapsed_to_seconds, integer(1))
+    out[live] <- sprintf(
+      '<span class="elapsed-live" data-base="%d" data-captured="%.0f">%s</span>',
+      base, floor(captured[live]), vapply(base, format_elapsed_seconds, character(1))
+    )
   }
-  out
-}
-
-prepare_job_table_for_display <- function(jobs) {
-  if (!NROW(jobs)) return(jobs)
-  out <- escape_job_table(jobs)
-  if (!all(c("elapsed", "slurm_state") %in% names(jobs))) return(out)
-  active <- as.character(jobs$slurm_state) %in% active_slurm_states()
-  if (!any(active)) return(out)
-  captured <- as.integer(Sys.time())
-  elapsed <- as.character(jobs$elapsed)
-  elapsed[!nzchar(elapsed)] <- "00:00:00"
-  base <- vapply(elapsed, elapsed_to_seconds, integer(1))
-  out$elapsed[active] <- sprintf(
-    '<span class="elapsed-live" data-base="%s" data-captured="%s">%s</span>',
-    base[active],
-    captured,
-    vapply(base[active], format_elapsed_seconds, character(1))
-  )
   out
 }
 
@@ -10492,6 +10492,7 @@ scrna_alignment_sample_progress <- function(project, jobs = NULL, previous_cache
       display_status = status,
       slurm_state = state,
       time_running = elapsed,
+      elapsed_captured = latest$elapsed_captured[1] %||% NA_real_,
       output_bytes = output_bytes,
       target = output_dir,
       note = note,
@@ -10646,6 +10647,7 @@ sample_progress <- function(project, active_states = active_job_state_map(projec
         display_status = display_status,
         slurm_state = slurm_state,
         time_running = elapsed,
+        elapsed_captured = latest_hit$elapsed_captured[1] %||% NA_real_,
         output_bytes = size,
         target = target,
         note = note,
@@ -10738,14 +10740,13 @@ sample_progress_matrix_ui <- function(progress_df, detail_output = "sample_progr
 
 sample_progress_detail_table <- function(progress_df) {
   if (!NROW(progress_df)) return(data.frame())
-  time_running <- if ("time_running" %in% names(progress_df)) as.character(progress_df$time_running) else rep("", NROW(progress_df))
   out <- data.frame(
     Sample = progress_df$sample,
     Step = progress_df$step,
     Status = vapply(seq_len(NROW(progress_df)), function(i) {
       as.character(sample_progress_status_ui(progress_df[i, , drop = FALSE]))
     }, character(1)),
-    `Time running` = ifelse(nzchar(time_running), time_running, "-"),
+    `Time running` = sample_elapsed_html(progress_df),
     check.names = FALSE,
     stringsAsFactors = FALSE
   )
@@ -11010,11 +11011,10 @@ sample_progress_step_table <- function(progress_df, step) {
   hit <- progress_df[progress_df$step == step, , drop = FALSE]
   if (!NROW(hit)) return(NULL)
   hit <- hit[order(hit$sample), , drop = FALSE]
-  time_running <- if ("time_running" %in% names(hit)) as.character(hit$time_running) else rep("", NROW(hit))
   out <- data.frame(
     Sample = hit$sample,
     Status = vapply(seq_len(NROW(hit)), function(i) as.character(sample_progress_status_ui(hit[i, , drop = FALSE])), character(1)),
-    `Time running` = ifelse(nzchar(time_running), time_running, "-"),
+    `Time running` = sample_elapsed_html(hit),
     check.names = FALSE,
     stringsAsFactors = FALSE
   )
@@ -11059,6 +11059,7 @@ sample_progress_step_ui <- function(progress_df, step) {
           value <- as.character(row_values[[j]])
           if (identical(nm, "Sample")) return(tags$td(class = "sample-name", value))
           if (identical(nm, "Status")) return(tags$td(sample_progress_status_ui(hit[i, , drop = FALSE], title)))
+          if (identical(nm, "Time running")) return(tags$td(HTML(value)))
           tags$td(value)
         }))
       }))
@@ -11088,6 +11089,7 @@ optimistic_step_progress <- function(project, step, input_mode = "", samples = N
       display_status = "Waiting",
       slurm_state = "Submitted",
       time_running = "-",
+      elapsed_captured = NA_real_,
       output_bytes = 0,
       target = target,
       note = "Submitted; waiting for scheduler status refresh.",
@@ -17903,9 +17905,8 @@ ui <- fluidPage(
   ),
   tags$header(class = "workspace-masthead",
     div(class = "masthead-inner",
-      if (file.exists(LOGO_CSL_PATH)) div(class = "brand-mark",
-        tags$img(class = "product-logo", width = 1024, height = 1024,
-          src = file.path("csl_logo", basename(LOGO_CSL_PATH)), alt = "CodeSpringLab")),
+      tags$img(class = "brand-mark", width = 1386, height = 242,
+        src = "cshllogo_standard_RGB_KO.png", alt = "Cold Spring Harbor Laboratory"),
       div(class = "masthead-title",
         div(class = "brand-resource", "Bioinformatics Shared Resource"),
         h1("CodeSpring", span("App"))),
@@ -18349,13 +18350,17 @@ server <- function(input, output, session) {
   carry_forward_job_elapsed <- function(jobs, previous_jobs) {
     if (!NROW(jobs) || !NROW(previous_jobs) || !"job_id" %in% names(jobs) || !"job_id" %in% names(previous_jobs)) return(jobs)
     if (!"elapsed" %in% names(jobs) || !"elapsed" %in% names(previous_jobs)) return(jobs)
-    previous <- previous_jobs[nzchar(previous_jobs$job_id) & nzchar(previous_jobs$elapsed), c("job_id", "elapsed"), drop = FALSE]
+    timing_cols <- intersect(c("job_id", "elapsed", "elapsed_captured"), names(previous_jobs))
+    previous <- previous_jobs[nzchar(previous_jobs$job_id) & nzchar(previous_jobs$elapsed), timing_cols, drop = FALSE]
     if (!NROW(previous)) return(jobs)
     previous <- previous[!duplicated(previous$job_id, fromLast = TRUE), , drop = FALSE]
     hit <- match(jobs$job_id, previous$job_id)
     elapsed <- as.character(jobs$elapsed)
     fill <- !is.na(hit) & !nzchar(elapsed)
     jobs$elapsed[fill] <- previous$elapsed[hit[fill]]
+    if ("elapsed_captured" %in% names(previous) && "elapsed_captured" %in% names(jobs)) {
+      jobs$elapsed_captured[fill] <- previous$elapsed_captured[hit[fill]]
+    }
     jobs
   }
 
@@ -22448,7 +22453,7 @@ server <- function(input, output, session) {
   for (id in c("sample_progress_detail_table", "rna_overview_sample_progress_detail", "atac_overview_sample_progress_detail")) {
     output[[id]] <- render_csl_table({
       sample_progress_detail_table(sample_progress_state())
-    }, page_length = 20, scroll_y = "520px", escape = -3L, selection = "none")
+    }, page_length = 20, scroll_y = "520px", escape = -c(3L, 4L), selection = "none")
   }
 
   output$run_pipeline_stepper <- renderUI({
@@ -23943,7 +23948,7 @@ server <- function(input, output, session) {
       })
       output[[tool_progress_output_id(this_step)]] <- render_csl_table({
         sample_progress_step_table(sample_progress_state(), this_step)
-      }, page_length = 20, scroll_y = "360px", escape = -2L, selection = "none")
+      }, page_length = 20, scroll_y = "360px", escape = -c(2L, 3L), selection = "none")
     })
   }
 
