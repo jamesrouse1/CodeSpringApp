@@ -7765,7 +7765,12 @@ status_css_key <- function(status) {
   )
 }
 
-status_pill <- function(status) {
+status_pill <- function(status, step = NULL) {
+  if (!is.null(step)) return(tags$button(type = "button",
+    class = paste("status-pill status-log-button", status_css_key(status)),
+    `data-csl-log-step` = canonical_log_tool(step),
+    `aria-label` = paste("Open", step, "logs:", status_label(status)),
+    title = paste("Open", step, "logs"), status_label(status)))
   cls <- status_css_key(status)
   tags$span(class = paste("status-pill", cls), status_label(status))
 }
@@ -7777,7 +7782,7 @@ status_cards <- function(df) {
     div(class = "status-card",
         div(class = "status-card-top",
             tags$strong(df$step[i]),
-            status_pill(df$status[i])
+            status_pill(df$status[i], df$step[i])
         ),
         div(class = "status-path", df$path[i]),
         if ("input" %in% names(df) && nzchar(df$input[i])) div(class = "status-path", paste("Last input:", df$input[i])) else NULL
@@ -10949,7 +10954,7 @@ sample_progress_step_table <- function(progress_df, step) {
   time_running <- if ("time_running" %in% names(hit)) as.character(hit$time_running) else rep("", NROW(hit))
   out <- data.frame(
     Sample = hit$sample,
-    Status = hit$display_status,
+    Status = vapply(seq_len(NROW(hit)), function(i) as.character(sample_progress_status_ui(hit[i, , drop = FALSE])), character(1)),
     `Time running` = ifelse(nzchar(time_running), time_running, "-"),
     check.names = FALSE,
     stringsAsFactors = FALSE
@@ -10994,7 +10999,7 @@ sample_progress_step_ui <- function(progress_df, step) {
           nm <- names(row_values)[j]
           value <- as.character(row_values[[j]])
           if (identical(nm, "Sample")) return(tags$td(class = "sample-name", value))
-          if (identical(nm, "Status")) return(tags$td(tags$span(class = status_class(hit$status[i]), title = title, value)))
+          if (identical(nm, "Status")) return(tags$td(sample_progress_status_ui(hit[i, , drop = FALSE], title)))
           tags$td(value)
         }))
       }))
@@ -15760,7 +15765,7 @@ tool_panel <- function(step, status, description, controls, button_id, button_la
     tags$summary(
       div(class = "tool-summary",
           div(tags$strong(step), tags$span(description)),
-          div(class = "tool-right", status_pill(st),
+          div(class = "tool-right", status_pill(st, status_step),
               tags$small(class = "tool-input-mode", hidden = if (!nzchar(mode)) "hidden" else NULL, mode))
       )
     ),
@@ -23667,7 +23672,7 @@ server <- function(input, output, session) {
       })
       output[[tool_progress_output_id(this_step)]] <- render_csl_table({
         sample_progress_step_table(sample_progress_state(), this_step)
-      }, page_length = 20, scroll_y = "360px")
+      }, page_length = 20, scroll_y = "360px", escape = -2L, selection = "none")
     })
   }
 
@@ -28087,10 +28092,32 @@ server <- function(input, output, session) {
     if (identical(step, filter$step) || !step %in% c("All", project_log_entries()$tool)) return()
     filter$step <- step
     filter$job_id <- ""
-    filter$sample <- ""
     filter$status <- ""
     log_filter(filter)
   }, ignoreNULL = TRUE)
+
+  log_sample_choices <- reactive({
+    entries <- project_log_entries()
+    samples <- sort(unique(c(entries$scope, active_log_filter()$sample)))
+    samples <- samples[!is.na(samples) & nzchar(samples)]
+    stats::setNames(samples, ifelse(samples == "project", "Project-wide", samples))
+  })
+
+  observeEvent(input$log_sample_filter, {
+    filter <- active_log_filter()
+    sample <- input$log_sample_filter
+    if (identical(sample, filter$sample) || !sample %in% c("", unname(log_sample_choices()))) return()
+    filter$sample <- sample
+    filter$job_id <- ""
+    filter$status <- ""
+    log_filter(filter)
+  }, ignoreNULL = TRUE)
+
+  output$log_sample_ui <- renderUI({
+    selectInput("log_sample_filter", "Sample / comparison",
+      choices = c("All samples / comparisons" = "", log_sample_choices()),
+      selected = active_log_filter()$sample, selectize = FALSE, width = "100%")
+  })
 
   observeEvent(input$clear_log_job, {
     filter <- active_log_filter()
@@ -28103,7 +28130,7 @@ server <- function(input, output, session) {
   output$log_file_ui <- renderUI({
     if (!isTRUE(existing_project_selected())) return(project_required_ui("Choose a project in Setup to see its logs."))
     div(class = "project-log-panel",
-      div(class = "log-filter-bar", uiOutput("log_step_ui"), uiOutput("log_picker_ui")),
+      div(class = "log-filter-bar", uiOutput("log_step_ui"), uiOutput("log_sample_ui"), uiOutput("log_picker_ui")),
       uiOutput("log_job_scope_ui"),
       div(class = "log-search-tools",
         textInput("log_find", "Find in log", placeholder = "Filter by word or phrase", width = "100%"),

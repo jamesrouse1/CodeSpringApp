@@ -5,7 +5,7 @@ helpers <- c("%||%", "first_scalar_string", "selected_choice", "pretty_tool_name
   "canonical_log_tool", "log_label_from_path", "log_scope_from_job", "parse_log_filename",
   "log_entries", "filter_log_entries", "log_file_choices", "view_logs_button",
   "read_log_excerpt", "file_size_for", "status_class", "sample_progress_status_ui",
-  "sample_progress_matrix_ui", "sample_progress_detail_table")
+  "sample_progress_matrix_ui", "sample_progress_detail_table", "status_pill", "status_css_key", "status_label", "sample_progress_step_table", "sample_progress_step_ui")
 definitions <- parse("app.R")
 for (expr in definitions) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) && is.symbol(expr[[2]]) &&
@@ -113,6 +113,26 @@ testServer(server, {
   stopifnot(identical(unname(filtered_log_choices()), legacy))
   session$setInputs(view_submission_logs = list(step = "featureCounts", jobId = "103", sample = "control_1"))
   stopifnot(length(filtered_log_choices()) == 0L)
+})
+app$SAMPLE_PROGRESS_NICE_LIMIT <- 20L
+progress$slurm_state <- ""
+step_html <- as.character(app$sample_progress_step_ui(progress, "featureCounts"))
+step_table <- app$sample_progress_step_table(progress, "featureCounts")
+stopifnot(grepl('data-csl-log-sample="treated_1"', step_html, fixed = TRUE),
+  grepl('data-csl-log-job="103"', step_table$Status[step_table$Sample == "treated_1"], fixed = TRUE),
+  grepl('data-csl-log-step="FastQC"', as.character(app$status_pill("Completed", "FastQC")), fixed = TRUE))
+testServer(server, {
+  session$setInputs(web_main_tabs = "Logs")
+  session$setInputs(view_submission_logs = list(step = "featureCounts", jobId = "103", sample = "treated_1"))
+  stopifnot(grepl('selected>treated_1', output$log_sample_ui$html, fixed = TRUE))
+  session$setInputs(log_sample_filter = "treated_10")
+  stopifnot(identical(active_log_filter()$job_id, ""), identical(unname(filtered_log_choices()), legacy))
+  session$setInputs(log_tool_filter = "FastQC")
+  stopifnot(identical(active_log_filter()$sample, "treated_10"), length(filtered_log_choices()) == 0L)
+  session$setInputs(log_sample_filter = "")
+  stopifnot(identical(unname(filtered_log_choices()), fastqc))
+  session$setInputs(test_project = "other")
+  stopifnot(identical(active_log_filter()$sample, ""), length(filtered_log_choices()) == 0L)
 })
 unlink(workspace, recursive = TRUE)
 cat("Scoped project log navigation passed.\n")

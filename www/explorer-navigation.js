@@ -45,7 +45,7 @@
         panel.classList.remove(panel.dataset.statusClass);
         panel.classList.add(status.className);
         panel.dataset.statusClass = status.className;
-        pill.className = "status-pill " + status.className;
+        pill.className = "status-pill status-log-button " + status.className;
         pill.textContent = status.label;
         mode.textContent = status.mode;
         mode.hidden = !status.mode;
@@ -67,8 +67,10 @@
       $(tab).tab("show");
       tab.focus();
     });
-    $(document).on("click", "button[data-csl-log-step]", function () {
+    $(document).on("click", "button[data-csl-log-step]", function (event) {
       if (!window.Shiny) return;
+      event.preventDefault();
+      event.stopPropagation();
       Shiny.setInputValue("view_submission_logs", {
         step: this.dataset.cslLogStep,
         jobId: this.dataset.cslLogJob || "",

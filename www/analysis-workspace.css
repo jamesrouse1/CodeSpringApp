@@ -372,7 +372,7 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 }
 .web-main .tool-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .web-main .project-log-panel { max-width: 100%; }
-.web-main .log-filter-bar { display: grid; grid-template-columns: minmax(125px, 185px) minmax(0, 1fr); gap: 10px 14px; }
+.web-main .log-filter-bar { display: grid; grid-template-columns: minmax(125px, 185px) minmax(150px, 220px) minmax(0, 1fr); gap: 10px 14px; }
 .web-main .log-filter-bar > div { min-width: 0; }
 .web-main .log-search-tools { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; }
 .web-main .log-search-tools .form-group { flex: 1 1 220px; margin-bottom: 0; max-width: 440px; }
@@ -603,3 +603,7 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .scenic-stage-label, .scenic-stage-state { display: block; }
 .scenic-stage-state { font-size: 11px; font-weight: 400; }
 .scenic-run-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; }
+
+.status-log-button { font-family:inherit; cursor:pointer; }
+.status-log-button:hover { text-decoration:underline; }
+.status-log-button:focus-visible { outline:2px solid #376695; outline-offset:2px; }
