@@ -42,28 +42,49 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   grid-template: "logo title bsr" auto "logo credits bsr" auto / auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: clamp(16px, 2vw, 30px);
-  padding: 16px var(--cs-margin);
+  padding: 18px var(--cs-margin);
+}
+.brand-mark, .masthead-partner {
+  position: relative;
+  height: var(--masthead-logo-size);
 }
 .brand-mark {
   grid-area: logo;
-  background: #0b1221;
+  width: calc(1.22 * var(--masthead-logo-size));
+  overflow: hidden;
+  mix-blend-mode: lighten;
 }
-.brand-mark, .bsr-logo {
-  display: block;
-  width: var(--masthead-logo-size);
+.brand-mark .product-logo, .masthead-partner .bsr-logo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   height: auto;
-  aspect-ratio: 1;
-  border: 1px solid rgb(174 209 214 / 32%);
-  border-radius: 12px;
+  max-width: none;
+  transform: translate(-50%, -50%);
 }
-.brand-mark .product-logo {
-  display: block;
-  width: 100%;
-  height: auto;
-  object-fit: contain;
-  border-radius: inherit;
+/* The square source images contain generous margins around the artwork. */
+.brand-mark .product-logo { width: 143%; }
+.masthead-partner {
+  grid-area: bsr;
+  width: calc(1.52 * var(--masthead-logo-size));
+  isolation: isolate;
 }
-.bsr-logo { grid-area: bsr; object-fit: contain; background: white; }
+.masthead-partner::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-block: -50px;
+  left: -16px;
+  width: max(50vw, 100%);
+  border-left: 3px solid #8bd0c5;
+  background: #f6faf9;
+  transform: skewX(-7deg);
+}
+.masthead-partner .bsr-logo {
+  width: 116%;
+  clip-path: inset(23% 7% 25%);
+  mix-blend-mode: multiply;
+}
 .masthead-title { grid-area: title; align-self: end; }
 .brand-resource { font-size: 10px; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; color: #aed1d6; }
 .masthead-title h1 { margin: 4px 0 0; color: white; font-size: clamp(30px, 3vw, 44px); line-height: 1; letter-spacing: -.052em; font-weight: 700; }
@@ -361,25 +382,26 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 }
 @media (max-width: 600px) {
   .masthead-inner {
-    --masthead-logo-size: clamp(78px, 17vw, 96px);
-    grid-template: "logo title bsr" auto "credits credits credits" auto / auto minmax(0, 1fr) auto;
-    gap: 12px;
+    --masthead-logo-size: clamp(72px, 16vw, 92px);
+    grid-template: "logo title bsr" auto "credits credits bsr" auto / auto minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 15px var(--cs-margin);
   }
   .masthead-title { align-self: center; }
   .brand-resource { font-size: 9px; line-height: 1.4; letter-spacing: .06em; }
-  .masthead-title h1 { font-size: clamp(22px, 6vw, 32px); }
+  .masthead-title h1 { font-size: clamp(21px, 5.4vw, 30px); }
   .masthead-credit { margin: 0; font-size: 12px; }
+  .masthead-partner { width: clamp(82px, 21vw, 126px); }
+  .masthead-partner::before { inset-block: -150px; left: -6px; transform: none; border-width: 2px; }
   #web_main_tabs { gap: 3px; }
   #web_main_tabs > li > a { padding: 8px; }
   .setup-fields { grid-template-columns: minmax(0, 1fr); }
   .setup-properties > div { grid-template-columns: 1fr; gap: 3px; }
 }
 @media (max-width: 420px) {
-  .masthead-inner {
-    grid-template: "logo title" auto "bsr credits" auto / auto minmax(0, 1fr);
-    row-gap: 8px;
-  }
-  .masthead-credit { align-self: center; }
+  .masthead-inner { column-gap: 8px; padding-inline: 10px; }
+  .brand-mark { width: 70px; }
+  .masthead-partner { width: 80px; }
 }
 
 /* Shiny uses a negative radio-group margin by default. Give the label and
@@ -437,15 +459,11 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 .project-selection-summary { display:grid; gap:4px; padding:12px 0; overflow-wrap:anywhere; }
 .project-selection-summary small { color:var(--cs-muted); }
 .project-selection-summary strong { font-size:15px; }
-.setup-detail-sections { display:grid; gap:18px; margin-top:24px; }
 .setup-detail-section { background:#fff; border:1px solid var(--cs-rule); border-radius:10px; padding:20px 24px; min-width:0; }
 .setup-detail-section h3 { margin:0 0 14px; font-size:17px; }
 .setup-detail-section .setup-properties > div:first-child { border-top:0; }
 .setup-detail-section .setup-properties > div { grid-template-columns:minmax(110px, 18%) minmax(0,1fr); padding:12px 0; }
 .setup-detail-section .setup-locations dd { background:#f7f9fa; padding:8px 10px; border-radius:5px; line-height:1.6; }
-.setup-technical-details { margin-top:12px; color:var(--cs-muted); }
-.setup-technical-details summary { cursor:pointer; font-size:13px; }
-.setup-technical-details[open] summary { margin-bottom:10px; }
 @media (max-width:640px) {
   .setup-detail-section { padding:16px; }
   .setup-detail-section .setup-properties > div { grid-template-columns:1fr; gap:6px; }

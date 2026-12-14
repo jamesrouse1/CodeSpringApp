@@ -17906,8 +17906,9 @@ ui <- fluidPage(
         div(class = "brand-resource", "Bioinformatics Shared Resource"),
         h1("CodeSpring", span("App"))),
       tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri"),
-      if (file.exists(LOGO_PATH)) tags$img(class = "bsr-logo", width = 1024, height = 1024,
-        src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource")
+      if (file.exists(LOGO_PATH)) div(class = "masthead-partner",
+        tags$img(class = "bsr-logo", width = 1024, height = 1024,
+          src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource"))
     )
   ),
   sidebarLayout(
@@ -20372,10 +20373,21 @@ server <- function(input, output, session) {
       if (!length(value)) return(NULL)
       div(tags$dt(label), tags$dd(paste(value, collapse = "\n")))
     }
+    single_cell <- is_scrna_project(p)
+    manifest <- if (single_cell) scrna_manifest(p) else NULL
+    genome_name <- if (single_cell) {
+      # A processed matrix or object may not record its genome assembly.
+      ref <- basename(p$genome_version %||% p$reference_genome %||% "")
+      if (ref %in% names(genome_reference_catalog()[[genome_species(p)]])) {
+        sub(" / GENCODE.*$", "", gencode_label(p))
+      } else sub("-[0-9]{4}-[A-Z]$", "", sub("^refdata-gex-", "", ref))
+    } else {
+      sub(" / GENCODE.*$", "", gencode_label(p))
+    }
     input_label <- if (isTRUE(p$counts_only)) {
       "Count matrix"
-    } else if (is_scrna_project(p)) {
-      kinds <- unique(scrna_manifest(p)$input_type)
+    } else if (single_cell) {
+      kinds <- unique(manifest$input_type)
       labels <- c(filtered_10x_matrix = "Filtered 10x matrix", fastq_folder = "10x FASTQs",
                   seurat_rds = "Seurat object", scanpy_h5ad = "AnnData object")
       ifelse(kinds %in% names(labels), unname(labels[kinds]), kinds)
@@ -20390,24 +20402,21 @@ server <- function(input, output, session) {
         )),
       tags$dl(class = "setup-facts",
         fact("Analysis", p$analysis), fact("Species", genome_species(p)),
-        fact("Input", input_label)),
-      div(class = "setup-detail-sections",
-        tags$section(class = "setup-detail-section",
-          h3("Reference"),
-          tags$dl(class = "setup-properties",
-            fact("Genome", project_reference_label(p))),
-          tags$details(class = "setup-technical-details",
-            tags$summary("Reference identifier"),
-            tags$dl(class = "setup-properties", fact("Reference key", genome_reference_key(p))))),
-        tags$section(class = "setup-detail-section",
-          h3("Project locations"),
-          tags$dl(class = "setup-properties setup-locations",
-            fact("Results", p$data_dir), fact("FASTQ folders", project_fastq_dirs(p)),
-            fact("Design matrix", p$design_matrix_path)),
-          tags$details(class = "setup-technical-details",
-            tags$summary("Additional locations"),
-            tags$dl(class = "setup-properties setup-locations",
-              fact("Results root", p$results_root), fact("Project configuration", p$source_config)))))
+        fact("Input", input_label), fact("Genome", genome_name)),
+      tags$section(class = "setup-detail-section",
+        h3("Project locations"),
+        tags$dl(class = "setup-properties setup-locations",
+          fact("Results root", p$results_root),
+          fact("Data folder", p$data_dir),
+          if (dir.exists(dirname(run_manifest_path(p)))) fact("Logs", dirname(run_manifest_path(p))),
+          fact("FASTQ folders", project_fastq_dirs(p)),
+          if (isTRUE(p$counts_only)) fact("Count matrix", file.path(p$data_dir, "counts", "count_matrix.txt")),
+          if (single_cell) fact("Sample inputs", unique(manifest$input_path)),
+          fact("Design matrix", p$design_matrix_path),
+          if (single_cell && !identical(p$scrna_input_manifest, p$design_matrix_path)) {
+            fact("Input manifest", p$scrna_input_manifest)
+          },
+          fact("Project configuration", p$source_config)))
     )
   })
 
