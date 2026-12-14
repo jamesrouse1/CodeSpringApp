@@ -28093,12 +28093,16 @@ server <- function(input, output, session) {
     filter$step <- step
     filter$job_id <- ""
     filter$status <- ""
+    step_entries <- filter_log_entries(project_log_entries(), step)
+    if (!filter$sample %in% step_entries$scope) filter$sample <- ""
     log_filter(filter)
   }, ignoreNULL = TRUE)
 
   log_sample_choices <- reactive({
-    entries <- project_log_entries()
-    samples <- sort(unique(c(entries$scope, active_log_filter()$sample)))
+    filter <- active_log_filter()
+    entries <- filter_log_entries(project_log_entries(), filter$step)
+    # Keep a clicked sample visible while its first log is still being written.
+    samples <- sort(unique(c(entries$scope, filter$sample)))
     samples <- samples[!is.na(samples) & nzchar(samples)]
     stats::setNames(samples, ifelse(samples == "project", "Project-wide", samples))
   })

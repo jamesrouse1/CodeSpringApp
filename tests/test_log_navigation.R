@@ -128,11 +128,35 @@ testServer(server, {
   session$setInputs(log_sample_filter = "treated_10")
   stopifnot(identical(active_log_filter()$job_id, ""), identical(unname(filtered_log_choices()), legacy))
   session$setInputs(log_tool_filter = "FastQC")
-  stopifnot(identical(active_log_filter()$sample, "treated_10"), length(filtered_log_choices()) == 0L)
+  stopifnot(identical(active_log_filter()$sample, ""), identical(unname(filtered_log_choices()), fastqc),
+    identical(unname(log_sample_choices()), "control_1"))
   session$setInputs(log_sample_filter = "")
   stopifnot(identical(unname(filtered_log_choices()), fastqc))
   session$setInputs(test_project = "other")
   stopifnot(identical(active_log_filter()$sample, ""), length(filtered_log_choices()) == 0L)
+})
+cutadapt_log <- log_file("output_cutadapt_control_1.txt", "Trimming complete")
+rsem_matrix <- log_file("output_rsem_matrix_build.txt", "Matrix complete")
+job_rows <- rbind(job_rows,
+  data.frame(step = c("cutadapt", "RSEM"), sample = c("control_1", "matrix_build"),
+    job_id = c("104", "105"), stdout = c(cutadapt_log, rsem_matrix), stderr = "", submit_log = ""))
+testServer(server, {
+  session$setInputs(web_main_tabs = "Logs")
+  stopifnot("matrix_build" %in% unname(log_sample_choices()))
+  session$setInputs(view_submission_logs = list(step = "Cutadapt"))
+  stopifnot(identical(unname(log_sample_choices()), "control_1"),
+    identical(unname(filtered_log_choices()), cutadapt_log),
+    !grepl("matrix_build", output$log_sample_ui$html, fixed = TRUE))
+  session$setInputs(log_sample_filter = "control_1")
+  session$setInputs(log_tool_filter = "FastQC")
+  stopifnot(identical(active_log_filter()$sample, "control_1"))
+  session$setInputs(log_tool_filter = "RSEM")
+  stopifnot(identical(active_log_filter()$sample, ""),
+    identical(unname(log_sample_choices()), "matrix_build"))
+  session$setInputs(log_tool_filter = "All")
+  stopifnot(all(c("control_1", "matrix_build") %in% unname(log_sample_choices())))
+  session$setInputs(view_submission_logs = list(step = "Cutadapt", sample = "pending_sample", jobId = "106"))
+  stopifnot("pending_sample" %in% unname(log_sample_choices()), length(filtered_log_choices()) == 0L)
 })
 unlink(workspace, recursive = TRUE)
 cat("Scoped project log navigation passed.\n")
