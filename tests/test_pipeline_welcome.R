@@ -2,9 +2,18 @@ library(shiny)
 e <- new.env(parent=globalenv())
 defs <- parse('app.R')
 for(x in defs) if(is.call(x) && identical(x[[1]],as.name('<-')) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% c('%||%','ANALYSIS_CATALOG','analysis_key','analysis_label','is_standalone_analysis','is_fetchngs_analysis','is_sarek_analysis','project_select_choices','pipeline_welcome_ui')) eval(x,e)
-for(label in e$ANALYSIS_CATALOG$label) {
- html <- as.character(e$pipeline_welcome_ui(label))
- stopifnot(grepl('welcome-workflow',html),grepl(htmltools::htmlEscape(label),html,fixed=TRUE))
+expected_tools <- c(fetchngs = "nf-core/fetchngs", sarek = "Mutect2", rna = "featureCounts",
+  scrna = "Seurat or Scanpy", atac = "HOMER", cutrun = "SEACR", chip = "MACS2")
+for (label in e$ANALYSIS_CATALOG$label) {
+  key <- e$analysis_key(label)
+  has_projects <- !e$is_standalone_analysis(label)
+  html <- as.character(e$pipeline_welcome_ui(label, actions = has_projects))
+  heading <- paste0("<h1>Welcome to BSR's CodeSpringApp ", htmltools::htmlEscape(label), " pipeline!</h1>")
+  stopifnot(grepl(heading, html, fixed = TRUE), grepl(expected_tools[[key]], html, fixed = TRUE),
+    grepl("welcome-workflow", html), grepl("data-project-action", html) == has_projects)
+  for (email in c("rouse@cshl.edu", "gajri@cshl.edu", "utama@cshl.edu")) {
+    stopifnot(grepl(paste0('href="mailto:', email, '"'), html, fixed = TRUE))
+  }
 }
 srv <- Filter(function(x) is.call(x) && identical(x[[1]],as.name('<-')) && identical(x[[2]],as.name('server')),defs)[[1]][[3]]
 stmts <- as.list(srv[[3]])[-1]

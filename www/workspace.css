@@ -452,16 +452,21 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 }
 
 .pipeline-welcome { padding:clamp(24px,4vw,56px); margin:12px 0 28px; border:1px solid #dce8e7; border-radius:20px; background:radial-gradient(ellipse at top right,#e5f5f1 0,transparent 60%),#fff; }
-.welcome-eyebrow { font-size:11px; font-weight:700; letter-spacing:.16em; color:#426f69; }
-.pipeline-welcome h1 { font-size:clamp(32px,4vw,52px); letter-spacing:-.045em; margin:16px 0; color:#173c38; }
-.welcome-description { max-width:660px; color:#536c69; font-size:17px; line-height:1.7; }
-.welcome-workflow { display:flex; padding:0; margin:36px 0; list-style:none; gap:0; }
-.welcome-workflow li { flex:1; min-width:0; position:relative; padding-right:18px; display:flex; flex-direction:column; gap:12px; font-size:13px; color:#355650; }
-.workflow-number { display:grid; place-items:center; width:38px; height:38px; border:1px solid #bddbd5; border-radius:12px; background:#f0faf7; color:#14665a; font:600 12px ui-monospace,monospace; z-index:1; }
-.welcome-workflow li:not(:last-child)::after { content:""; position:absolute; top:19px; left:38px; right:0; height:1px; background:#bddbd5; }
+.pipeline-welcome h1 { max-width: 28ch; margin: 0 0 16px; font-size: clamp(28px, 3.4vw, 44px); line-height: 1.12; letter-spacing: -.035em; color: #173c38; text-wrap: balance; }
+.welcome-description { max-width: 72ch; color: #48625e; font-size: 16px; line-height: 1.65; }
+.welcome-workflow { display: flex; padding: 0; margin: 28px 0; list-style: none; }
+.welcome-workflow li { flex: 1; min-width: 0; position: relative; padding-right: 16px; }
+.workflow-dot { position: relative; z-index: 1; display: block; width: 12px; height: 12px; margin-bottom: 12px; border: 2px solid #43877b; border-radius: 50%; background: #eff8f5; }
+.welcome-workflow li:not(:last-child)::after { content: ""; position: absolute; top: 5px; left: 8px; right: 0; height: 1px; background: #a9cec5; }
+.workflow-stage strong { color: #234a43; }
+.workflow-stage p { margin: 5px 0 0; line-height: 1.5; color: #48625e; }
 .welcome-actions { display:flex; flex-wrap:wrap; gap:12px; }
 .welcome-actions .btn { padding:12px 18px; border-radius:9px; }
-.welcome-footnote { margin:18px 0 0; font-size:12px; color:#617773; }
+.welcome-contact { margin-top: 24px; padding-top: 16px; border-top: 1px solid #d4e4df; }
+.welcome-contact p { font-weight: 600; color: #234a43; }
+.welcome-contact ul { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 0; list-style: none; }
+.welcome-contact li { display: grid; gap: 2px; }
+.welcome-contact a { color: #166455; text-decoration: underline; }
 .project-gallery-header { margin-bottom:22px; }
 .project-gallery-header p { color:#647571; margin-bottom:16px; }
 .project-gallery-header label { font-size:12px; color:#526b66; }
@@ -478,7 +483,11 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 .gallery-open { display:flex; justify-content:space-between; border-top:1px solid #e1ece8; padding-top:12px; margin-top:auto; font-size:12px; color:#176958; }
 @media (max-width:600px) {
   .project-gallery { grid-template-columns:1fr; }
-  .welcome-workflow { flex-direction:column; gap:18px; }
-  .welcome-workflow li { flex-direction:row; align-items:center; padding:0; }
-  .welcome-workflow li:not(:last-child)::after { top:38px; left:19px; width:1px; height:18px; }
+}
+@media (max-width: 960px) {
+  .welcome-workflow { flex-direction: column; }
+  .welcome-workflow li { display: grid; grid-template-columns: 12px 1fr; gap: 12px; padding: 0 0 16px; }
+  .workflow-dot { margin: 4px 0 0; }
+  .welcome-workflow li:not(:last-child)::after { top: 10px; left: 5px; bottom: -5px; width: 1px; height: auto; }
+  .welcome-workflow li:last-child { padding-bottom: 0; }
 }
