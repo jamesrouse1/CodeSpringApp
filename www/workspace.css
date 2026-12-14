@@ -450,3 +450,35 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
   .setup-detail-section { padding:16px; }
   .setup-detail-section .setup-properties > div { grid-template-columns:1fr; gap:6px; }
 }
+
+.pipeline-welcome { padding:clamp(24px,4vw,56px); margin:12px 0 28px; border:1px solid #dce8e7; border-radius:20px; background:radial-gradient(ellipse at top right,#e5f5f1 0,transparent 60%),#fff; }
+.welcome-eyebrow { font-size:11px; font-weight:700; letter-spacing:.16em; color:#426f69; }
+.pipeline-welcome h1 { font-size:clamp(32px,4vw,52px); letter-spacing:-.045em; margin:16px 0; color:#173c38; }
+.welcome-description { max-width:660px; color:#536c69; font-size:17px; line-height:1.7; }
+.welcome-workflow { display:flex; padding:0; margin:36px 0; list-style:none; gap:0; }
+.welcome-workflow li { flex:1; min-width:0; position:relative; padding-right:18px; display:flex; flex-direction:column; gap:12px; font-size:13px; color:#355650; }
+.workflow-number { display:grid; place-items:center; width:38px; height:38px; border:1px solid #bddbd5; border-radius:12px; background:#f0faf7; color:#14665a; font:600 12px ui-monospace,monospace; z-index:1; }
+.welcome-workflow li:not(:last-child)::after { content:""; position:absolute; top:19px; left:38px; right:0; height:1px; background:#bddbd5; }
+.welcome-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.welcome-actions .btn { padding:12px 18px; border-radius:9px; }
+.welcome-footnote { margin:18px 0 0; font-size:12px; color:#617773; }
+.project-gallery-header { margin-bottom:22px; }
+.project-gallery-header p { color:#647571; margin-bottom:16px; }
+.project-gallery-header label { font-size:12px; color:#526b66; }
+.project-gallery-header input { border-radius:10px; padding:12px 14px; height:auto; }
+.project-gallery { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; max-height:58vh; overflow:auto; padding:3px; }
+.project-gallery-card { display:flex; flex-direction:column; gap:14px; text-align:left; border:1px solid #d7e5e2; border-radius:14px; padding:20px; background:linear-gradient(135deg,#f1faf7,#fff 65%); color:#1c4540; min-width:0; cursor:pointer; }
+.project-gallery-card[hidden] { display:none; }
+.project-gallery-card:hover { border-color:#438a7c; box-shadow:0 5px 18px #164d4612; }
+.project-gallery-card:focus-visible { outline:3px solid #327f70; outline-offset:0; }
+.gallery-card-top { display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#56746d; }
+.gallery-project-icon { font-size:18px; color:#1a7867; }
+.project-gallery-card strong { font-size:19px; overflow-wrap:anywhere; font-weight:650; }
+.gallery-project-kind { color:#71817d; font-size:12px; }
+.gallery-open { display:flex; justify-content:space-between; border-top:1px solid #e1ece8; padding-top:12px; margin-top:auto; font-size:12px; color:#176958; }
+@media (max-width:600px) {
+  .project-gallery { grid-template-columns:1fr; }
+  .welcome-workflow { flex-direction:column; gap:18px; }
+  .welcome-workflow li { flex-direction:row; align-items:center; padding:0; }
+  .welcome-workflow li:not(:last-child)::after { top:38px; left:19px; width:1px; height:18px; }
+}

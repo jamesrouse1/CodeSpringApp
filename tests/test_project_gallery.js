@@ -1,0 +1,15 @@
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const handlers = {}, calls = [];
+const cards = [{dataset:{projectSearch:'pbmc immune atlas'}},{dataset:{projectSearch:'tumor cohort'}}];
+const empty = {}, create = {click:()=>calls.push('create')};
+const document = {querySelectorAll:()=>cards,getElementById:id=>id==='project_gallery_empty'?empty:create};
+const window = {jQuery:()=>({on:(event,selector,fn)=>handlers[selector]=fn}),Shiny:{setInputValue:(id,value)=>calls.push([id,value])}};
+vm.runInNewContext(fs.readFileSync('www/project-gallery.js','utf8'),{document,window,Shiny:window.Shiny});
+handlers['#project_gallery_search'].call({value:' PBMC '});
+assert.equal(cards[0].hidden,false);assert.equal(cards[1].hidden,true);assert(empty.hidden);
+handlers['#project_gallery_search'].call({value:'missing'});assert.equal(empty.hidden,false);
+handlers['#project_gallery_search'].call({value:''});assert(cards.every(c=>!c.hidden));
+handlers['button[data-project-id]'].call({dataset:{projectId:'rna/demo'}});
+assert.deepEqual(calls[0],['open_existing_project','rna/demo']);
+handlers['button[data-project-action]'].call({dataset:{projectAction:'start_new_project'}});assert.equal(calls[1],'create');
+console.log('Gallery search, empty state, and open actions passed.');

@@ -17571,6 +17571,48 @@ project_required_ui <- function(message) {
       workspace_tab_button("Setup", "Go to setup", "btn-primary"))
 }
 
+pipeline_welcome_ui <- function(analysis, actions = TRUE) {
+  key <- analysis_key(analysis)
+  steps <- switch(key,
+    rna = c("Reads", "Quality control", "Gene counts", "Differential expression", "Pathways"),
+    scrna = c("Cells / nuclei", "Quality control", "Clustering", "Cell types", "Biological signals"),
+    atac = c("Reads", "Alignment & QC", "Accessible regions", "Differential peaks"),
+    cutrun = c("Reads & controls", "Alignment & QC", "Peak calling", "Differential binding"),
+    chip = c("Reads & input", "Alignment & QC", "Peak calling", "Differential binding"),
+    fetchngs = c("Study accessions", "Download", "FASTQs & metadata"),
+    sarek = c("Samples", "Alignment & QC", "Variant calling", "Interpretation"))
+  description <- ANALYSIS_CATALOG$description[match(key, ANALYSIS_CATALOG$key)]
+  tags$section(class = "pipeline-welcome",
+    div(class = "welcome-eyebrow", "CODESPRING / ANALYSIS WORKSPACE"),
+    h1(analysis), tags$p(class = "welcome-description", description),
+    tags$ol(class = "welcome-workflow", `aria-label` = paste(analysis, "workflow overview"),
+      lapply(seq_along(steps), function(i) tags$li(
+        span(class = "workflow-number", sprintf("%02d", i)), span(steps[[i]])))),
+    if (actions) tagList(
+      div(class = "welcome-actions",
+        tags$button(type = "button", class = "btn btn-primary", `data-project-action` = "start_new_project", "Create new project"),
+        tags$button(type = "button", class = "btn btn-default", `data-project-action` = "choose_existing_project", "Select existing project")),
+      tags$p(class = "welcome-footnote", "Start a new analysis or pick up where you left off. No project is selected.")))
+}
+
+project_gallery_ui <- function(projects) {
+  tagList(
+    div(class = "project-gallery-header", tags$p("Your work, ready to continue."),
+      tags$label(`for` = "project_gallery_search", "Find a project"),
+      tags$input(id = "project_gallery_search", type = "search", class = "form-control",
+        placeholder = "Search by project name…", autocomplete = "off")),
+    div(class = "project-gallery", lapply(names(projects), function(id) {
+      p <- projects[[id]]
+      tags$button(type = "button", class = "project-gallery-card", `data-project-id` = id,
+        `data-project-search` = tolower(paste(p$label, id)),
+        span(class = "gallery-card-top", span(class = "gallery-project-icon", icon("folder-open")), span(p$analysis)),
+        tags$strong(p$label),
+        span(class = "gallery-project-kind", if (isTRUE(p$external_results)) "Imported results" else "Analysis project"),
+        span(class = "gallery-open", "Open project", span(`aria-hidden` = "true", "↗")))
+    })),
+    tags$p(id = "project_gallery_empty", hidden = NA, role = "status", "No projects match your search."))
+}
+
 ui <- fluidPage(
   tags$head(
     tags$title("CodeSpringApp"),
@@ -17579,6 +17621,7 @@ ui <- fluidPage(
     shiny::includeCSS(file.path(APP_ROOT, "www", "analysis-workspace.css")),
     shiny::includeScript(file.path(APP_ROOT, "www", "explorer-navigation.js")),
     shiny::includeScript(file.path(APP_ROOT, "www", "loading-feedback.js")),
+    shiny::includeScript(file.path(APP_ROOT, "www", "project-gallery.js")),
     shiny::includeScript(file.path(APP_ROOT, "www", "methods-copy.js")),
     tags$script(src = "https://cdn.jsdelivr.net/npm/igv@3.0.2/dist/igv.min.js"),
     tags$script(HTML("
@@ -17876,10 +17919,11 @@ ui <- fluidPage(
         id = "web_main_tabs",
         tabPanel("Setup", icon = icon("sliders"),
                  tags$section(class = "workspace-setup",
+                   uiOutput("pipeline_welcome"),
                    uiOutput("new_project_ui"),
                    conditionalPanel("input.project_id && input.project_id != '__new__'",
                      uiOutput("setup_overview")))),
-        tabPanel("FetchNGS", icon = icon("download"), br(),
+        tabPanel("FetchNGS", icon = icon("download"), pipeline_welcome_ui("FetchNGS", FALSE), br(),
                  div(class = "progress-header-row",
                      div(
                        h2(class = "workspace-page-title", "Fetch public sequencing data"),
@@ -18002,7 +18046,7 @@ ui <- fluidPage(
                           h4("Selected file preview"),
                           uiOutput("fetchngs_output_file_view"))
                  )),
-        tabPanel("Sarek Manifest", icon = icon("list-check"), br(), sarek_manifest_ui("sarek_manifest")),
+        tabPanel("Sarek Manifest", icon = icon("list-check"), pipeline_welcome_ui("Sarek WGS", FALSE), br(), sarek_manifest_ui("sarek_manifest")),
         tabPanel("Samples & Design", icon = icon("table-cells"), br(),
                  conditionalPanel(
                    "input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new'",
@@ -18241,6 +18285,10 @@ server <- function(input, output, session) {
 
   observeEvent(input$analysis, {
     write_last_analysis(input$analysis)
+    if (!is_standalone_analysis(input$analysis %||% "RNA-seq")) {
+      updateSelectInput(session, "project_id", selected = "")
+      updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
+    }
   }, ignoreInit = FALSE)
 
   new_project_input_values <- function() {
@@ -19529,18 +19577,20 @@ server <- function(input, output, session) {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
     p <- filtered_projects()
     choices <- project_select_choices(p, input$analysis %||% "RNA-seq")
-    key <- analysis_key(input$analysis %||% "RNA-seq")
-    selected <- isolate(input$project_id)
-    remembered <- isolate(project_selection[[key]]) %||% ""
-    last <- read_last_project_id()
-    if (is.null(selected) || !selected %in% unname(choices)) {
-      selected <- if (remembered %in% unname(choices)) remembered else if (last %in% unname(choices)) last else "__new__"
-    }
+    choices <- c("No project selected" = "", choices)
+    selected <- isolate(input$project_id) %||% ""
+    if (!selected %in% unname(choices)) selected <- ""
     tagList(
       div(style = "display:none", selectInput("project_id", "Project", choices = choices, selected = selected, selectize = FALSE)),
-      div(class = "project-selection-summary",
-        tags$small(if (identical(selected, "__new__")) "Project setup" else "Selected project"),
-        tags$strong(if (identical(selected, "__new__")) "New project" else names(choices)[match(selected, unname(choices))])))
+      uiOutput("project_selected_summary"))
+  })
+  output$project_selected_summary <- renderUI({
+    selected <- input$project_id %||% ""
+    project <- filtered_projects()[[selected]]
+    is_new <- identical(selected, "__new__")
+    div(class = "project-selection-summary",
+      tags$small(if (is_new) "Project setup" else if (is.null(project)) "Workspace" else "Selected project"),
+      tags$strong(if (is_new) "New project" else if (is.null(project)) "No project selected" else project$label))
   })
   # Deep links still need a selected project while its controls are collapsed.
   outputOptions(output, "project_ui", suspendWhenHidden = FALSE)
@@ -19559,17 +19609,15 @@ server <- function(input, output, session) {
         footer = modalButton("Close")))
       return()
     }
-    selected <- selected_choice(input$project_id, unname(choices), unname(choices)[[1]])
-    showModal(modalDialog(title = "Select existing project",
-      selectizeInput("existing_project_choice", "Project", choices = choices, selected = selected,
-        options = list(placeholder = "Search projects")),
-      footer = tagList(modalButton("Cancel"), actionButton("open_existing_project", "Open project", class = "btn-primary"))))
+    showModal(modalDialog(title = "Your projects", size = "l",
+      div(class = "project-gallery-shell", project_gallery_ui(filtered_projects())),
+      footer = modalButton("Close"), easyClose = TRUE))
   }, ignoreInit = TRUE)
 
   observeEvent(input$open_existing_project, {
-    selected <- input$existing_project_choice %||% ""
+    selected <- as.character(input$open_existing_project %||% "")
     choices <- project_select_choices(filtered_projects(), input$analysis %||% "RNA-seq")
-    if (identical(selected, "__new__") || !selected %in% unname(choices)) {
+    if (!nzchar(selected) || identical(selected, "__new__") || !selected %in% unname(choices)) {
       showNotification("That project is no longer available. Select another project.", type = "warning")
       return()
     }
@@ -19577,6 +19625,11 @@ server <- function(input, output, session) {
     updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
     removeModal()
   }, ignoreInit = TRUE)
+
+  output$pipeline_welcome <- renderUI({
+    if (is_standalone_analysis(input$analysis %||% "RNA-seq") || nzchar(input$project_id %||% "")) return(NULL)
+    pipeline_welcome_ui(input$analysis %||% "RNA-seq")
+  })
 
   output$new_project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
@@ -20177,8 +20230,8 @@ server <- function(input, output, session) {
   observeEvent(input$project_id, {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(invisible(NULL))
     selected <- input$project_id %||% "__new__"
-    if (identical(selected, "__new__")) updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
-    if (!identical(selected, "__new__")) {
+    if (!nzchar(selected) || identical(selected, "__new__")) updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
+    if (nzchar(selected) && !identical(selected, "__new__")) {
       project_selection[[analysis_key(input$analysis %||% "RNA-seq")]] <- selected
       write_last_project_id(selected)
     }
@@ -28419,7 +28472,7 @@ deep_link_target <- function(query_string) {
 apply_deep_link <- function(target, input, session) {
   if (is.null(target)) return(invisible(NULL))
   project <- target$project
-  # The project menu falls back to the last-used project, so select it there and in the analysis menu.
+  # An explicit deep link selects its project; ordinary startup stays unselected.
   write_last_project_id(project$id)
   updateSelectInput(session, "analysis", selected = analysis_label(project$analysis_key))
   # The project menu is rebuilt after the analysis changes; select the project once it is listed,
