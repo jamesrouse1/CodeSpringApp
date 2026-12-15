@@ -9,6 +9,7 @@ lab_root="${1:-$(cd -- "$repo_root/../CodeSpringLab-fix" && pwd)}"
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_example_submission.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_umap_export.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_advanced.R)
+(cd "$repo_root" && Rscript --vanilla tests/test_scrna_result_refresh.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scenic_submission.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_embedded_rna_styles.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_log_navigation.R)

@@ -20179,6 +20179,16 @@ server <- function(input, output, session) {
     },
     valueFunc = function() TRUE
   )
+  scrna_qc_tables_stamp <- reactivePoll(
+    intervalMillis = PROGRESS_REFRESH_MS, session = session,
+    checkFunc = function() {
+      p <- isolate(current_project())
+      if (!is_scrna_project(p)) return(NULL)
+      paths <- file.path(scrna_output_dir(p), "tables", c("qc_summary_by_sample.tsv", "doublet_summary_by_sample.tsv", "doublet_calls.tsv"))
+      file.info(paths, extra_cols = FALSE)[, c("size", "mtime")]
+    },
+    valueFunc = function() TRUE
+  )
   scrna_marker_suggestions_stamp <- reactivePoll(
     intervalMillis = PROGRESS_REFRESH_MS,
     session = session,
@@ -25115,9 +25125,11 @@ server <- function(input, output, session) {
     p <- current_project()
     key <- as.character(p$id %||% "")
     if (!identical(native_results_loaded_project(), key)) {
-      native_registered_id("")
       native_results_loaded_project(key)
-      native_results_refresh(isolate(native_results_refresh()) + 1L)
+      if (!isTRUE(session$userData$csl_live_rna_results)) {
+        native_registered_id("")
+        native_results_refresh(isolate(native_results_refresh()) + 1L)
+      }
     }
   }
 
@@ -25134,6 +25146,7 @@ server <- function(input, output, session) {
   observeEvent(input$refresh_rna_results, {
     if (!isTRUE(existing_project_selected()) || !identical(current_project()$analysis_key, "rna")) return()
     safe_refresh_progress_now("RNA results refresh")
+    if (isTRUE(session$userData$csl_live_rna_results)) return()
     native_registered_id("")
     native_results_refresh(isolate(native_results_refresh()) + 1L)
   }, ignoreInit = TRUE)
@@ -25267,6 +25280,7 @@ server <- function(input, output, session) {
     )
   })
   output$scrna_de_result_table <- render_csl_table({
+    scrna_de_results_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
     method_choices <- scrna_de_result_method_choices(p)
     if (!length(method_choices)) return(data.frame())
@@ -25291,6 +25305,7 @@ server <- function(input, output, session) {
     }))
   })
   output$scrna_de_manifest <- render_csl_table({
+    scrna_de_results_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
     path <- file.path(scrna_output_dir(p), "tables", "differential_results_manifest.tsv")
     if (!file.exists(path)) path <- file.path(scrna_output_dir(p), "tables", "differential_jobs.tsv")
@@ -25318,6 +25333,7 @@ server <- function(input, output, session) {
     image_or_file_ui(plot_path, "720px")
   })
   output$scrna_pathway_result_table <- render_csl_table({
+    scrna_de_results_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
     choices <- scrna_pathway_result_file_choices(p)
     path <- selected_choice(input$scrna_pathway_result_file, choices, if (length(choices)) unname(choices)[[1]] else "")
@@ -25329,14 +25345,17 @@ server <- function(input, output, session) {
     safe_read_table(file.path(scrna_output_dir(p), "tables", "input_processing_detected.tsv"), 10000)
   }, page_length = 50, scroll_y = "340px")
   output$scrna_qc_summary <- render_csl_table({
+    scrna_qc_tables_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
     safe_read_table(file.path(scrna_output_dir(p), "tables", "qc_summary_by_sample.tsv"), 10000)
   }, page_length = 50)
   output$scrna_doublet_summary <- render_csl_table({
+    scrna_qc_tables_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
     safe_read_table(file.path(scrna_output_dir(p), "tables", "doublet_summary_by_sample.tsv"), 10000)
   }, page_length = 50)
   output$scrna_doublet_calls <- render_csl_table({
+    scrna_qc_tables_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
     safe_read_table(file.path(scrna_output_dir(p), "tables", "doublet_calls.tsv"), 10000)
   }, page_length = 100)
