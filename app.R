@@ -10008,8 +10008,7 @@ cutrun_summary_cards_ui <- function(project) {
   )
 }
 
-cutrun_qc_samples <- function(project) {
-  design <- project_design_df(project)
+cutrun_qc_samples <- function(project, design = project_design_df(project)) {
   samples <- if (NROW(design) && "sample" %in% names(design)) trimws(as.character(design$sample)) else character(0)
   samples <- samples[nzchar(samples)]
   if (length(samples)) return(unique(samples))
@@ -10022,7 +10021,8 @@ cutrun_qc_samples <- function(project) {
   sort(unique(stems[nzchar(stems)]))
 }
 
-cutrun_qc_report_path <- function(project, sample, read = c("R1", "R2"), report = c("fastqc", "screen"), trimmed = TRUE) {
+cutrun_qc_report_path <- function(project, sample, read = c("R1", "R2"), report = c("fastqc", "screen"),
+                                  trimmed = TRUE, design = project_design_df(project), files = NULL) {
   read <- match.arg(read)
   report <- match.arg(report)
 
@@ -10043,75 +10043,134 @@ cutrun_qc_report_path <- function(project, sample, read = c("R1", "R2"), report 
     )
   }
   base_dir <- file.path(project$data_dir, if (isTRUE(trimmed)) "fastqc_cutadapt" else "fastqc")
-  design <- project_design_df(project)
-  filenames <- character(0)
-  if (NROW(design) && all(c("sample", "filename") %in% names(design))) {
-    hit <- design[trimws(as.character(design$sample)) == sample, , drop = FALSE]
-    if (NROW(hit)) filenames <- trimws(unlist(strsplit(as.character(hit$filename[[1]]), ",", fixed = TRUE), use.names = FALSE))
-  }
   read_index <- if (identical(read, "R2")) 2L else 1L
-  read_file <- if (length(filenames) >= read_index) filenames[[read_index]] else ""
-  candidates <- character(0)
-  if (nzchar(read_file)) {
-    stem <- sub(fastq_suffix_regex, "", basename(read_file), ignore.case = TRUE)
-    candidates <- file.path(base_dir, paste0(stem, "_", report, ".html"))
+  hit <- match(sample, design$sample)
+  stems <- character()
+  if (!is.na(hit) && "filename" %in% names(design)) {
+    lanes <- strsplit(as.character(design$filename[[hit]]), ";", fixed = TRUE)[[1]]
+    if (!trimmed || length(lanes) == 1L) {
+      reads <- vapply(strsplit(lanes, ",", fixed = TRUE), function(pair) pair[read_index], character(1))
+      stems <- sub(fastq_suffix_regex, "", basename(trimws(reads[!is.na(reads)])), ignore.case = TRUE)
+    }
   }
-  candidates <- unique(c(
-    candidates,
-    file.path(base_dir, paste0(sample, "_", read, "_001_", report, ".html")),
-    file.path(base_dir, paste0(sample, "_", read, "_", report, ".html"))
-  ))
-  hit <- candidates[file.exists(candidates)]
-  if (length(hit)) return(hit[[1]])
-  if (dir.exists(base_dir)) {
-    files <- list.files(base_dir, pattern = paste0("_", report, "\\.html$"), full.names = TRUE, ignore.case = TRUE)
-    sample_key <- gsub("[^a-z0-9]+", "", tolower(sample))
-    file_key <- gsub("[^a-z0-9]+", "", tolower(basename(files)))
-    read_key <- tolower(read)
-    fallback <- files[grepl(sample_key, file_key, fixed = TRUE) & grepl(read_key, file_key, fixed = TRUE)]
-    if (length(fallback)) return(fallback[[1]])
-  }
-  candidates[[1]]
+  suffix <- paste0("_", report, ".html")
+  stems <- c(stems, paste(sample, read, "001", sep = "_"), paste(sample, read, sep = "_"),
+             if (read == "R1" && !isTRUE(project$paired_end)) sample)
+  candidates <- paste0(unique(stems), suffix)
+  if (is.null(files)) files <- list.files(base_dir, pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)
+  exact <- candidates[candidates %in% files]
+  if (length(exact)) return(file.path(base_dir, exact[[1]]))
+  pattern <- paste0("[._-]", read, "([._-]?[0-9]*)?_", report, "\\.html$")
+  names_for_read <- files[grepl(pattern, files, ignore.case = TRUE)]
+  sample_names <- sub(pattern, "", names_for_read, ignore.case = TRUE)
+  matched <- names_for_read[tolower(sample_names) == tolower(sample)]
+  if (length(matched) == 1L) file.path(base_dir, matched) else ""
 }
 
-cutrun_qc_report_ui <- function(project, sample, read, report, trimmed) {
-  if (!nzchar(sample %||% "")) {
-    return(
-      div(
-        class = "empty-box",
-        "No sample selected."
-      )
-    )
+chromatin_qc_snapshot <- function(project, sample, design = project_design_df(project)) {
+  reports <- expand.grid(read = if (isTRUE(project$paired_end)) c("R1", "R2") else "R1",
+    report = c("fastqc", "screen"), trimmed = c(FALSE, TRUE), stringsAsFactors = FALSE)
+  nfcore <- is_nfcore_cutrun_project(project)
+  dirs <- file.path(project$data_dir, c("fastqc", "fastqc_cutadapt"))
+  files <- if (nfcore) list(NULL, NULL) else lapply(dirs, list.files, pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)
+  reports$path <- mapply(function(read, report, trimmed) {
+    cutrun_qc_report_path(project, sample, read, report, trimmed, design, files[[1L + trimmed]])
+  }, reports$read, reports$report, reports$trimmed, USE.NAMES = FALSE)
+  info <- file.info(reports$path, extra_cols = FALSE)
+  reports$size <- info$size
+  reports$mtime <- info$mtime
+  reports <- reports[!is.na(info$size) & info$size > 0 & !info$isdir, , drop = FALSE]
+  reads_ready <- FALSE
+  if (!nfcore) {
+    # Imported results can have a sample list without usable FASTQ pairs.
+    pairs <- tryCatch(sample_fastq_pairs(project, trimmed = TRUE, design = design[design$sample == sample, , drop = FALSE]),
+                      error = function(e) NULL)
+    reads <- unique(c(pairs$trimmed_r1, pairs$trimmed_r2))
+    sizes <- file.size(as.character(reads))
+    reads_ready <- length(sizes) > 0 && all(!is.na(sizes) & sizes > 0)
   }
+  list(reports = reports, reads_ready = reads_ready)
+}
 
-  if (
-    is_nfcore_cutrun_project(project) &&
-    identical(report, "screen")
-  ) {
-    return(
-      div(
-        class = "empty-box",
-        paste(
-          "FastQ Screen is not produced by nf-core/cutandrun.",
-          "Use the FastQC reports and MultiQC summary instead."
-        )
-      )
-    )
-  }
+bind_chromatin_qc <- function(input, output, current_project, progress_refresh, prefix) {
+  sample_id <- paste0(prefix, "_qc_sample")
+  mode_id <- paste0(prefix, "_qc_show_trimmed")
+  project <- reactive({
+    p <- current_project()
+    type <- p$analysis_key
+    req(if (prefix == "cutrun") identical(type, "cutrun") else type %in% c("atac", "chip"))
+    p
+  })
+  samples <- reactiveVal(character())
+  state <- reactiveVal(NULL)
+  mode_context <- reactiveVal(NULL)
+  observe({
+    req(identical(input$web_main_tabs, "Results Explorer"))
+    p <- project()
+    type <- p$analysis_key
+    req(identical(input[[paste0(type, "_results_tabs")]], "QC"),
+        identical(input[[paste0(type, "_qc_tabs")]], "Initial QC"))
+    invalidateLater(PROGRESS_REFRESH_MS)
+    progress_refresh()
+    design <- project_design_df(p)
+    available <- cutrun_qc_samples(p, design)
+    samples(available)
+    sample <- input[[sample_id]] %||% ""
+    if (!sample %in% available) {
+      state(NULL)
+      mode_context(NULL)
+      return()
+    }
+    files <- chromatin_qc_snapshot(p, sample, design)
+    state(files)
+    mode_context(list(project = p$id, folder = p$data_dir, sample = sample,
+      nfcore = is_nfcore_cutrun_project(p), trimmed = files$reads_ready || any(files$reports$trimmed)))
+  }, priority = 10)
 
-  path <- cutrun_qc_report_path(
-    project,
-    sample,
-    read,
-    report,
-    trimmed
-  )
-  if (!file.exists(path)) {
-    mode <- if (isTRUE(trimmed)) "trimmed" else "raw"
-    label <- if (identical(report, "fastqc")) "FastQC" else "FastQ Screen"
-    return(div(class = "empty-box", sprintf("%s has not been generated for %s %s (%s reads).", label, sample, read, mode)))
+  output[[paste0(prefix, "_qc_sample_control")]] <- renderUI({
+    project()
+    choices <- samples()
+    if (!length(choices)) return(NULL)
+    selectInput(sample_id, "Sample", choices = choices,
+      selected = selected_choice(isolate(input[[sample_id]]), choices, choices[[1]]), selectize = FALSE)
+  })
+  output[[paste0(prefix, "_qc_mode_control")]] <- renderUI({
+    mode <- req(mode_context())
+    label <- if (mode$nfcore) "Show trimmed QC" else "Show cutadapt-trimmed QC"
+    checkboxInput(mode_id, label, value = mode$trimmed)
+  })
+
+  output[[paste0(prefix, "_qc_status_ui")]] <- renderUI({
+    files <- req(state())
+    trimmed <- isTRUE(input[[mode_id]])
+    if (any(files$reports$trimmed == trimmed)) return(NULL)
+    if (trimmed && files$reads_ready) {
+      return(div(class = "empty-box", "Cutadapt reads are available. Run FastQC on trimmed reads to view their reports."))
+    }
+    div(class = "empty-box", sprintf("No %s QC reports are available for this sample yet.", if (trimmed) "trimmed" else "raw"))
+  })
+  register_report <- function(read, report) {
+    force(read)
+    force(report)
+    visible_report <- reactive({
+      files <- req(state())$reports
+      files[files$read == read & files$report == report & files$trimmed == isTRUE(input[[mode_id]]), , drop = FALSE]
+    })
+    id <- paste(prefix, tolower(read), report, "ui", sep = "_")
+    output[[id]] <- renderUI({
+      p <- project()
+      if (read == "R2" && !isTRUE(p$paired_end)) return(div(class = "empty-box", "This is a single-end project; there is no R2 report."))
+      if (report == "screen" && is_nfcore_cutrun_project(p)) return(div(class = "empty-box", "FastQ Screen is not produced by nf-core/cutandrun. Use the FastQC reports and MultiQC summary instead."))
+      file <- visible_report()
+      if (!NROW(file)) {
+        label <- if (report == "fastqc") "FastQC" else "FastQ Screen"
+        mode <- if (isTRUE(input[[mode_id]])) "trimmed" else "raw"
+        return(div(class = "empty-box", sprintf("%s has not been generated for %s %s (%s reads).", label, input[[sample_id]], read, mode)))
+      }
+      image_or_file_ui(file$path[[1]], "calc(100vh - 210px)")
+    })
   }
-  image_or_file_ui(path, "calc(100vh - 210px)")
+  for (read in c("R1", "R2")) for (report in c("fastqc", "screen")) register_report(read, report)
 }
 
 cutrun_results_explorer_ui <- function() {
@@ -11448,8 +11507,7 @@ resolve_read_path <- function(base, value, allow_absolute = TRUE) {
   file.path(base, basename(value))
 }
 
-sample_fastq_pairs <- function(project, trimmed = FALSE) {
-  design <- included_design_table(project)
+sample_fastq_pairs <- function(project, trimmed = FALSE, design = included_design_table(project)) {
   if (!NROW(design) || !"sample" %in% names(design) || !"filename" %in% names(design)) return(data.frame())
   base <- if (trimmed) file.path(project$data_dir, "cutadapt") else project$fastq_dir
   raw_fastqs <- if (isTRUE(trimmed)) character(0) else unique(unlist(
@@ -15616,6 +15674,8 @@ write_native_shiny_config <- function(project) {
     sprintf("results_root <- %s", deparse(project$results_root)),
     sprintf("data_dir <- %s", deparse(project$data_dir)),
     sprintf("design_matrix_path <- %s", deparse(project$design_matrix_path)),
+    if (isTRUE(project$paired_end) || isFALSE(project$paired_end))
+      sprintf("paired_end <- %s", deparse(project$paired_end)),
     sprintf("genome_species <- %s", deparse(genome_species(project))),
     sprintf("genome_version <- %s", deparse(genome_reference_key(project))),
     sprintf("counts_only <- %s", deparse(isTRUE(project$counts_only))),
@@ -26411,44 +26471,8 @@ server <- function(input, output, session) {
     if (!NROW(df)) return(data.frame())
     df[, design_display_columns(design_matrix_columns(df)), drop = FALSE]
   }, page_length = 50, editable = TRUE)
-  output$atac_qc_sample_control <- renderUI({
-    req(identical(input$web_main_tabs %||% "", "Results Explorer"))
-    progress_refresh()
-    samples <- cutrun_qc_samples(current_project())
-    if (!length(samples)) return(NULL)
-    selectInput("atac_qc_sample", "Sample", choices = samples,
-                selected = selected_choice(input$atac_qc_sample, samples, samples[[1]]), selectize = FALSE)
-  })
-  output$atac_qc_mode_control <- renderUI({
-    progress_refresh()
-    p <- current_project()
-    raw_dir <- file.path(p$data_dir, "fastqc")
-    trim_dir <- file.path(p$data_dir, "fastqc_cutadapt")
-    raw_available <- dir.exists(raw_dir) && length(list.files(raw_dir, pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    trim_available <- dir.exists(trim_dir) && length(list.files(trim_dir, pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    selected <- if (trim_available && !raw_available) TRUE else if (raw_available && !trim_available) FALSE else if (is.null(input$atac_qc_show_trimmed)) trim_available else isTRUE(input$atac_qc_show_trimmed)
-    checkboxInput("atac_qc_show_trimmed", "Show cutadapt-trimmed QC", value = selected)
-  })
-  output$atac_qc_status_ui <- renderUI({
-    progress_refresh()
-    p <- current_project()
-    raw_available <- dir.exists(file.path(p$data_dir, "fastqc")) && length(list.files(file.path(p$data_dir, "fastqc"), pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    trim_available <- dir.exists(file.path(p$data_dir, "fastqc_cutadapt")) && length(list.files(file.path(p$data_dir, "fastqc_cutadapt"), pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    if (!raw_available && !trim_available) return(div(class = "empty-box", "FastQC has not been run yet."))
-    if (isTRUE(input$atac_qc_show_trimmed) && !trim_available) return(div(class = "empty-box", "QC has not been run on trimmed reads."))
-    if (!isTRUE(input$atac_qc_show_trimmed) && !raw_available) return(div(class = "empty-box", "QC has not been run on raw reads."))
-    NULL
-  })
-  output$atac_r1_fastqc_ui <- renderUI({ cutrun_qc_report_ui(current_project(), input$atac_qc_sample %||% "", "R1", "fastqc", isTRUE(input$atac_qc_show_trimmed)) })
-  output$atac_r1_screen_ui <- renderUI({ cutrun_qc_report_ui(current_project(), input$atac_qc_sample %||% "", "R1", "screen", isTRUE(input$atac_qc_show_trimmed)) })
-  output$atac_r2_fastqc_ui <- renderUI({
-    if (!isTRUE(current_project()$paired_end)) return(div(class = "empty-box", "This is a single-end project; there is no R2 report."))
-    cutrun_qc_report_ui(current_project(), input$atac_qc_sample %||% "", "R2", "fastqc", isTRUE(input$atac_qc_show_trimmed))
-  })
-  output$atac_r2_screen_ui <- renderUI({
-    if (!isTRUE(current_project()$paired_end)) return(div(class = "empty-box", "This is a single-end project; there is no R2 report."))
-    cutrun_qc_report_ui(current_project(), input$atac_qc_sample %||% "", "R2", "screen", isTRUE(input$atac_qc_show_trimmed))
-  })
+  bind_chromatin_qc(input, output, current_project, progress_refresh, "atac")
+  bind_chromatin_qc(input, output, current_project, progress_refresh, "cutrun")
   output$atac_alignment_summary <- render_csl_table({
     if (is_chip_project(current_project())) chip_alignment_summary_table(current_project()) else atac_alignment_summary_table(current_project())
   }, page_length = 50)
@@ -28197,44 +28221,6 @@ server <- function(input, output, session) {
     validate(need(nzchar(path), "Choose a result file from the current project."))
     safe_read_result_table(path, 5000)
   }, page_length = 50)
-  output$cutrun_qc_sample_control <- renderUI({
-    req(identical(input$web_main_tabs %||% "", "Results Explorer"))
-    progress_refresh()
-    samples <- cutrun_qc_samples(current_project())
-    if (!length(samples)) return(NULL)
-    selectInput("cutrun_qc_sample", "Sample", choices = samples,
-                selected = selected_choice(input$cutrun_qc_sample, samples, samples[[1]]), selectize = FALSE)
-  })
-  output$cutrun_qc_mode_control <- renderUI({
-    progress_refresh()
-    p <- current_project()
-    raw_dir <- file.path(p$data_dir, "fastqc")
-    trim_dir <- file.path(p$data_dir, "fastqc_cutadapt")
-    raw_available <- dir.exists(raw_dir) && length(list.files(raw_dir, pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    trim_available <- dir.exists(trim_dir) && length(list.files(trim_dir, pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    selected <- if (trim_available && !raw_available) TRUE else if (raw_available && !trim_available) FALSE else if (is.null(input$cutrun_qc_show_trimmed)) trim_available else isTRUE(input$cutrun_qc_show_trimmed)
-    checkboxInput("cutrun_qc_show_trimmed", "Show cutadapt-trimmed QC", value = selected)
-  })
-  output$cutrun_qc_status_ui <- renderUI({
-    progress_refresh()
-    p <- current_project()
-    raw_available <- dir.exists(file.path(p$data_dir, "fastqc")) && length(list.files(file.path(p$data_dir, "fastqc"), pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    trim_available <- dir.exists(file.path(p$data_dir, "fastqc_cutadapt")) && length(list.files(file.path(p$data_dir, "fastqc_cutadapt"), pattern = "_(fastqc|screen)\\.html$", ignore.case = TRUE)) > 0
-    if (!raw_available && !trim_available) return(div(class = "empty-box", "FastQC has not been run yet."))
-    if (isTRUE(input$cutrun_qc_show_trimmed) && !trim_available) return(div(class = "empty-box", "QC has not been run on trimmed reads."))
-    if (!isTRUE(input$cutrun_qc_show_trimmed) && !raw_available) return(div(class = "empty-box", "QC has not been run on raw reads."))
-    NULL
-  })
-  output$cutrun_r1_fastqc_ui <- renderUI({ cutrun_qc_report_ui(current_project(), input$cutrun_qc_sample %||% "", "R1", "fastqc", isTRUE(input$cutrun_qc_show_trimmed)) })
-  output$cutrun_r1_screen_ui <- renderUI({ cutrun_qc_report_ui(current_project(), input$cutrun_qc_sample %||% "", "R1", "screen", isTRUE(input$cutrun_qc_show_trimmed)) })
-  output$cutrun_r2_fastqc_ui <- renderUI({
-    if (!isTRUE(current_project()$paired_end)) return(div(class = "empty-box", "This is a single-end project; there is no R2 report."))
-    cutrun_qc_report_ui(current_project(), input$cutrun_qc_sample %||% "", "R2", "fastqc", isTRUE(input$cutrun_qc_show_trimmed))
-  })
-  output$cutrun_r2_screen_ui <- renderUI({
-    if (!isTRUE(current_project()$paired_end)) return(div(class = "empty-box", "This is a single-end project; there is no R2 report."))
-    cutrun_qc_report_ui(current_project(), input$cutrun_qc_sample %||% "", "R2", "screen", isTRUE(input$cutrun_qc_show_trimmed))
-  })
   output$download_cutrun_alignment <- downloadHandler(
     filename = function() paste0(clean_name(current_project()$name, "cutrun"), "_alignment_summary.tsv"),
     content = function(file) utils::write.table(cutrun_alignment_summary_table(current_project()), file, sep = "\t", row.names = FALSE, quote = FALSE, na = "")

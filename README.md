@@ -356,6 +356,8 @@ See workflow-level status and sample-by-step status in a compact matrix.
 
 Review assay-appropriate QC, alignment metrics, signal tracks, peaks, differential results, count matrices, PCA, volcano plots, heatmaps, and GSEA outputs without opening another port. ATAC-seq, CUT&RUN, and ChIP-seq design matrices can also be edited and saved from their Results Explorer overview.
 
+In **QC → Initial QC**, **Show cutadapt-trimmed QC** turns on when the selected sample has trimmed reads or a trimmed QC report. Run FastQC on the trimmed reads to generate the report. Clear the checkbox to inspect the raw reads' QC.
+
 ![Results explorer QC](docs/assets/results_explorer_qc.png)
 
 ![Results explorer heatmap](docs/assets/results_explorer_heatmap.png)
