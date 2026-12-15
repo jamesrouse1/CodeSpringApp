@@ -1,17 +1,24 @@
 library(shiny)
 e <- new.env(parent=globalenv())
 defs <- parse('app.R')
-for(x in defs) if(is.call(x) && identical(x[[1]],as.name('<-')) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% c('%||%','ANALYSIS_CATALOG','analysis_key','analysis_label','is_standalone_analysis','is_fetchngs_analysis','is_sarek_analysis','project_select_choices','pipeline_welcome_ui')) eval(x,e)
+for(x in defs) if(is.call(x) && identical(x[[1]],as.name('<-')) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% c('%||%','ANALYSIS_CATALOG','analysis_key','analysis_label','analysis_choices','project_analysis_choices','analysis_type_input','is_standalone_analysis','is_fetchngs_analysis','is_sarek_analysis','project_select_choices','pipeline_welcome_ui')) eval(x,e)
+menu <- as.character(e$analysis_type_input("analysis", e$analysis_choices(), "FetchNGS"))
+project_menu <- as.character(e$analysis_type_input("new_project_analysis", e$project_analysis_choices(), "RNA-seq"))
+stopifnot(
+  grepl('<option value="Sarek WGS">Whole genome sequencing (Sarek)</option>', menu, fixed = TRUE),
+  grepl('<option value="FetchNGS" selected>Download public data (FetchNGS)</option>', menu, fixed = TRUE),
+  !grepl('FetchNGS|Sarek', project_menu),
+  grepl('optgroup label="Gene expression"', project_menu),
+  grepl('optgroup label="Chromatin profiling"', project_menu))
 expected_tools <- c(fetchngs = "nf-core/fetchngs", sarek = "Mutect2", rna = "featureCounts",
   scrna = "Seurat or Scanpy", atac = "HOMER", cutrun = "SEACR", chip = "MACS2")
 for (label in e$ANALYSIS_CATALOG$label) {
   key <- e$analysis_key(label)
-  has_projects <- !e$is_standalone_analysis(label)
-  html <- as.character(e$pipeline_welcome_ui(label, actions = has_projects))
+  html <- as.character(e$pipeline_welcome_ui(label))
   heading <- paste(htmltools::htmlEscape(label), "pipeline</span>")
   stopifnot(grepl("Welcome to BSR's CodeSpringApp", html, fixed = TRUE), grepl(heading, html, fixed = TRUE),
     grepl(paste0("<p>[^<]*", expected_tools[[key]]), html),
-    grepl("welcome-workflow", html), grepl("data-project-action", html) == has_projects)
+    grepl("welcome-workflow", html), !grepl("Create new project|Select existing project", html))
   for (email in c("rouse@cshl.edu", "gajri@cshl.edu", "utama@cshl.edu")) {
     stopifnot(grepl(paste0('href="mailto:', email, '"'), html, fixed = TRUE))
   }

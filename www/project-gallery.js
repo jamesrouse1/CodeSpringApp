@@ -3,10 +3,6 @@
   $(document).on("click", "button[data-project-id]", function () {
     if (window.Shiny) Shiny.setInputValue("open_existing_project", this.dataset.projectId, {priority: "event"});
   });
-  $(document).on("click", "button[data-project-action]", function () {
-    var button = document.getElementById(this.dataset.projectAction);
-    if (button) button.click();
-  });
   $(document).on("input", "#project_gallery_search", function () {
     var query = this.value.toLowerCase().trim();
     var visible = 0;

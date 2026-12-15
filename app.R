@@ -1591,7 +1591,7 @@ cleanup_previous_shiny_processes <- function() {
 ANALYSIS_CATALOG <- data.frame(
   key = c("fetchngs", "sarek", "rna", "scrna", "atac", "cutrun", "chip"),
   label = c("FetchNGS", "Sarek WGS", "RNA-seq", "scRNA-seq", "ATAC-seq", "CUT&RUN", "ChIP-seq"),
-  group = c("Standalone workflows", "Standalone workflows", "Gene expression", "Gene expression",
+  group = c(NA, NA, "Gene expression", "Gene expression",
             "Chromatin profiling", "Chromatin profiling", "Chromatin profiling"),
   description = c(
     "Retrieve public sequencing data and metadata through nf-core/fetchngs",
@@ -1615,9 +1615,12 @@ project_analysis_choices <- function() {
 analysis_type_input <- function(id, choices, selected) {
   labels <- unname(choices)
   group <- ANALYSIS_CATALOG$group[match(labels, ANALYSIS_CATALOG$label)]
-  groups <- factor(group, levels = c("Gene expression", "Chromatin profiling", "Standalone workflows"))
+  groups <- factor(group, levels = c("Gene expression", "Chromatin profiling"))
+  project_groups <- split(labels, groups, drop = TRUE)
+  other_choices <- c("Whole genome sequencing (Sarek)" = "Sarek WGS", "Download public data (FetchNGS)" = "FetchNGS")
+  menu <- c(project_groups, as.list(other_choices[other_choices %in% labels]))
   tagAppendAttributes(
-    selectInput(id, "Analysis type", choices = split(labels, groups, drop = TRUE), selected = selected),
+    selectInput(id, "Analysis type", choices = menu, selected = selected),
     class = "analysis-picker"
   )
 }
@@ -17610,7 +17613,7 @@ project_required_ui <- function(message) {
       workspace_tab_button("Setup", "Go to setup", "btn-primary"))
 }
 
-pipeline_welcome_ui <- function(analysis, actions = TRUE) {
+pipeline_welcome_ui <- function(analysis) {
   key <- analysis_key(analysis)
   stages <- switch(key,
     rna = c(
@@ -17662,10 +17665,7 @@ pipeline_welcome_ui <- function(analysis, actions = TRUE) {
       div(class = "welcome-hero-copy",
         h1(span(class = "welcome-brand", "Welcome to BSR's CodeSpringApp"), " ",
           span(class = "welcome-title", paste(analysis, "pipeline"))),
-        tags$p(class = "welcome-description", description),
-        if (actions) div(class = "welcome-actions",
-          tags$button(type = "button", class = "btn btn-primary", `data-project-action` = "start_new_project", "Create new project"),
-          tags$button(type = "button", class = "btn btn-default", `data-project-action` = "choose_existing_project", "Select existing project")))),
+        tags$p(class = "welcome-description", description))),
     div(class = "welcome-workflow-panel",
       h2("Analysis workflow"),
       tags$ol(class = "welcome-workflow", `aria-label` = paste(analysis, "workflow overview"),
@@ -17984,7 +17984,7 @@ ui <- fluidPage(
                    uiOutput("new_project_ui"),
                    conditionalPanel("input.project_id && input.project_id != '__new__'",
                      uiOutput("setup_overview")))),
-        tabPanel("FetchNGS", icon = icon("download"), pipeline_welcome_ui("FetchNGS", FALSE), br(),
+        tabPanel("FetchNGS", icon = icon("download"), pipeline_welcome_ui("FetchNGS"), br(),
                  div(class = "progress-header-row",
                      div(
                        h2(class = "workspace-page-title", "Fetch public sequencing data"),
@@ -18107,7 +18107,7 @@ ui <- fluidPage(
                           h4("Selected file preview"),
                           uiOutput("fetchngs_output_file_view"))
                  )),
-        tabPanel("Sarek Manifest", icon = icon("list-check"), pipeline_welcome_ui("Sarek WGS", FALSE), br(), sarek_manifest_ui("sarek_manifest")),
+        tabPanel("Sarek Manifest", icon = icon("list-check"), pipeline_welcome_ui("Sarek WGS"), br(), sarek_manifest_ui("sarek_manifest")),
         tabPanel("Samples & Design", icon = icon("table-cells"), br(),
                  conditionalPanel(
                    "input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new'",

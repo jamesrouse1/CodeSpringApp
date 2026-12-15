@@ -565,8 +565,6 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 .welcome-brand { display: block; color: #395e58; font-size: 15px; font-weight: 550; letter-spacing: .015em; }
 .welcome-title { display: block; margin-top: 8px; font-size: clamp(32px, 5cqi, 58px); line-height: 1.08; font-weight: 650; letter-spacing: -.045em; }
 .welcome-description { max-width: min(61ch, 75%); margin: 16px 0 0; color: #36524f; font-size: 16px; line-height: 1.6; text-wrap: pretty; }
-.welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
-.welcome-actions .btn { min-height: 42px; padding: 10px 17px; }
 .welcome-workflow-panel { padding: clamp(24px, 3.5vw, 42px); }
 .pipeline-welcome h2 { margin: 0; color: #153b38; font-size: 21px; font-weight: 630; letter-spacing: -.025em; }
 .welcome-workflow { display: flex; padding: 0; margin: 24px 0 0; list-style: none; }

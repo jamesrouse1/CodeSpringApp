@@ -39,7 +39,8 @@ body > .container-fluid > .row:has(
   --cs-project-divider: 1px solid var(--cs-rule);
 }
 @media (max-width: 900px) {
-  body > .container-fluid > .row {
+  /* Keep the analysis picker and project actions visible on the welcome page. */
+  body > .container-fluid > .row:not(:has(.tab-pane.active #pipeline_welcome .pipeline-welcome)) {
     --cs-project-toggle: flex;
     --cs-project-heading: none;
     --cs-project-closed: none;
