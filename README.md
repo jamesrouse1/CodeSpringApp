@@ -85,7 +85,7 @@ Example launcher output. The port in your terminal may differ if the default por
 
 ### FetchNGS
 
-Choose **Download public data (FetchNGS)** from the **Analysis type** menu.
+In the **Analysis type** menu, choose **FetchNGS** under **Download public data**.
 The app runs `nf-core/fetchngs` as a standalone SLURM job. Users can
 paste public accessions directly or select a `.txt`, `.csv`, or `.tsv` accession
 file already on the server. The app supports full FASTQ retrieval and a
@@ -389,7 +389,7 @@ For new projects, it creates project-local outputs under:
 
 ## Tabs
 
-- **Whole genome sequencing (Sarek)** and **Download public data (FetchNGS)** open their respective workspaces directly from **Analysis type**.
+- In **Analysis type**, choose **Sarek WGS** under **Whole genome sequencing** or **FetchNGS** under **Download public data** to open its workspace.
 - `Setup`: choose analysis/project, create projects, browse server folders, select genome references, and delete configs/results.
 - `FetchNGS`: shown only when FetchNGS is selected; paste or select public accessions, submit or resume downloads, inspect run status, and read controller logs.
 - `FetchNGS Outputs`: shown only when FetchNGS is selected; choose current or remembered results locations, inventory a selected run's result files, and safely preview supported tables and text outputs.

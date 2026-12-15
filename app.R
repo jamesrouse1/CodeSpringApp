@@ -1591,7 +1591,7 @@ cleanup_previous_shiny_processes <- function() {
 ANALYSIS_CATALOG <- data.frame(
   key = c("fetchngs", "sarek", "rna", "scrna", "atac", "cutrun", "chip"),
   label = c("FetchNGS", "Sarek WGS", "RNA-seq", "scRNA-seq", "ATAC-seq", "CUT&RUN", "ChIP-seq"),
-  group = c(NA, NA, "Gene expression", "Gene expression",
+  group = c("Download public data", "Whole genome sequencing", "Gene expression", "Gene expression",
             "Chromatin profiling", "Chromatin profiling", "Chromatin profiling"),
   description = c(
     "Retrieve public sequencing data and metadata through nf-core/fetchngs",
@@ -1615,14 +1615,14 @@ project_analysis_choices <- function() {
 analysis_type_input <- function(id, choices, selected) {
   labels <- unname(choices)
   group <- ANALYSIS_CATALOG$group[match(labels, ANALYSIS_CATALOG$label)]
-  groups <- factor(group, levels = c("Gene expression", "Chromatin profiling"))
-  project_groups <- split(labels, groups, drop = TRUE)
-  other_choices <- c("Whole genome sequencing (Sarek)" = "Sarek WGS", "Download public data (FetchNGS)" = "FetchNGS")
-  menu <- c(project_groups, as.list(other_choices[other_choices %in% labels]))
-  tagAppendAttributes(
-    selectInput(id, "Analysis type", choices = menu, selected = selected),
-    class = "analysis-picker"
-  )
+  groups <- factor(group, levels = c("Gene expression", "Chromatin profiling", "Whole genome sequencing", "Download public data"))
+  # Shiny treats a list as a group even when it contains only one option.
+  menu <- lapply(split(labels, groups, drop = TRUE), as.list)
+  picker <- selectizeInput(id, "Analysis type", choices = menu, selected = selected,
+    options = list(searchField = c("label", "optgroup"), lockOptgroupOrder = TRUE))
+  # Retain Shiny's required single-selection behavior when customizing Selectize.
+  picker <- htmltools::tagQuery(picker)$find("script")$addAttrs(`data-nonempty` = "")$allTags()
+  tagAppendAttributes(picker, class = "analysis-picker")
 }
 
 is_fetchngs_analysis <- function(x) identical(analysis_key(x), "fetchngs")

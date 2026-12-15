@@ -5,9 +5,9 @@ for(x in defs) if(is.call(x) && identical(x[[1]],as.name('<-')) && is.symbol(x[[
 menu <- as.character(e$analysis_type_input("analysis", e$analysis_choices(), "FetchNGS"))
 project_menu <- as.character(e$analysis_type_input("new_project_analysis", e$project_analysis_choices(), "RNA-seq"))
 stopifnot(
-  grepl('<option value="Sarek WGS">Whole genome sequencing (Sarek)</option>', menu, fixed = TRUE),
-  grepl('<option value="FetchNGS" selected>Download public data (FetchNGS)</option>', menu, fixed = TRUE),
-  !grepl('FetchNGS|Sarek', project_menu),
+  grepl('<optgroup label="Whole genome sequencing">\\s*<option value="Sarek WGS">Sarek WGS</option>\\s*</optgroup>', menu, perl = TRUE),
+  grepl('<optgroup label="Download public data">\\s*<option value="FetchNGS" selected>FetchNGS</option>\\s*</optgroup>', menu, perl = TRUE),
+  !grepl('FetchNGS|Sarek|Whole genome sequencing|Download public data', project_menu),
   grepl('optgroup label="Gene expression"', project_menu),
   grepl('optgroup label="Chromatin profiling"', project_menu))
 expected_tools <- c(fetchngs = "nf-core/fetchngs", sarek = "Mutect2", rna = "featureCounts",
