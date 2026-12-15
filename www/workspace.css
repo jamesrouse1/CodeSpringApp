@@ -55,7 +55,7 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   width: 100%;
   height: auto;
 }
-.masthead-institution:focus-visible, .masthead-partner:focus-visible { outline: 3px solid #38a997; outline-offset: 3px; }
+.masthead-inner > a:focus-visible { outline: 3px solid #38a997; outline-offset: 3px; }
 .masthead-partner .bsr-logo {
   position: absolute;
   top: 50%;
@@ -89,7 +89,9 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   clip-path: inset(23% 7% 25%);
   mix-blend-mode: multiply;
 }
-.masthead-title { grid-area: title; text-align: center; }
+.masthead-title { grid-area: title; justify-self: center; text-align: center; }
+.masthead-title:is(:hover, :focus) { text-decoration: none; }
+.masthead-title:is(:hover, :focus-visible) h1 { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .12em; }
 .brand-resource { font-size: 10px; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; color: #aed1d6; }
 .masthead-title h1 { margin: 4px 0 0; color: white; font-size: clamp(30px, 3vw, 44px); line-height: 1; letter-spacing: -.052em; font-weight: 700; }
 .masthead-title h1 span { color: #7ae4cc; font-weight: 450; }
