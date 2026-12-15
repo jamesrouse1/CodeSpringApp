@@ -183,6 +183,14 @@ scrna_export_base <- function(x, settings, expression = NULL) {
     ggplot2::scale_color_manual(values = palette, name = tools::toTitleCase(field_label))
 }
 
+scrna_pin_marker_cache <- function(path, directory) {
+  destination <- file.path(directory, "marker_expression.tsv.gz")
+  if (!suppressWarnings(file.link(path, destination)) && !file.copy(path, destination)) {
+    stop("Could not save the selected marker expression with the figure request.")
+  }
+  destination
+}
+
 scrna_map_fingerprint <- function(paths) {
   info <- file.info(paths)
   if (anyNA(info$size)) stop("A source table is missing. Reopen the map and request a new export.")

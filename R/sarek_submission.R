@@ -1082,10 +1082,21 @@ sarek_validate_slurm_time <- function(value, default = "2-00:00:00") {
   value
 }
 
+nextflow_controller_tools <- function() {
+  executables <- Sys.which(c("bash", "nohup", "setsid"))
+  missing <- names(executables)[!nzchar(executables)]
+  if (length(missing)) {
+    stop("Starting the Nextflow controller requires ", paste(missing, collapse = ", "),
+      " on the application host.", call. = FALSE)
+  }
+  executables
+}
+
 sarek_start_detached_controller <- function(
   paths,
   mode = c("initial", "resume"),
-  starter = NULL
+  starter = NULL,
+  executables = nextflow_controller_tools()
 ) {
   mode <- match.arg(mode)
 
@@ -1107,22 +1118,11 @@ sarek_start_detached_controller <- function(
     ))
   }
 
-  bash <- Sys.which("bash")
-  nohup <- Sys.which("nohup")
-  setsid <- Sys.which("setsid")
-
-  if (!nzchar(bash) || !nzchar(nohup) || !nzchar(setsid)) {
-    stop(
-      "Detached Sarek execution requires bash, nohup, and setsid on the application host.",
-      call. = FALSE
-    )
-  }
-
   resume_value <- if (identical(mode, "resume")) "true" else "false"
 
   command <- paste(
-    shQuote(nohup),
-    shQuote(setsid),
+    shQuote(executables[["nohup"]]),
+    shQuote(executables[["setsid"]]),
     "env",
     paste0("CSL_SAREK_RESUME=", resume_value),
     paste0("CSL_SAREK_CONTROLLER_MODE=", mode),
@@ -1130,12 +1130,12 @@ sarek_start_detached_controller <- function(
     "</dev/null",
     paste0(">", shQuote(paths$stdout)),
     paste0("2>", shQuote(paths$stderr)),
-    "& echo $!"
+    "& printf 'CODESPRING_CONTROLLER_PID=%s\\n' \"$!\""
   )
 
   output <- tryCatch(
     system2(
-      bash,
+      executables[["bash"]],
       c("-lc", shQuote(command)),
       stdout = TRUE,
       stderr = TRUE
@@ -1146,18 +1146,19 @@ sarek_start_detached_controller <- function(
   status <- attr(output, "status")
   if (is.null(status)) status <- 0L
 
-  pid <- sarek_parse_slurm_job_id(output)
-
-  if (!identical(as.integer(status), 0L) || !nzchar(pid)) {
+  # A login shell can print module notices alongside the PID, including numbers.
+  marker <- "CODESPRING_CONTROLLER_PID="
+  pid_line <- grep(paste0("^", marker, "[1-9][0-9]*$"), output, value = TRUE)
+  if (!identical(as.integer(status), 0L) || length(pid_line) != 1L) {
     stop(
-      "Could not start the detached Sarek Nextflow controller: ",
+      "Could not start the detached Nextflow controller: ",
       paste(as.character(output), collapse = " "),
       call. = FALSE
     )
   }
 
   list(
-    pid = pid,
+    pid = substring(pid_line, nchar(marker) + 1L),
     host = sarek_text(Sys.info()[["nodename"]]),
     output = as.character(output)
   )

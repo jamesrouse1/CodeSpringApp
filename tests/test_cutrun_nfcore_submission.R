@@ -521,4 +521,37 @@ assert(
   "Spike-in reads or scale factors were not parsed like nf-core."
 )
 
+project$paired_end <- TRUE
+attempt_id <- "missing_controller_tools"
+missing_tools <- function() {
+  old_path <- Sys.getenv("PATH")
+  on.exit(Sys.setenv(PATH = old_path))
+  empty_bin <- file.path(root, "empty_bin")
+  dir.create(empty_bin)
+  Sys.setenv(PATH = empty_bin)
+  tryCatch(app_env$cutrun_nfcore_submit_run(project, attempt_id, runtime),
+    error = conditionMessage)
+}
+failure <- missing_tools()
+assert(is.character(failure) && grepl("setsid", failure, fixed = TRUE),
+  "Missing controller tools should explain why the run could not start.")
+assert(!file.exists(file.path(root, attempt_id)),
+  "A failed controller preflight left a run directory that blocks retry.")
+retry <- app_env$cutrun_nfcore_submit_run(project, attempt_id, runtime,
+  starter = function(paths, mode) "42424242")
+assert(identical(retry$status, "submitted") && identical(retry$controller_pid, "42424242"),
+  "The same CUT&RUN project must be able to submit after fixing the controller tools.")
+
+# Login shell configuration may print notices before Bash prints the child PID.
+shell_fixture <- file.path(root, "controller-shell")
+writeLines(c("#!/bin/sh", "echo 'Loading cluster modules' >&2",
+  '/bin/bash "$@"', "status=$?", "echo '42' >&2", 'exit "$status"'), shell_fixture)
+Sys.chmod(shell_fixture, "0700")
+controller <- sarek_start_detached_controller(
+  app_env$cutrun_nfcore_controller_paths(project, attempt_id),
+  executables = c(bash = shell_fixture, nohup = "/usr/bin/true", setsid = "/usr/bin/true")
+)
+assert(grepl("^[1-9][0-9]*$", controller$pid) && controller$pid != "42",
+  "A login shell notice obscured a successful controller launch.")
+
 cat("CUT&RUN nf-core submission bundle: PASS\n")

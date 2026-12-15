@@ -85,15 +85,9 @@ assert(
     identical(app_env$scrna_stage_step("annotate"), "Annotate & markers"),
   "single-cell stage identifiers map to their visible workflow steps"
 )
-assert(
-  grepl("submit_scrna_object_query_job", app_text, fixed = TRUE) &&
-    grepl("Marker expression", app_text, fixed = TRUE) &&
-    grepl("scrna_violin_status_ui", app_text, fixed = TRUE) &&
-    grepl("tracked_query_jobs", app_text, fixed = TRUE) &&
-    !grepl('system2(rscript, c(helper, checkpoint, gene, cache_path)', app_text, fixed = TRUE) &&
-    !grepl('system2("singularity", c("exec", container$path, "python", helper, checkpoint, gene, cache_path)', app_text, fixed = TRUE),
-  "large Seurat/H5AD marker queries run outside the web process and report violin progress without retaining failed submissions"
-)
+# The marker regression exercises the real routing and queued-job lifecycle.
+stopifnot(app_env$scrna_marker_local_limit < 1024^3,
+  is.function(app_env$submit_scrna_object_query_job))
 assert(
   grepl("project_file_inventory", app_text, fixed = TRUE) &&
     grepl("max_full_bytes", app_text, fixed = TRUE),
@@ -204,11 +198,6 @@ assert(
     grepl("Submit all eligible comparisons", server_source, fixed = TRUE) &&
     grepl("as.character(plan$id[plan$eligible])", server_source, fixed = TRUE),
   "CUT&RUN DiffBind visibly selects and submits every eligible comparison"
-)
-assert(
-  grepl("cutrun_diffbind_batch_status_ui(p, plan, jobs)", server_source, fixed = TRUE) &&
-    !grepl("cutrun_diffbind_job_status", server_source, fixed = TRUE),
-  "CUT&RUN DiffBind uses the RNA-style live comparison status summary"
 )
 assert(
   grepl("pca_differential_peaks.png", server_source, fixed = TRUE) &&
@@ -1961,14 +1950,33 @@ assert(NROW(two_rep_plan) == 1L && isTRUE(two_rep_plan$eligible[[1]]) && two_rep
 diffbind_run_slug <- app_env$cutrun_diffbind_run_slug(shared_diffbind_id, "Model", "Creb", "B", "A")
 ready_status <- app_env$cutrun_diffbind_comparison_status(seacr_selector_project, two_rep_plan, jobs = data.frame())
 assert(NROW(ready_status) == 1L && identical(ready_status$Status[[1]], "Ready"), "eligible CUT&RUN DiffBind comparisons are shown as ready before submission")
-running_status <- app_env$cutrun_diffbind_comparison_status(
-  seacr_selector_project,
-  two_rep_plan,
-  jobs = data.frame(
+running_diffbind_job <- data.frame(
     step = "Differential Peaks", sample = diffbind_run_slug, job_id = "12345",
     slurm_state = "RUNNING", elapsed = "00:03:12", stringsAsFactors = FALSE
-  )
 )
+running_status <- app_env$cutrun_diffbind_comparison_status(seacr_selector_project, two_rep_plan, running_diffbind_job)
+# Exercise the renderer with the same eligible contrast before and after a
+# scheduler update. Its output must follow the history without a new selection.
+diffbind_render <- Filter(function(x) is.call(x) && identical(x[[1]], quote(`<-`)) &&
+  identical(x[[2]], quote(output$cutrun_diffbind_jobs_ui)), as.list(body(app_env$MAIN_SERVER)))[[1L]]
+diffbind_server <- function(input, output, session) {
+  current_project <- function() seacr_selector_project
+  cutrun_selected_comparison_plan <- function() two_rep_plan
+  cutrun_diffbind_sources <- function() data.frame(source = shared_diffbind_id)
+  job_history_state <- shiny::reactiveVal(data.frame())
+  eval(diffbind_render)
+}
+environment(diffbind_server) <- list2env(list(seacr_selector_project = seacr_selector_project,
+  two_rep_plan = two_rep_plan, shared_diffbind_id = shared_diffbind_id, diffbind_render = diffbind_render), parent = app_env)
+shiny::testServer(diffbind_server, {
+  session$setInputs(cutrun_diffbind_reference = "A")
+  status_html <- function() output$cutrun_diffbind_jobs_ui$html
+  assert(grepl(">Ready<", status_html(), fixed = TRUE), "eligible CUT&RUN comparison starts ready in the live summary")
+  job_history_state(running_diffbind_job)
+  session$flushReact()
+  assert(grepl(">Running<", status_html(), fixed = TRUE) && grepl("B vs A", status_html(), fixed = TRUE),
+    "the CUT&RUN comparison status renderer follows its Slurm history")
+})
 assert(
   identical(running_status$Status[[1]], "Running") &&
     identical(running_status$`Job ID`[[1]], "12345") &&

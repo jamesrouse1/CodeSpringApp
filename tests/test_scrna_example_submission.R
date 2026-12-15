@@ -37,6 +37,14 @@ shiny::testServer(app$MAIN_SERVER, {
             identical(app$scrna_manifest(p)$input_path, normalizePath(example_matrix)))
   before <- readLines(saved_sheet)
 
+  if (app$PLOTLY_AVAILABLE) {
+    # Plotly delivers lasso events only after the embedding is mounted.
+    stopifnot(!length(scrna_embedding_manual_selection()))
+    session$userData$plotlyShinyEventIDs <- "plotly_selected-scrna_embedding"
+    session$setInputs(`plotly_selected-scrna_embedding` = '[{"key":"A-1"},{"key":"B-1"}]')
+    stopifnot(identical(scrna_embedding_manual_selection(), c("A-1", "B-1")))
+  }
+
   session$setInputs(run_scrna_inspect = 1L)
   stopifnot(length(submission_args) == 1L)
   inspect <- submission_args[[1L]]
@@ -66,5 +74,24 @@ shiny::testServer(app$MAIN_SERVER, {
   stopifnot(identical(qc[[6L]], "qc"), !identical(qc[[5L]], inspect[[5L]]),
             unname(params(qc)[["max_percent_mt"]]) == "7", identical(params(inspect), default),
             identical(readLines(saved_sheet), before))
+
+  # Selecting every population as a reference leaves no possible comparator.
+  # Keep the reference controls usable so the user can recover in place.
+  tab_dir <- file.path(inspect[[4L]], "tables")
+  dir.create(tab_dir, recursive = TRUE, showWarnings = FALSE)
+  groups <- c("B cells", "CD8 T", "NK cells")
+  coords <- data.frame(cell = c("A-1", "B-1", "C-1"), UMAP_1 = 1:3, UMAP_2 = 3:1,
+    cluster = 0:2, cell_type = groups, sample_id = "pbmc3k")
+  write.table(coords, file.path(tab_dir, "umap_coordinates.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+  session$elapse(app$PROGRESS_REFRESH_MS + 1L)
+  session$setInputs(scrna_de_group_column = "cluster")
+  controls <- function() output$scrna_differential_settings_ui$html
+  stopifnot(grepl("Reference cluster(s)", controls(), fixed = TRUE))
+  session$setInputs(scrna_de_group_column = "cell_type", scrna_de_references = groups)
+  stopifnot(grepl("Keep at least one group available", controls(), fixed = TRUE),
+    grepl("scrna_de_references", controls(), fixed = TRUE))
+  session$setInputs(scrna_de_references = groups[c(1L, 3L)], scrna_de_comparisons = "CD8 T")
+  stopifnot(!grepl("Keep at least one group available", controls(), fixed = TRUE),
+    grepl('value="CD8 T" checked', controls(), fixed = TRUE))
 })
 cat("PBMC 3K example project, tutorial defaults, and queued submission snapshots passed.\n")

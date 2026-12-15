@@ -967,6 +967,13 @@ cutrun_nfcore_build_bundle <- function(
     seacr_stringent = seacr_stringent
   )
 
+  # Only the process that created this directory may populate or clean it up.
+  if (!dir.create(paths$run_dir, showWarnings = FALSE)) {
+    if (file.exists(paths$run_dir)) {
+      stop("CUT&RUN nf-core run already exists: ", paths$run_dir, call. = FALSE)
+    }
+    stop("Could not create CUT&RUN nf-core directory: ", paths$run_dir, call. = FALSE)
+  }
   completed <- FALSE
   on.exit(
     if (!completed) {
@@ -1153,6 +1160,8 @@ cutrun_nfcore_prepare_controller_bundle <- function(
     seacr_stringent = seacr_stringent,
     time_limit_hours = time_limit_hours
   )
+  prepared <- FALSE
+  on.exit(if (!prepared) unlink(bundle$paths$run_dir, recursive = TRUE), add = TRUE)
 
   paths <- cutrun_nfcore_controller_paths(
     project,
@@ -1239,6 +1248,7 @@ cutrun_nfcore_prepare_controller_bundle <- function(
   )
 
   bundle$paths <- paths
+  prepared <- TRUE
   bundle
 }
 
@@ -1266,6 +1276,8 @@ cutrun_nfcore_submit_run <- function(
     )
   }
 
+  # A missing host tool is recoverable without leaving a half-created run.
+  executables <- if (!is.function(starter)) nextflow_controller_tools()
   bundle <- cutrun_nfcore_prepare_controller_bundle(
     project = project,
     run_id = run_id,
@@ -1282,7 +1294,8 @@ cutrun_nfcore_submit_run <- function(
   controller <- sarek_start_detached_controller(
     paths = paths,
     mode = "initial",
-    starter = starter
+    starter = starter,
+    executables = executables
   )
 
   submitted_at <- format(

@@ -16,9 +16,14 @@ local({
     opacity = 0.72, ranges = list(x = NULL, y = NULL))
   rows <- scrna_load_map_rows(coords, metadata, c("cell", "UMAP_1", "UMAP_2", "treatment"), filters = settings$filters)
   stopifnot(identical(rows$cell, c("01", "02")))
+  pinned <- scrna_pin_marker_cache(expression, root)
   request <- list(settings = settings, count = 2L, coordinates = coords, metadata = metadata,
-    expression = expression, files = scrna_map_fingerprint(c(coords, metadata, expression)), libraries = .libPaths())
+    expression = pinned, files = scrna_map_fingerprint(c(coords, metadata, pinned)), libraries = .libPaths())
   saveRDS(request, file.path(root, "request.rds"))
+  # An independent worker atomically replacing its cache cannot change this export.
+  replacement <- file.path(root, "new-marker.tsv")
+  writeLines(c("cell\texpression", "02\t99", "01\t99"), replacement)
+  stopifnot(file.rename(replacement, expression), identical(readLines(pinned)[2L], "02\t3.5"))
   scrna_run_figure_export(root)
   png <- file.path(root, "figures", "umap.png")
   pdf <- file.path(root, "figures", "umap.pdf")

@@ -200,6 +200,20 @@ assert(
   "a late bundle failure left a partial run directory behind"
 )
 
+# A second click can finish validating after another session creates the run.
+other_run <- file.path(bundle_root, "concurrent_start")
+app_env$cutrun_nfcore_params <- function(...) {
+  dir.create(other_run)
+  writeLines("first run", file.path(other_run, "existing.txt"))
+  list(input = "x")
+}
+expect_error_matching(
+  app_env$cutrun_nfcore_build_bundle(bundle_project, run_id = "concurrent_start", runtime = runtime),
+  "already exists", "the second start should yield to the run created during validation"
+)
+assert(identical(readLines(file.path(other_run, "existing.txt")), "first run"),
+  "the other session's run must survive")
+
 app_env$cutrun_nfcore_samplesheet <- real_samplesheet
 
 # -------------------------------------------------------------------------
@@ -296,12 +310,39 @@ utils::write.table(no_igg_design, results_project$design_matrix_path,
 for (rep in 1:2) {
   writeLines("chr1\t10\t20", file.path(seacr_dir, paste0(group, "_R", rep, ".seacr.peaks.stringent.bed")))
 }
+sources <- app_env$cutrun_diffbind_peak_source_catalog(results_project)
+assert(identical(sources$source_id, "nfcore_seacr_stringent"),
+  "empty MACS2 files must not offer an unavailable peak source")
+relaxed_peak <- file.path(seacr_dir, paste0(group, "_R1.seacr.peaks.relaxed.bed"))
+writeLines(c("chr1\t10\t20", "chr1\t40\t50"), relaxed_peak)
+writeLines("chr1\t10\t20", macs2_peak)
+invisible(app_env$cutrun_nfcore_result_files(result_paths$called_peaks, "\\.(bed|narrowpeak|broadpeak)$", cache_seconds = 0))
+sources <- app_env$cutrun_diffbind_peak_source_catalog(results_project)
+assert(identical(sources$source_id, c("nfcore_seacr_stringent", "nfcore_seacr_relaxed", "nfcore_macs2_narrow")) &&
+    identical(app_env$cutrun_peak_source_file(results_project, "nfcore_seacr_relaxed", "H3K4me3_rep1", sources), normalizePath(relaxed_peak)) &&
+    identical(app_env$cutrun_peak_source_file(results_project, "nfcore_macs2_narrow", "H3K4me3_rep1", sources), macs2_peak) &&
+    app_env$cutrun_peak_source_total(results_project, "nfcore_seacr_relaxed", "H3K4me3_rep1", sources) == 2L,
+  "each nf-core source must use the matching per-sample caller and settings")
+spike_dir <- file.path(result_paths$alignment, "spikein", "sorted")
+dir.create(spike_dir, recursive = TRUE)
+writeLines("spike-in fixture", file.path(spike_dir, paste0(group, "_R1.spikein.sorted.bam")))
+assert(!nzchar(app_env$cutrun_nfcore_bam_path(results_project, "H3K4me3_rep1")),
+  "a spike-in BAM with the same sample ID must never serve as the genomic BAM")
 expect_error_matching(
   app_env$cutrun_diffbind_sample_sheet(results_project, "Vehicle",
     peak_source_id = "nfcore_seacr_stringent", min_peaks_per_sample = 1L),
   "H3K4me3_rep1: target BAM",
   "a missing nf-core BAM with no resolved path should fail before submitting DiffBind"
 )
+state <- app_env$project_status(results_project, jobs = data.frame(step = "Differential Peaks", slurm_state = "RUNNING"))
+assert(identical(state$step, app_env$pipeline_order(results_project)) &&
+  state$status[state$step == "Differential Peaks"] == "Active",
+  "nf-core status must include the running downstream DiffBind job")
+old_state <- state[1L, c("step", "status", "input", "detail")]
+optimistic <- app_env$optimistic_status(old_state, "Differential Peaks", "one contrast")
+assert(identical(names(optimistic), names(old_state)) &&
+  optimistic$status[optimistic$step == "Differential Peaks"] == "Active",
+  "the first downstream submission must update older nf-core status rows without a column mismatch")
 
 # -------------------------------------------------------------------------
 # Runtime: private NXF_HOME when the shared one is not writable
@@ -420,5 +461,43 @@ if (file.exists(diff_design_path)) {
     "every FASTQ named in the differential example design should exist"
   )
 }
+
+# Both target and IgG libraries must use the same target-genome markdup stage.
+qc_project <- results_project
+qc_project$data_dir <- file.path(root, "paired_qc")
+dir.create(qc_project$data_dir)
+qc_paths <- app_env$cutrun_nfcore_results_paths(qc_project)
+dir.create(dirname(qc_paths$mapping_path), recursive = TRUE)
+qc_mapping <- data.frame(codespring_sample = c("target1", "target2", "target3", "igg1"),
+  nfcore_group = c(rep("target__A", 3), "control__IgG"), replicate = c(1, 2, 3, 1))
+write.table(qc_mapping, qc_paths$mapping_path, sep = "\t", row.names = FALSE, quote = FALSE)
+markdup <- file.path(qc_paths$alignment, "target", "markdup")
+dir.create(markdup, recursive = TRUE)
+writeLines(c("10 + 0 paired in sequencing", "10 + 0 properly paired (100.00% : N/A)"),
+  file.path(markdup, "target__A_R1.flagstat"))
+writeLines("0 + 2 properly paired (N/A : 50.00%)", file.path(markdup, "target__A_R2.flagstat"))
+writeLines("0 + 0 properly paired (0.00% : N/A)", file.path(markdup, "control__IgG_R1.flagstat"))
+writeLines("10 + 0 properly paired (90.00% : N/A)", file.path(markdup, "target__A_R30.flagstat"))
+multiqc_data <- file.path(qc_paths$multiqc, "multiqc_data")
+dir.create(multiqc_data, recursive = TRUE)
+writeLines(c("Sample\treads_properly_paired_percent", "control__IgG_R1\t95"), file.path(multiqc_data, "multiqc_general_stats.txt"))
+qc <- app_env$cutrun_nfcore_alignment_summary_table(qc_project)
+assert(identical(qc$properly_paired_percent, c(100, NA_real_, NA_real_, 0)),
+  "properly paired percentage must use the named sample's markdup QC-passed flagstat percentage")
+
+plots <- file.path(qc_paths$multiqc, "multiqc_plots")
+pdf_plot <- file.path(plots, "pdf", "mqc_fragment_lengths-plot_1.pdf")
+png_plot <- file.path(plots, "png", "mqc_fragment_lengths-plot_1.png")
+dir.create(dirname(pdf_plot), recursive = TRUE)
+dir.create(dirname(png_plot))
+stopifnot(identical(app_env$cutrun_nfcore_multiqc_plot(qc_project, "fragment_lengths-plot"), ""))
+writeLines("%PDF", pdf_plot)
+invisible(file.create(png_plot))
+stopifnot(identical(app_env$cutrun_nfcore_multiqc_plot(qc_project, "fragment_lengths-plot"), normalizePath(pdf_plot)))
+writeBin(as.raw(c(137, 80, 78, 71)), png_plot)
+stopifnot(identical(app_env$cutrun_nfcore_multiqc_plot(qc_project, "fragment_lengths-plot"), normalizePath(png_plot)))
+nfcore_ui <- as.character(app_env$cutrun_results_explorer_ui(TRUE))
+stopifnot(!grepl("R1 Screen", nfcore_ui, fixed = TRUE), grepl("R1 FastQC", nfcore_ui, fixed = TRUE),
+  grepl("R1 Screen", as.character(app_env$cutrun_results_explorer_ui(FALSE)), fixed = TRUE))
 
 cat("CUT&RUN nf-core workshop fixes: PASS\n")

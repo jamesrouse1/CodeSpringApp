@@ -665,6 +665,9 @@ cutrun_nfcore_bam_path <- function(
       directory,
       "\\.bam$"
     )
+    # A spike-in alignment uses the same sample ID as its genomic BAM.
+    # Keep it out of the legacy alignment-directory fallback.
+    files <- files[!grepl("(/spikein/|[.]spikein[.])", files, ignore.case = TRUE)]
 
     if (!length(files)) {
       next
@@ -895,6 +898,57 @@ cutrun_nfcore_peak_path <- function(
   )
 }
 
+
+cutrun_nfcore_multiqc_plot <- function(project, plot_id) {
+  root <- file.path(cutrun_nfcore_results_paths(project)$multiqc, "multiqc_plots")
+  formats <- c("png", "pdf")
+  paths <- file.path(root, formats, paste0("mqc_", plot_id, "_1.", formats))
+  sizes <- file.size(paths)
+  present <- paths[!is.na(sizes) & sizes > 0]
+  if (length(present)) present[[1L]] else ""
+}
+
+cutrun_nfcore_peak_count_paths <- function(project) {
+  file.path(cutrun_nfcore_results_paths(project)$multiqc, "multiqc_data",
+    c("multiqc_primary_peakcounts_plot.txt", "multiqc_consensus_peakcounts_plot.txt"))
+}
+
+cutrun_nfcore_peak_counts <- function(project) {
+  mapping <- cutrun_nfcore_result_mapping(project, cache_seconds = 0)
+  per_sample <- if (NROW(mapping)) paste0(mapping$nfcore_group, "_R", mapping$replicate) else character()
+  paths <- cutrun_nfcore_peak_count_paths(project)
+  tables <- lapply(seq_along(paths), function(i) {
+    counts <- safe_read_table(paths[[i]], col_classes = "character")
+    if (!NROW(counts) || !all(c("Sample", "Peak Count") %in% names(counts))) return(NULL)
+    id <- trimws(counts$Sample)
+    n <- suppressWarnings(as.numeric(counts[["Peak Count"]]))
+    keep <- !is.na(id) & nzchar(id) & is.finite(n) & n >= 0 & n == floor(n)
+    if (!any(keep)) return(NULL)
+    label <- id[keep]
+    if (i == 1L && NROW(mapping)) {
+      match_id <- match(label, per_sample)
+      mapped <- !is.na(match_id)
+      label[mapped] <- as.character(mapping$codespring_sample[match_id[mapped]])
+    }
+    data.frame(Level = if (i == 1L) "Sample" else "Consensus group",
+      `Sample or group` = label, `Peak count` = n[keep], check.names = FALSE)
+  })
+  do.call(rbind, tables)
+}
+
+cutrun_nfcore_macs2_choices <- function(project) {
+  files <- cutrun_nfcore_peak_files(project, "MACS2")
+  if (!length(files)) return(character())
+  # The canonical nf-core names carry the complete sample ID, including the
+  # replicate. Keep the published ID for imported results without a mapping.
+  id <- sub("[.]macs2_peaks[.](narrowPeak|broadPeak)$", "", basename(files), ignore.case = TRUE)
+  mapping <- cutrun_nfcore_result_mapping(project, cache_seconds = 0)
+  if (NROW(mapping)) {
+    index <- match(id, paste0(mapping$nfcore_group, "_R", mapping$replicate))
+    id[!is.na(index)] <- as.character(mapping$codespring_sample[index[!is.na(index)]])
+  }
+  stats::setNames(files, paste(id, tools::file_ext(files), sep = " — "))
+}
 
 cutrun_nfcore_multiqc_path <- function(
   project
@@ -1212,9 +1266,23 @@ cutrun_nfcore_alignment_summary_table <- function(project) {
 
   normalisation <- cutrun_nfcore_run_normalisation(paths$params_path)
   bowtie2 <- read_multiqc("multiqc_bowtie2.txt")
-  flagstat <- read_multiqc("multiqc_samtools_flagstat.txt")
   general <- read_multiqc("multiqc_general_stats.txt")
   picard <- read_multiqc("multiqc_picard_dups.txt")
+
+  # MultiQC can combine several BAM stages under a single sample name.
+  # Use the target-genome markdup BAM for every library, including IgG.
+  markdup_dir <- file.path(paths$output_dir, "02_alignment", "bowtie2", "target", "markdup")
+  properly_paired_percent <- function(sample_id) {
+    path <- file.path(markdup_dir, paste0(sample_id, ".flagstat"))
+    if (!file.exists(path) || file.access(path, 4L) != 0L) return(NA_real_)
+    lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) character())
+    # samtools reports QC-passed and QC-failed percentages in that order.
+    # A zero denominator appears as N/A; a measured zero appears as 0.00%.
+    pattern <- "^\\s*[0-9]+\\s*\\+\\s*[0-9]+\\s+properly paired\\s*\\(\\s*([0-9]+(?:\\.[0-9]+)?)%\\s*:"
+    matches <- regmatches(lines, regexec(pattern, lines, perl = TRUE))
+    found <- Filter(length, matches)
+    if (length(found) == 1L) as.numeric(found[[1L]][[2L]]) else NA_real_
+  }
 
   exact_sample_row <- function(df, sample_id) {
     if (!NROW(df) || !"Sample" %in% names(df)) {
@@ -1290,7 +1358,6 @@ cutrun_nfcore_alignment_summary_table <- function(project) {
     )
 
     bt <- exact_sample_row(bowtie2, nfcore_sample)
-    fs <- exact_sample_row(flagstat, nfcore_sample)
     gs <- exact_sample_row(general, nfcore_sample)
     pc <- exact_sample_row(picard, nfcore_sample)
 
@@ -1399,11 +1466,6 @@ cutrun_nfcore_alignment_summary_table <- function(project) {
       "PERCENT_DUPLICATION$"
     )
 
-    properly_paired_pct <- number_matching(
-      gs,
-      "reads_properly_paired_percent$"
-    )
-
     bedgraph <- tryCatch(
       cutrun_nfcore_bedgraph_path(
         project,
@@ -1429,7 +1491,7 @@ cutrun_nfcore_alignment_summary_table <- function(project) {
       spikein_scale_factor = spikein$scale_factor,
       normalized_bedgraph = bedgraph,
       overall_alignment_rate = overall_rate,
-      properly_paired_percent = properly_paired_pct,
+      properly_paired_percent = properly_paired_percent(nfcore_sample),
       stringsAsFactors = FALSE,
       check.names = FALSE
     )

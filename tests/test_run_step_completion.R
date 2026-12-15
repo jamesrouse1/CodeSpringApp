@@ -26,7 +26,7 @@ stopifnot(check(c("COMPLETED", "PENDING"), "Complete") == "pending",
 # Mock both scheduler commands while exercising the production history cache.
 e <- new.env(parent = globalenv())
 helpers <- c("%||%", "extract_job_id", "extract_output_field", "job_history", "job_history_file_signature",
-             "job_history_cache_key", "project_job_rows", "active_slurm_states", "recent_submission")
+             "job_history_cache_key", "project_job_rows", "project_job_records", "active_slurm_states", "recent_submission")
 for (x in parse("app.R")) {
   if (is.call(x) && identical(x[[1]], as.name("<-")) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% helpers) eval(x, e)
 }

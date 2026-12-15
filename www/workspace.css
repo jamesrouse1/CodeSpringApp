@@ -615,3 +615,10 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 }
 
 #run_step_cards > [data-run-project][hidden] { display: none !important; }
+.scrna-pca-elbow-preview img {
+  display: block;
+  max-height: 280px;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+}
