@@ -17362,7 +17362,7 @@ app_css <- "
 .native-results-host :is(.main-tabs, .tab-content, .tab-pane, .main-panel) { min-width:0; max-width:100%; }
 .native-results-host img { max-width:100% !important; height:auto !important; object-fit:contain !important; }
 .native-results-host .shiny-plot-output, .native-results-host .plot-output { max-width:100% !important; max-height:620px !important; }
-.native-results-host img[src*='pca'], .native-results-host img[src*='volcano'] { max-height:620px !important; width:auto !important; }
+.native-results-host img:is([src*='pca'], [src*='volcano']):not(.rna-comparison-figure img) { max-height:620px !important; width:auto !important; }
 .web-context-chip { display:inline-flex; align-items:center; gap:6px; border:1px solid #d8dde8; border-radius:999px; background:#ffffff; color:#304a66; font-size:12px; font-weight:800; padding:6px 10px; box-shadow:0 6px 16px rgba(20,38,64,.05); max-width:100%; }
 .web-context-chip span { color:#657084; font-weight:700; }
 .dataTables_wrapper { width:100%; max-width:100%; overflow-x:auto; }
