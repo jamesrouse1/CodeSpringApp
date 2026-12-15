@@ -5,6 +5,29 @@
   var tablists = ".native-results-host .main-tabs > .tabbable > .nav-tabs, " +
                  ".sarek-section-tabs > .tabbable > .nav-tabs";
 
+  // A srcdoc report inherits the app's base URL. Keep its table of contents
+  // inside the report while allowing the report's own interactive controls.
+  document.addEventListener("load", function (event) {
+    var frame = event.target;
+    if (!(frame instanceof HTMLIFrameElement) || !frame.classList.contains("csl-html-report")) return;
+    var report = frame.contentDocument;
+    if (!report || report.location.pathname !== "srcdoc") return;
+    report.addEventListener("click", function (event) {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      var link = event.target.closest("a[href^='#']");
+      if (!link || link.target || link.hasAttribute("data-toggle") || link.hasAttribute("data-bs-toggle")) return;
+      var fragment = link.getAttribute("href").slice(1);
+      if (!fragment) return;
+      var id;
+      try { id = decodeURIComponent(fragment); } catch (error) { return; }
+      var section = report.getElementById(id) || report.getElementsByName(id)[0];
+      if (section) {
+        event.preventDefault();
+        section.scrollIntoView();
+      }
+    });
+  }, true);
+
   function addPicker(list) {
     if (list.previousElementSibling && list.previousElementSibling.classList.contains("explorer-view-picker")) return;
     var links = Array.from(list.querySelectorAll(":scope > li > a[data-toggle='tab']"));

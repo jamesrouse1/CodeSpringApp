@@ -78,6 +78,12 @@ for (type in c("atac", "chip", "cutrun")) {
     stopifnot(mode())
     set(trimmed_id, TRUE)
     stopifnot(grepl("report for another sample", report()))
+    writeLines("raw report for another sample", data_file("fastqc", "aliased10_R1_fastqc.html"))
+    poll()
+    set(trimmed_id, FALSE)
+    checkpoint <- mode_renders
+    set(paste0(prefix, "_qc_sample"), "sample1")
+    stopifnot(mode_renders == checkpoint, grepl("raw report for first sample", report()))
     session$setInputs(project_id = "second")
     stopifnot(!mode(), !grepl("report for another sample", report()))
   })

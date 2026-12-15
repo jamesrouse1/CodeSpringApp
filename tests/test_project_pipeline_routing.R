@@ -52,4 +52,29 @@ shiny::testServer(app$MAIN_SERVER, {
   session$setInputs(analysis = "RNA-seq")
   stopifnot(!existing_project_selected(), identical(names(filtered_projects()), rna$id))
 })
+# Idle display polls across views share a result. A changed controller record
+# invalidates it immediately, and live jobs continue to check Slurm each time.
+p <- list(id = "cutrun/idle", name = "idle", analysis = "CUT&RUN", analysis_key = "cutrun", data_dir = file.path(root, "idle", "data"))
+dir.create(p$data_dir, recursive = TRUE)
+paths <- app$cutrun_nfcore_controller_paths(p)
+dir.create(paths$internal_dir, recursive = TRUE, showWarnings = FALSE)
+checks <- 0L
+state <- "COMPLETED"
+app$cutrun_nfcore_run_status <- function(...) {
+  checks <<- checks + 1L
+  list(state = state, controller_alive = state == "RUNNING", active_children = as.integer(state == "RUNNING"))
+}
+read_status <- function() app$cutrun_nfcore_display_status(p)$state
+stopifnot(identical(read_status(), "COMPLETED"), identical(read_status(), "COMPLETED"), checks == 1L)
+writeLines("resumed", paths$controller_info)
+state <- "RUNNING"
+stopifnot(identical(read_status(), state), identical(read_status(), state), checks == 3L)
+state <- "FAILED"
+stopifnot(identical(read_status(), state), identical(read_status(), state), checks == 4L)
+writeLines("new submission", paths$submission_record)
+state <- "RUNNING"
+stopifnot(identical(read_status(), state), checks == 5L)
+p$data_dir <- file.path(root, "another", "data")
+dir.create(p$data_dir, recursive = TRUE)
+stopifnot(identical(read_status(), state), checks == 6L)
 cat("Pipeline-specific project creation, gallery, Run Pipeline cards and unchanged CUT&RUN polling passed.\n")

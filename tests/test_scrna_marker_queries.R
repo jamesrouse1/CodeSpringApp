@@ -45,6 +45,13 @@ write_cache <- function(path, value) {
 
 shiny::testServer(app$MAIN_SERVER, {
   session$setInputs(analysis = "scRNA-seq", project_id = "__new__", web_main_tabs = "Setup")
+  session$setInputs(scrna_embedding_gene_exact = "GAP", scrna_violin_gene_exact = "CD")
+  stopifnot(!nzchar(scrna_embedding_selected_gene()), !nzchar(scrna_violin_selected_gene()))
+  session$setInputs(scrna_embedding_gene_exact = "GAPDH", scrna_embedding_gene_apply = 1L,
+    scrna_violin_gene_exact = "CD74", scrna_violin_gene_apply = 1L)
+  stopifnot(identical(scrna_embedding_selected_gene(), "GAPDH"), identical(scrna_violin_selected_gene(), "CD74"))
+  session$setInputs(scrna_embedding_gene_exact = "N", scrna_violin_gene_exact = "C")
+  stopifnot(identical(scrna_embedding_selected_gene(), "GAPDH"), identical(scrna_violin_selected_gene(), "CD74"))
   gene <- "CD8A (test)"
   values <- scrna_dashboard_marker_values(p, gene)
   stopifnot(identical(values$expression, c(2, 0)), length(submitted) == 0L)

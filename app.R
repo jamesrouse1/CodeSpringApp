@@ -17,7 +17,7 @@ table_output <- function(output_id) {
 
 pvalue_columns <- function(df) {
   if (is.null(df) || !NCOL(df)) return(character(0))
-  names(df)[grepl("(^p$|pvalue|p\\.value|p_value|^p_val(_adj)?$|p-val|p\\.val|padj|adj\\.p|fdr|qvalue|q\\.value|q_value|q-val)", names(df), ignore.case = TRUE)]
+  names(df)[grepl("(^p$|pvalue|p\\.value|p_value|^p_val(_adj)?$|^pvals?(_adj)?$|p-val|p\\.val|padj|adj\\.p|fdr|qvalue|q\\.value|q_value|q-val)", names(df), ignore.case = TRUE)]
 }
 
 pvalue_render_js <- function(digits = 3) {
@@ -123,7 +123,7 @@ normalize_csl_table_data <- function(df) {
   df
 }
 
-render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y = "520px", escape = TRUE, selection = "multiple") {
+render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y = "520px", escape = TRUE, selection = "multiple", empty_message = NULL, scroll_collapse = FALSE) {
   expr_call <- substitute(expr)
   expr_env <- parent.frame()
   if (DT_AVAILABLE) {
@@ -133,7 +133,7 @@ render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y 
         error = function(e) data.frame(Message = paste("Unable to render this table:", conditionMessage(e)), check.names = FALSE)
       )
       df <- normalize_csl_table_data(df)
-      if (!NROW(df)) df <- data.frame()
+      if (!NROW(df) && is.null(empty_message)) df <- data.frame()
       pvalue_cols_all <- pvalue_columns(df)
       column_defs <- smart_table_column_defs(df)
       large_table <- NROW(df) > 2000L
@@ -148,9 +148,10 @@ render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y 
         rownames = FALSE,
         escape = escape,
         selection = selection,
-        options = list(
+        options = c(list(
           scrollX = TRUE,
           scrollY = scroll_y,
+          scrollCollapse = scroll_collapse,
           pageLength = page_length,
           lengthMenu = length_menu,
           paging = TRUE,
@@ -161,7 +162,7 @@ render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y 
           processing = large_table,
           searchDelay = 350,
           columnDefs = column_defs
-        )
+        ), if (!is.null(empty_message)) list(language = list(emptyTable = empty_message)))
       )
       numeric_cols <- names(df)[vapply(df, is.numeric, logical(1))]
       if (length(numeric_cols)) {
@@ -185,7 +186,7 @@ render_csl_table <- function(expr, page_length = 50, editable = FALSE, scroll_y 
         error = function(e) data.frame(Message = paste("Unable to render this table:", conditionMessage(e)), check.names = FALSE)
       )
       df <- normalize_csl_table_data(df)
-      if (!NROW(df)) return(data.frame())
+      if (!NROW(df)) return(if (is.null(empty_message)) data.frame() else data.frame(Message = empty_message))
       df <- utils::head(format_pvalues_for_display(df), 50)
       if (is.numeric(escape)) {
         for (i in seq_len(NCOL(df))[escape]) {
@@ -2503,6 +2504,11 @@ expand_peakid_stats_table <- function(x) {
 safe_read_result_table <- function(path, n = 5000) {
   if (!file.exists(path)) return(data.frame())
   ext <- tolower(tools::file_ext(path))
+  # MACS writes a tab-delimited peak table with a commented run header.
+  if (grepl("_peaks\\.xls$", basename(path), ignore.case = TRUE)) {
+    return(tryCatch(utils::read.delim(path, comment.char = "#", quote = "", check.names = FALSE,
+      nrows = if (is.finite(n)) n else -1L), error = function(e) data.frame()))
+  }
   if (ext %in% c("bed", "bedgraph", "narrowpeak", "broadpeak")) {
     x <- tryCatch(utils::read.table(path, sep = "\t", header = FALSE, quote = "", comment.char = "", check.names = FALSE, nrows = n), error = function(e) data.frame())
     if (NROW(x)) {
@@ -2825,13 +2831,10 @@ cutrun_design_prepare <- function(
     logical(1)
   )
 
-  for (column in setdiff(
-    names(df),
-    "include"
-  )) {
-    df[[column]] <- as.character(
-      df[[column]]
-    )
+  for (column in setdiff(names(df), "include")) {
+    values <- as.character(df[[column]])
+    values[is.na(values)] <- ""
+    df[[column]] <- values
   }
 
   if (isTRUE(infer_missing)) {
@@ -4224,7 +4227,7 @@ design_editor_from_project <- function(project, metadata_cols = NULL) {
     df <- safe_read_table(project$design_matrix_path, col_classes = if (isTRUE(project$counts_only)) "character" else NA)
     if (NROW(df)) {
       if (!"sample" %in% names(df)) names(df)[1] <- "sample"
-      df$include <- TRUE
+      df$include <- if ("include" %in% names(df)) vapply(df$include, as_design_bool, logical(1)) else TRUE
       df$status <- "saved"
       df <- df[, c("include", setdiff(names(df), c("include", "status")), "status"), drop = FALSE]
       if (is_chip_project(project)) df <- infer_chip_metadata(df)
@@ -4521,8 +4524,18 @@ peak_annotation_input_files <- function(project) {
 peak_annotation_result_files <- function(project) {
   roots <- file.path(project$data_dir, c("macs2", "diffbind", "cutrun_diffbind"))
   files <- unlist(lapply(roots[dir.exists(roots)], function(root) {
-    list.files(root, pattern = "_annotated(_with_stats)?\\.txt$", recursive = TRUE, full.names = TRUE)
+    list.files(root, pattern = "_annotated(_with_stats)?\\.txt$|^(significant_)?differential_peaks_annotated\\.tsv$",
+      recursive = TRUE, full.names = TRUE)
   }), use.names = FALSE)
+  if (!length(files)) return(character())
+  # DiffBind also writes the TSV when HOMER is unavailable. Only show tables
+  # that actually include HOMER annotations in this view.
+  files <- files[vapply(files, function(path) {
+    if (!endsWith(path, ".tsv")) return(TRUE)
+    if (file.access(path, 4) != 0) return(FALSE)
+    header <- readLines(path, n = 1L, warn = FALSE)
+    length(header) > 0L && any(startsWith(strsplit(header, "\t", fixed = TRUE)[[1]], "HOMER_"))
+  }, logical(1))]
   files <- sort(unique(files[file.exists(files) & vapply(files, file_size_for, numeric(1)) > 0]))
   stats::setNames(files, relative_result_labels(project, files))
 }
@@ -5749,6 +5762,7 @@ log_label_from_path <- function(path, fallback = "Log") {
 
 canonical_log_tool <- function(step, fallback = "Job") {
   step <- as.character(step %||% fallback)
+  if (startsWith(step, "nf-core/cutandrun · ")) return(step)
   key <- gsub("[^a-z0-9]+", "", tolower(step))
   if (key %in% c("nfcorecutandrun", "nfcorecutrun")) return("nf-core/cutandrun")
   if (grepl("fastqc", key)) return("FastQC")
@@ -5823,6 +5837,7 @@ log_entries <- function(project, jobs = job_history(project)) {
     }
   }
 
+  task_logs <- NULL
   if (is_nfcore_cutrun_project(project)) {
     paths <- cutrun_nfcore_controller_paths(project, run_id = "nfcore_cutandrun")
     files <- c("Controller stdout" = paths$stdout, "Controller stderr" = paths$stderr,
@@ -5832,6 +5847,7 @@ log_entries <- function(project, jobs = job_history(project)) {
     for (label in names(files)) {
       add_row("nf-core/cutandrun", "workflow", "Workflow", files[[label]], label)
     }
+    task_logs <- cutrun_nfcore_task_logs(project)
   }
 
   if ((is_atac_project(project) || is_chip_project(project)) && length(design_samples)) {
@@ -5851,6 +5867,7 @@ log_entries <- function(project, jobs = job_history(project)) {
     }
   }
 
+  if (NROW(task_logs)) rows[[length(rows) + 1L]] <- task_logs
   if (!length(rows)) {
     return(data.frame(tool = character(), log_type = character(), scope_type = character(), scope = character(), label = character(), job_id = character(), path = character()))
   }
@@ -5878,9 +5895,9 @@ log_file_choices <- function(entries) {
   stats::setNames(entries$path, labels)
 }
 
-view_logs_button <- function(step, job_id = "", label = "Logs") {
+view_logs_button <- function(step, job_id = "", label = "Logs", status = "") {
   tags$button(type = "button", class = "btn btn-default btn-sm",
-    `data-csl-log-step` = canonical_log_tool(step), `data-csl-log-job` = job_id,
+    `data-csl-log-step` = canonical_log_tool(step), `data-csl-log-job` = job_id, `data-csl-log-status` = status,
     `aria-label` = paste(label, "for", step, if (nzchar(job_id)) paste("job", job_id)), label)
 }
 
@@ -5985,6 +6002,35 @@ status_signature <- function(status) {
   paste(apply(status[, cols, drop = FALSE], 1, paste, collapse = "::"), collapse = "||")
 }
 
+# Completed detached workflows otherwise query Slurm for every open view.
+# Never use this display cache to decide whether a workflow can be (re)submitted.
+cutrun_nfcore_display_status <- local({
+  cache <- new.env(parent = emptyenv())
+  function(project) {
+    paths <- cutrun_nfcore_controller_paths(project)
+    key <- paths$run_dir
+    watch <- c(paths$submission_record, paths$runtime_status, paths$controller_info, paths$active_children)
+    signature <- file.info(watch, extra_cols = FALSE)[, c("size", "mtime", "ctime"), drop = FALSE]
+    previous <- cache[[key]]
+    now <- as.numeric(Sys.time())
+    if (!is.null(previous) && previous$until > now && identical(previous$signature, signature)) return(previous$status)
+
+    status <- cutrun_nfcore_run_status(project)
+    idle <- status$state %in% c("NOT_STARTED", "COMPLETED", "FAILED", "INCOMPLETE", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY")
+    if (idle && !isTRUE(status$controller_alive) && identical(as.integer(status$active_children %||% 0L), 0L)) {
+      if (length(cache) >= 64L && is.null(previous)) {
+        keys <- ls(cache, all.names = TRUE)
+        oldest <- which.min(vapply(keys, function(item) cache[[item]]$until, numeric(1)))
+        rm(list = keys[oldest], envir = cache)
+      }
+      cache[[key]] <- list(until = now + 60, signature = signature, status = status)
+    } else if (!is.null(previous)) {
+      rm(list = key, envir = cache)
+    }
+    status
+  }
+})
+
 project_status <- function(project, jobs = NULL, progress = NULL, active_states = NULL) {
   # Backend-aware nf-core CUT&RUN status.
   if (
@@ -5992,10 +6038,7 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
     is_nfcore_cutrun_project(project)
   ) {
     nf_status <- tryCatch(
-      cutrun_nfcore_run_status(
-        project,
-        run_id = "nfcore_cutandrun"
-      ),
+      cutrun_nfcore_display_status(project),
       error = function(e) {
         list(
           state = "STATUS_ERROR",
@@ -6100,7 +6143,7 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
       if (existing_processed_ready) "Existing processed embedding retained; reconstruction is optional" else if (NROW(detected)) "QC can be rerun from raw counts for a reproducible checkpoint" else "",
       if (detected_any("pca_detected")) "PCA available from the input object" else "",
       if (detected_any("umap_detected") || detected_any("clusters_detected")) "Embedding or clusters available from the input object" else "",
-      if ("annotation_columns_detected" %in% names(detected) && any(nzchar(trimws(as.character(detected$annotation_columns_detected))), na.rm = TRUE)) "Existing annotation field detected and available for retention" else ""
+      if ("annotation_columns_detected" %in% names(detected) && any(!is.na(detected$annotation_columns_detected) & nzchar(trimws(as.character(detected$annotation_columns_detected))))) "Existing annotation field detected and available for retention" else ""
     )
     status_one <- function(step, marker_path) {
       complete <- if (identical(step, "Alignment & counting")) {
@@ -6113,10 +6156,11 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
       hit <- if (NROW(jobs) && all(c("step", "slurm_state") %in% names(jobs))) jobs[canonical_job_step(jobs$step) == canonical_job_step(step), , drop = FALSE] else data.frame()
       if (NROW(hit)) {
         states <- toupper(trimws(as.character(hit$slurm_state)))
+        states[is.na(states)] <- ""
         if (any(states %in% toupper(active_slurm_states()))) return("Active")
-        if (complete) return("Complete")
         latest <- tail(states, 1)
-        if (latest %in% c("FAILED", "CANCELLED", "CANCELLED+", "TIMEOUT", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "BOOT_FAIL")) return(if (grepl("CANCELLED", latest, fixed = TRUE)) "Cancelled" else "Likely failed")
+        if (startsWith(latest, "CANCELLED")) return("Cancelled")
+        if (latest %in% c("FAILED", "TIMEOUT", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "BOOT_FAIL")) return("Likely failed")
       }
       if (complete) "Complete" else "Not started"
     }
@@ -6745,9 +6789,7 @@ cutrun_nfcore_progress_status_class <- function(
 }
 
 
-cutrun_nfcore_read_trace <- function(
-  project
-) {
+cutrun_nfcore_read_trace <- function(project, include_logs = FALSE) {
   path <- cutrun_nfcore_progress_paths(
     project
   )$trace
@@ -6884,7 +6926,7 @@ cutrun_nfcore_read_trace <- function(
     )
   }
 
-  data.frame(
+  result <- data.frame(
     label = labels,
     stage = vapply(
       process_values,
@@ -6900,6 +6942,50 @@ cutrun_nfcore_read_trace <- function(
     stringsAsFactors = FALSE,
     check.names = FALSE
   )
+  if (include_logs) {
+    field <- function(column) if (column %in% names(trace)) as.character(trace[[column]]) else rep("", NROW(trace))
+    result$hash <- field("hash")
+    result$job_id <- field("native_id")
+    result$task <- sub("^.*:", "", sub(" \\(.*$", "", process_values))
+  }
+  result
+}
+
+cutrun_nfcore_task_logs <- function(project) {
+  trace <- cutrun_nfcore_read_trace(project, include_logs = TRUE)
+  if (!NROW(trace)) return(NULL)
+  # Nextflow prints abbreviated hashes in trace.tsv. Match them only against
+  # this run's immediate hash directories; never walk through large task outputs.
+  valid <- !is.na(trace$hash) & grepl("^[[:xdigit:]]{2}/[[:xdigit:]]{6,126}$", trace$hash)
+  trace <- trace[valid, , drop = FALSE]
+  work <- file.path(cutrun_nfcore_progress_paths(project)$internal_dir, "work")
+  if (!NROW(trace) || !dir.exists(work)) return(NULL)
+  directories <- rep(NA_character_, NROW(trace))
+  for (ix in split(seq_len(NROW(trace)), dirname(trace$hash))) {
+    prefix <- dirname(trace$hash[ix[1L]])
+    parent <- file.path(work, prefix)
+    candidates <- list.files(parent, pattern = "^[[:xdigit:]]+$")
+    matches <- pmatch(basename(trace$hash[ix]), candidates, duplicates.ok = TRUE)
+    found <- !is.na(matches)
+    directories[ix[found]] <- file.path(parent, candidates[matches[found]])
+  }
+  present <- !is.na(directories)
+  if (!any(present)) return(NULL)
+  trace <- trace[present, , drop = FALSE]
+  logs <- file.path(directories[present], ".command.log")
+  present <- file_test("-f", logs) & file.access(logs, 4L) == 0L
+  trace <- trace[present, , drop = FALSE]
+  if (!NROW(trace)) return(NULL)
+  aliases <- cutrun_nfcore_sample_aliases(project)
+  scope <- cutrun_nfcore_task_sample(trace$label, aliases)
+  sample <- nzchar(scope)
+  scope[!sample] <- "Workflow"
+  job_id <- ifelse(!is.na(trace$job_id) & grepl("^[0-9]+$", trace$job_id), trace$job_id, "")
+  failed <- trace$status_class == "failed"
+  task_label <- ifelse(failed, paste(trace$task, "(failed attempt)"), trace$task)
+  data.frame(tool = paste("nf-core/cutandrun", trace$stage, sep = " · "), log_type = ifelse(failed, "task_failure", "task"),
+    scope_type = ifelse(sample, "Sample", "Run"), scope = scope, label = task_label,
+    job_id = job_id, path = logs[present], stringsAsFactors = FALSE)
 }
 
 
@@ -7245,81 +7331,24 @@ cutrun_nfcore_sample_aliases <- function(
         names(sheet)
       )
 
-      if (
-        nzchar(group_col) &&
-        length(fastq_cols)
-      ) {
+      if (nzchar(group_col) && nzchar(replicate_col) && length(fastq_cols)) {
+        original_names <- stats::setNames(as.list(samples), samples)
+        file_owners <- list()
+        if ("filename" %in% names(design)) {
+          # A user can rename a sample while preserving its sequencer filenames.
+          reads <- lapply(gsub(";", ",", design$filename, fixed = TRUE), split_fastq_path_list)
+          file_owners <- split(rep(as.character(design$sample), lengths(reads)),
+            basename(as.character(unlist(reads, use.names = FALSE))))
+        }
         for (i in seq_len(NROW(sheet))) {
-          fastq_text <- paste(
-            unlist(
-              sheet[
-                i,
-                fastq_cols,
-                drop = FALSE
-              ],
-              use.names = FALSE
-            ),
-            collapse = " "
-          )
-
-          fastq_key <- cutrun_nfcore_normalized_key(
-            fastq_text
-          )
-
-          for (sample in samples) {
-            sample_key <- cutrun_nfcore_normalized_key(
-              sample
-            )
-
-            if (
-              !nzchar(sample_key) ||
-              !grepl(
-                sample_key,
-                fastq_key,
-                fixed = TRUE
-              )
-            ) {
-              next
-            }
-
-            group <- trimws(
-              as.character(
-                sheet[[group_col]][[i]]
-              )
-            )
-
-            extras <- character(0)
-
-            if (
-              nzchar(replicate_col) &&
-              nzchar(group)
-            ) {
-              replicate <- trimws(
-                as.character(
-                  sheet[[replicate_col]][[i]]
-                )
-              )
-
-              if (nzchar(replicate)) {
-                extras <- c(
-                  extras,
-                  paste0(
-                    group,
-                    "_R",
-                    replicate
-                  )
-                )
-              }
-            }
-
-            aliases[[sample]] <- unique(
-              c(
-                aliases[[sample]],
-                extras[
-                  nzchar(extras)
-                ]
-              )
-            )
+          filenames <- basename(as.character(unlist(sheet[i, fastq_cols, drop = FALSE], use.names = FALSE)))
+          owners <- unique(unlist(file_owners[filenames], use.names = FALSE))
+          if (length(owners) > 1L) next
+          sample <- if (length(owners)) owners[[1L]] else cutrun_nfcore_task_sample(paste(filenames, collapse = " "), original_names)
+          group <- trimws(as.character(sheet[[group_col]][i]))
+          replicate <- trimws(as.character(sheet[[replicate_col]][i]))
+          if (nzchar(sample) && !is.na(group) && nzchar(group) && !is.na(replicate) && nzchar(replicate)) {
+            aliases[[sample]] <- unique(c(aliases[[sample]], paste0(group, "_R", replicate)))
           }
         }
       }
@@ -7330,48 +7359,29 @@ cutrun_nfcore_sample_aliases <- function(
 }
 
 
-cutrun_nfcore_task_sample <- function(
-  label,
-  aliases
-) {
-  if (!length(aliases)) {
-    return("")
-  }
+cutrun_nfcore_task_sample <- function(label, aliases) {
+  labels <- tolower(as.character(label))
+  best_sample <- rep("", length(labels))
+  best_length <- integer(length(labels))
+  if (!length(aliases) || !length(labels)) return(best_sample)
 
-  label_key <- cutrun_nfcore_normalized_key(
-    label
-  )
-
-  if (!nzchar(label_key)) {
-    return("")
-  }
-
-  best_sample <- ""
-  best_length <- 0L
-
+  # Match each alias against all task labels at once. A more specific matching
+  # sample name wins, including when a design contains both Sample and Sample_A.
   for (sample in names(aliases)) {
-    candidates <- unique(
-      c(
-        sample,
-        aliases[[sample]]
-      )
-    )
-
-    for (candidate in candidates) {
+    for (candidate in unique(c(sample, aliases[[sample]]))) {
       key <- cutrun_nfcore_normalized_key(candidate)
-      if (!nzchar(key) || nchar(key) <= best_length) next
+      if (is.na(key) || !nzchar(key)) next
       pattern <- paste0(
         "(^|[^a-z0-9])",
         gsub("([][{}()+*^$|\\\\.?])", "\\\\\\1", tolower(trimws(candidate)), perl = TRUE),
         "($|[^a-z0-9])"
       )
-      if (grepl(pattern, tolower(label))) {
-        best_sample <- sample
-        best_length <- nchar(key)
-      }
+      length_key <- nchar(key)
+      matched <- best_length < length_key & grepl(pattern, labels)
+      best_sample[matched] <- sample
+      best_length[matched] <- length_key
     }
   }
-
   best_sample
 }
 
@@ -7380,9 +7390,7 @@ cutrun_nfcore_progress_snapshot <- function(
   project
 ) {
   status <- tryCatch(
-    cutrun_nfcore_run_status(
-      project
-    ),
+    cutrun_nfcore_display_status(project),
     error = function(e) {
       list(
         state = "STATUS_ERROR",
@@ -7434,9 +7442,8 @@ cutrun_nfcore_progress_snapshot <- function(
           rows$status_class == "active"
         )
 
-        failed <- sum(
-          rows$status_class %in% c("failed", "ignored")
-        )
+        failed <- sum(rows$status_class == "failed")
+        ignored <- sum(rows$status_class == "ignored")
 
         data.frame(
           stage = stage,
@@ -7446,6 +7453,7 @@ cutrun_nfcore_progress_snapshot <- function(
           completed = completed,
           active = active,
           failed = failed,
+          ignored = ignored,
           observed = NROW(rows),
           stringsAsFactors = FALSE,
           check.names = FALSE
@@ -7454,26 +7462,17 @@ cutrun_nfcore_progress_snapshot <- function(
     )
   )
 
+  workflow_state <- toupper(as.character(status$state %||% "NOT_STARTED"))
   current_stage <- ""
-
-  active_stage <- stage_summary$stage[
-    stage_summary$status == "Running"
-  ]
-
+  active_stage <- stage_summary$stage[stage_summary$status == "Running"]
   if (length(active_stage)) {
-    current_stage <- active_stage[[1]]
-  } else {
-    waiting_stage <- stage_summary$stage[
-      stage_summary$status %in%
-        c(
-          "Waiting",
-          "Partial"
-        )
-    ]
-
-    if (length(waiting_stage)) {
-      current_stage <- waiting_stage[[1]]
-    }
+    current_stage <- active_stage[[1L]]
+  } else if (workflow_state %in% c("SUBMITTED", "PENDING", "CONFIGURING", "RUNNING", "COMPLETING")) {
+    partial_stage <- stage_summary$stage[stage_summary$status == "Partial"]
+    if (length(partial_stage)) current_stage <- partial_stage[[1L]]
+  } else if (workflow_state == "FAILED") {
+    failed_stage <- stage_summary$stage[stage_summary$status == "Failed"]
+    if (length(failed_stage)) current_stage <- failed_stage[[1L]]
   }
 
   aliases <- cutrun_nfcore_sample_aliases(
@@ -7481,12 +7480,7 @@ cutrun_nfcore_progress_snapshot <- function(
   )
 
   if (NROW(tasks)) {
-    tasks$sample <- vapply(
-      tasks$label,
-      cutrun_nfcore_task_sample,
-      character(1),
-      aliases = aliases
-    )
+    tasks$sample <- cutrun_nfcore_task_sample(tasks$label, aliases)
   } else {
     tasks$sample <- character()
   }
@@ -7505,12 +7499,8 @@ cutrun_nfcore_progress_snapshot <- function(
   }
 
   list(
-    workflow_state = toupper(
-      as.character(
-        status$state %||%
-          "NOT_STARTED"
-      )
-    ),
+    has_submission = isTRUE(status$has_submission),
+    workflow_state = workflow_state,
     controller_alive = isTRUE(
       status$controller_alive
     ),
@@ -7615,9 +7605,9 @@ cutrun_nfcore_progress_overview_ui <- function(
           3,
           tags$strong("Workflow"),
           tags$div(
-            cutrun_nfcore_workflow_label(
-              snapshot$workflow_state
-            )
+            if (snapshot$trace_tasks > 0L || isTRUE(snapshot$has_submission)) {
+              view_logs_button("nf-core/cutandrun", label = cutrun_nfcore_workflow_label(snapshot$workflow_state))
+            } else cutrun_nfcore_workflow_label(snapshot$workflow_state)
           )
         ),
         column(
@@ -7689,7 +7679,8 @@ cutrun_nfcore_progress_overview_ui <- function(
             tags$th("Status"),
             tags$th("Completed"),
             tags$th("Active"),
-            tags$th("Failed")
+            tags$th("Failed"),
+            if (any(stages$ignored > 0L)) tags$th("Ignored")
           )
         ),
         tags$tbody(
@@ -7711,7 +7702,9 @@ cutrun_nfcore_progress_overview_ui <- function(
                   row$stage[[1]]
                 ),
                 tags$td(
-                  row$status[[1]]
+                  if (row$observed[[1]] > 0L) {
+                    view_logs_button(paste("nf-core/cutandrun", row$stage[[1]], sep = " · "), label = row$status[[1]], status = row$status[[1]])
+                  } else row$status[[1]]
                 ),
                 tags$td(
                   row$completed[[1]]
@@ -7721,7 +7714,8 @@ cutrun_nfcore_progress_overview_ui <- function(
                 ),
                 tags$td(
                   row$failed[[1]]
-                )
+                ),
+                if (any(stages$ignored > 0L)) tags$td(row$ignored[[1]])
               )
             }
           )
@@ -7781,7 +7775,7 @@ cutrun_nfcore_sample_progress_ui <- function(
       rows
     )
 
-    switch(
+    symbol <- switch(
       state,
       "Complete" = "\u2713",
       "Running" = "\u25cf",
@@ -7789,6 +7783,11 @@ cutrun_nfcore_sample_progress_ui <- function(
       "Partial" = "\u25d0",
       "\u2014"
     )
+    if (!NROW(rows) || identical(state, "Waiting")) return(symbol)
+    label <- paste("Open", stage, "logs for", sample, paste0("(", state, ")"))
+    tags$button(type = "button", class = "sample-log-button",
+      `data-csl-log-step` = paste("nf-core/cutandrun", stage, sep = " · "),
+      `data-csl-log-sample` = sample, `data-csl-log-status` = state, `aria-label` = label, title = label, symbol)
   }
 
   div(
@@ -7808,15 +7807,14 @@ cutrun_nfcore_sample_progress_ui <- function(
         lapply(
           samples,
           function(sample) {
-            values <- vapply(
+            values <- lapply(
               sample_stages,
               function(stage) {
                 symbol_for(
                   sample,
                   stage
                 )
-              },
-              character(1)
+              }
             )
 
             tags$tr(
@@ -8323,6 +8321,23 @@ cutrun_seacr_peak_total <- function(path) {
   length(tryCatch(readLines(path, warn = FALSE), error = function(e) character(0)))
 }
 
+cutrun_seacr_region_stats <- function(path) {
+  # Read only the coordinates, in chunks, so metadata columns never fill memory.
+  stream <- file(path, "rt")
+  on.exit(close(stream))
+  widths <- list()
+  repeat {
+    lines <- readLines(stream, n = 50000L, warn = FALSE)
+    if (!length(lines)) break
+    coords <- scan(text = lines, what = list(NULL, numeric(), numeric()), sep = "\t", flush = TRUE,
+      quiet = TRUE, quote = "", comment.char = "#")
+    w <- coords[[3L]] - coords[[2L]]
+    widths[[length(widths) + 1L]] <- w[is.finite(w) & w > 0]
+  }
+  widths <- unlist(widths, use.names = FALSE)
+  list(total = length(widths), median_width = if (length(widths)) stats::median(widths) else NA_real_)
+}
+
 cutrun_browser_peak_total <- function(path) {
   if (grepl("/peak_overlap/", normalizePath(path, winslash = "/", mustWork = FALSE), fixed = TRUE)) {
     values <- metric_file_to_named_list(sub("\\.bed$", "_summary.txt", path))
@@ -8462,7 +8477,8 @@ cutrun_generated_summary_signature <- function(project, kind = c("peak_calling",
     info <- file.info(value)
     paste(info$size, as.numeric(info$mtime), sep = ":")
   }
-  paste(project$id %||% project$data_dir, file_signature(path), file_signature(marker), sep = "|")
+  workbook <- cutrun_generated_summary_path(project, kind, "xlsx")
+  paste(project$id %||% project$data_dir, file_signature(path), file_signature(workbook), file_signature(marker), sep = "|")
 }
 
 copy_cutrun_generated_summary <- function(project, kind = c("peak_calling", "differential"), destination) {
@@ -8618,6 +8634,7 @@ genome_browser_track_catalog <- function(project) {
       )
     }
 
+    signal_mode <- cutrun_nfcore_project_normalisation(project)
     for (i in seq_len(NROW(inventory))) {
       sample <- as.character(
         inventory$sample[[i]]
@@ -8630,7 +8647,7 @@ genome_browser_track_catalog <- function(project) {
         format = "bigwig",
         label = paste(
           sample,
-          "CPM signal",
+          paste(signal_mode, "signal"),
           sep = " — "
         )
       )
@@ -9082,7 +9099,7 @@ genome_browser_comparison_navigation <- function(result_dir, project = NULL, max
   bed_files <- bed_files[file.exists(bed_files) & vapply(bed_files, file_size_for, numeric(1)) > 0]
   annotation_files <- list.files(
     result_dir,
-    pattern = if (cutrun_mode) "^(all|significant)_differential_peaks_annotated.*\\.txt$" else "^DifferentialPeaks_.*_annotated.*\\.txt$",
+    pattern = if (cutrun_mode) "^(all|significant)_differential_peaks_annotated.*\\.txt$|^(significant_)?differential_peaks_annotated\\.tsv$" else "^DifferentialPeaks_.*_annotated.*\\.txt$",
     full.names = TRUE
   )
   table_files <- if (cutrun_mode) file.path(result_dir, "all_differential_peaks.tsv") else character(0)
@@ -9104,7 +9121,7 @@ genome_browser_comparison_navigation <- function(result_dir, project = NULL, max
     annotation <- safe_read_result_table(annotation_files[[1]], max_rows)
     annotation <- filter_differential_peak_rows(annotation, direction)
     annotation <- rank_differential_peak_rows(annotation, max_peaks)
-    gene_columns <- names(annotation)[gsub("[^a-z0-9]+", "", tolower(names(annotation))) %in% c("genename", "genesymbol", "symbol")]
+    gene_columns <- names(annotation)[gsub("[^a-z0-9]+", "", tolower(names(annotation))) %in% c("genename", "genesymbol", "symbol", "homergenename")]
     if (length(gene_columns) && NROW(annotation)) {
       annotation_genes <- trimws(as.character(annotation[[gene_columns[[1]]]]))
       annotation_peak_id_columns <- peak_id_columns(annotation)
@@ -9369,6 +9386,11 @@ cutrun_browser_peak_rows <- function(project, catalog, sample) {
       return(summary[["overlap_name"]] %||% basename(dirname(dirname(rows$path[[i]]))))
     }
     if (is_seacr[[i]]) {
+      if (is_nfcore_cutrun_project(project)) {
+        file <- basename(rows$path[[i]])
+        return(if (grepl("\\.(stringent|relaxed)\\.bed$", file, ignore.case = TRUE))
+          paste("nf-core SEACR", sub("^.*\\.(stringent|relaxed)\\.bed$", "\\1", file, ignore.case = TRUE)) else "nf-core SEACR")
+      }
       parts <- strsplit(rows$path[[i]], "/", fixed = TRUE)[[1]]
       method_hits <- parts[grepl("^((spikein|cpm)_non|raw_norm|norm|non)_(stringent|relaxed)$", parts)]
       method <- if (length(method_hits)) method_hits[[length(method_hits)]] else "legacy"
@@ -9382,7 +9404,10 @@ cutrun_browser_peak_rows <- function(project, catalog, sample) {
   rows
 }
 
-cutrun_browser_signal_mode <- function(path) {
+cutrun_browser_signal_mode <- function(path, label = "") {
+  if (grepl(" — (CPM|BPM|RPKM|None|Spikein) signal$", label)) {
+    return(tolower(sub("^.* — (CPM|BPM|RPKM|None|Spikein) signal$", "\\1", label)))
+  }
   name <- tolower(basename(path))
   if (grepl("spikein", name)) return("spikein")
   if (grepl("cpm", name)) return("cpm")
@@ -9394,6 +9419,9 @@ cutrun_browser_signal_mode_label <- function(mode) {
   c(
     spikein = "Spike-in scaled",
     cpm = "CPM",
+    bpm = "BPM",
+    rpkm = "RPKM",
+    none = "Unscaled",
     raw = "Raw",
     signal = "Other signal"
   )[[mode]] %||% mode
@@ -9402,7 +9430,7 @@ cutrun_browser_signal_mode_label <- function(mode) {
 cutrun_browser_signal_rows <- function(catalog, samples, mode) {
   signal <- catalog[catalog$kind == "signal" & catalog$sample %in% samples, , drop = FALSE]
   if (!NROW(signal)) return(signal)
-  signal$normalization <- vapply(signal$path, cutrun_browser_signal_mode, character(1))
+  signal$normalization <- mapply(cutrun_browser_signal_mode, signal$path, signal$label, USE.NAMES = FALSE)
   rows <- lapply(samples, function(sample) {
     hit <- signal[signal$sample == sample & signal$normalization == mode, , drop = FALSE]
     if (!NROW(hit)) return(NULL)
@@ -9415,8 +9443,9 @@ cutrun_browser_signal_rows <- function(catalog, samples, mode) {
 cutrun_browser_signal_modes <- function(catalog, samples) {
   signal <- catalog[catalog$kind == "signal" & catalog$sample %in% samples, , drop = FALSE]
   by_sample <- lapply(samples, function(sample) {
-    paths <- signal$path[signal$sample == sample]
-    unique(vapply(paths, cutrun_browser_signal_mode, character(1)))
+    hit <- signal[signal$sample == sample, , drop = FALSE]
+    if (!NROW(hit)) return(character())
+    unique(mapply(cutrun_browser_signal_mode, hit$path, hit$label, USE.NAMES = FALSE))
   })
   by_sample <- Filter(length, by_sample)
   modes <- if (!length(by_sample)) "signal" else if (length(by_sample) == 1L) by_sample[[1]] else Reduce(intersect, by_sample)
@@ -9663,20 +9692,43 @@ result_file_sample <- function(project, path, samples = NULL) {
   candidates[[which.max(nchar(candidates))]]
 }
 
-cutrun_file_sample_choices <- function(project, files) {
+cutrun_result_preview_type <- function(path) {
+  ext <- tolower(tools::file_ext(path))
+  if (ext %in% c("flagstat", "idxstats", "stats", "log") || grepl("_trimming_report\\.txt$", path, ignore.case = TRUE)) return("text")
+  if (ext %in% c("txt", "tsv", "csv", "bed", "bedgraph", "narrowpeak", "broadpeak", "xls")) return("table")
+  if (ext %in% c("bam", "bai", "bw", "bigwig", "zip", "rds", "xlsx")) return("binary")
+  "document"
+}
+
+cutrun_file_samples <- function(project, files) {
   paths <- unname(as.character(files %||% character(0)))
+  matched <- rep("", length(paths))
+  if (!length(paths)) return(matched)
+  if (is_nfcore_cutrun_project(project)) {
+    mapping <- cutrun_nfcore_result_mapping(project)
+    filenames <- tolower(basename(paths))
+    for (row in seq_len(nrow(mapping))) {
+      id <- tolower(paste0(mapping$nfcore_group[[row]], "_R", mapping$replicate[[row]]))
+      # R1 must not also match R10. Group-level and summary files have no replicate ID.
+      hits <- startsWith(filenames, id) & grepl("^($|[._-])", substring(filenames, nchar(id) + 1L))
+      matched[hits] <- as.character(mapping$codespring_sample[[row]])
+    }
+  }
   samples <- project_samples(project)
-  matched <- if (length(paths)) vapply(paths, function(path) result_file_sample(project, path, samples), character(1)) else character(0)
+  missing <- !nzchar(matched)
+  matched[missing] <- vapply(paths[missing], function(path) result_file_sample(project, path, samples), character(1), USE.NAMES = FALSE)
+  matched
+}
+
+cutrun_file_sample_choices <- function(project, files, matched = cutrun_file_samples(project, files)) {
   available <- sort(unique(matched[nzchar(matched)]))
   c("All samples / project-level files" = "__all__", stats::setNames(available, available))
 }
 
-filter_result_files_by_sample <- function(project, files, sample = "__all__") {
+filter_result_files_by_sample <- function(project, files, sample = "__all__", matched = cutrun_file_samples(project, files)) {
   sample <- trimws(as.character(sample %||% "__all__"))
   if (!length(files) || !nzchar(sample) || identical(sample, "__all__")) return(files)
-  paths <- unname(files)
-  keep <- vapply(paths, function(path) identical(result_file_sample(project, path), sample), logical(1))
-  files[keep]
+  files[matched == sample]
 }
 
 atac_alignment_summary_table <- function(project) {
@@ -10213,7 +10265,7 @@ bind_chromatin_qc <- function(input, output, current_project, progress_refresh, 
     }
     files <- chromatin_qc_snapshot(p, sample, design)
     state(files)
-    mode_context(list(project = p$id, folder = p$data_dir, sample = sample,
+    mode_context(list(project = p$id, folder = p$data_dir, raw = any(!files$reports$trimmed),
       nfcore = is_nfcore_cutrun_project(p), trimmed = files$reads_ready || any(files$reports$trimmed)))
   }, priority = 10)
 
@@ -10423,7 +10475,7 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
                     tags$hr(),
                     helpText("Optional comparison or broad-mark peak calls.")
                   ),
-                  mainPanel(width = 9, table_output("cutrun_macs2_peak_table"))
+                  mainPanel(width = 9, uiOutput("cutrun_macs2_download_ui"), table_output("cutrun_macs2_peak_table"))
                 )
               ),
               tabPanel("Gene Annotation", peak_annotation_results_ui())
@@ -10445,20 +10497,20 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
               sidebarPanel(
                 width = 3,
                 uiOutput("cutrun_diffbind_comparison_ui"),
-                numericInput("cutrun_diffbind_fdr", "FDR cutoff", value = 0.05, min = 0, max = 1, step = 0.001),
-                numericInput("cutrun_diffbind_fold", "Absolute log2 fold cutoff", value = 0, min = 0, step = 0.1),
-                actionButton("open_cutrun_diffbind_browser", "Open comparison in Genome Browser", class = "btn-primary"),
-                tags$hr(),
-                helpText("Each cell type and mark is analyzed independently from raw BAM fragment counts with spike-in or genomic-background normalization.")
+                conditionalPanel("output.cutrun_comparison_available",
+                  numericInput("cutrun_diffbind_fdr", "FDR cutoff", value = 0.05, min = 0, max = 1, step = 0.001),
+                  numericInput("cutrun_diffbind_fold", "Absolute log2 fold cutoff", value = 0, min = 0, step = 0.1),
+                  actionButton("open_cutrun_diffbind_browser", "Open comparison in Genome Browser", class = "btn-primary"),
+                  tags$hr(),
+                  helpText("Each cell type and mark is analyzed independently from raw BAM fragment counts with spike-in or genomic-background normalization."))
               ),
               mainPanel(
                 width = 9,
                 uiOutput("cutrun_diffbind_cards"),
-                div(class = "cutrun-section-heading", tags$h4("Project-wide differential-peak summary"), tags$p("Every completed, skipped, and failed comparison, including peak source, counts, and result-file paths.")),
-                downloadButton("download_cutrun_diffbind_summary", "Download comparison summary"), br(), br(),
-                table_output("cutrun_diffbind_summary"),
-                tags$hr(),
-                tabsetPanel(
+                conditionalPanel("output.cutrun_summary_available",
+                  div(class = "cutrun-section-heading", tags$h4("Project-wide differential-peak summary"), tags$p("Every completed, skipped, and failed comparison, including peak source, counts, and result-file paths.")),
+                  uiOutput("cutrun_diffbind_summary_download_ui"), table_output("cutrun_diffbind_summary"), tags$hr()),
+                conditionalPanel("output.cutrun_comparison_available", tabsetPanel(
                   id = "cutrun_diffbind_tabs",
                   tabPanel("Annotated Results", br(), downloadButton("download_cutrun_diffbind_results", "Download filtered results"), br(), br(), table_output("cutrun_diffbind_results")),
                   tabPanel("Significant Peaks", br(), downloadButton("download_cutrun_diffbind_significant", "Download significant annotated peaks"), br(), br(), table_output("cutrun_diffbind_significant")),
@@ -10468,7 +10520,7 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
                   tabPanel("Heatmap", br(), uiOutput("cutrun_diffbind_heatmap_ui")),
                   tabPanel("Normalization", br(), table_output("cutrun_diffbind_normalization")),
                   tabPanel("Consensus Counts", br(), table_output("cutrun_diffbind_consensus"))
-                )
+                ))
               )
             )
           ),
@@ -11445,6 +11497,7 @@ genome_species <- function(project) {
 genome_reference_key <- function(project) {
   catalog <- genome_reference_catalog()
   species <- genome_species(project)
+  if (identical(species, "auto")) return("")
   if (is_atac_project(project) || is_cutrun_project(project) || is_chip_project(project)) {
     return(if (identical(species, "human")) "human_gencode50" else "mouse_gencodeM39")
   }
@@ -11594,7 +11647,7 @@ selected_adapter_value <- function(selected, custom) {
 }
 
 gencode_label <- function(project) {
-  genome_resources(project)$label
+  genome_resources(project)$label %||% ""
 }
 
 resolve_read_path <- function(base, value, allow_absolute = TRUE) {
@@ -14052,6 +14105,14 @@ scrna_manifest <- function(project) {
   manifest
 }
 
+scrna_input_labels <- function(manifest) {
+  kinds <- unique(as.character(manifest$input_type))
+  kinds <- kinds[!is.na(kinds) & nzchar(kinds)]
+  labels <- c(filtered_10x_matrix = "Filtered 10x matrix", fastq_folder = "10x FASTQs",
+    seurat_rds = "Seurat object", scanpy_h5ad = "AnnData object")
+  unname(ifelse(kinds %in% names(labels), labels[kinds], kinds))
+}
+
 scrna_is_pbmc3k_example <- function(project) {
   manifest <- scrna_manifest(project)
   if (!NROW(manifest) || !"input_path" %in% names(manifest)) return(FALSE)
@@ -15027,10 +15088,7 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   pathway_ortholog_file <- trimws(as.character(pathway_ortholog_file %||% ""))
   pathway_library <- trimws(as.character(pathway_library %||% "MSigDB_Hallmark_2020"))
   pathway_gmt_file <- trimws(as.character(pathway_gmt_file %||% ""))
-  annotation_name <- gsub("[^A-Za-z0-9_]+", "_", trimws(as.character(annotation_name %||% "cell_type")))
-  annotation_name <- gsub("^_+|_+$", "", annotation_name)
-  if (!nzchar(annotation_name)) annotation_name <- "cell_type"
-  if (grepl("^[0-9]", annotation_name)) annotation_name <- paste0("annotation_", annotation_name)
+  annotation_name <- scrna_annotation_key(annotation_name)
   if (identical(stage, "annotate") && identical(marker_source, "manual")) {
     manual_path <- tryCatch(
       write_scrna_manual_gene_sets(project, marker_manual, "cell_type", file.path("annotations", "manual_markers"), paste0(annotation_name, "_markers")),
@@ -15090,7 +15148,9 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
     }
   }
   if (identical(stage, "score") && !nzchar(signature_file)) return(record_preflight_failure(project, step_label, "Choose a signature TSV with signature and gene columns.", "scrna"))
+  de_replicate_column <- "sample_id"
   if (identical(stage, "differential")) {
+    de_replicate_column <- scrna_replicate_column(project)
     de_group_column <- trimws(as.character(de_group_column %||% ""))
     de_references <- unique(trimws(as.character(de_references %||% character(0))))
     de_references <- de_references[nzchar(de_references)]
@@ -15114,12 +15174,19 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
       label <- if (single_sample) "cell-population annotation, a reference population, and at least one different comparison population" else "sample-level comparison field, a reference group, and at least one different comparison group"
       return(record_preflight_failure(project, step_label, paste0("Choose a valid ", label, "."), "scrna"))
     }
+    if (!all(c(de_references, de_comparisons) %in% scrna_de_group_values(project, de_group_column))) {
+      return(record_preflight_failure(project, step_label, paste0("Review the reference and comparison selections for ", de_group_column, " before submitting."), "scrna"))
+    }
     if (single_sample) {
       de_method <- "cell"
       de_annotation_column <- ""
       de_annotation_values <- "all"
       de_annotation_mode <- "separate"
       de_covariates <- character(0)
+    }
+    if (!single_sample && de_method %in% c("both", "pseudobulk") &&
+        !de_group_column %in% scrna_de_sample_fields(project, metadata)) {
+      return(record_preflight_failure(project, step_label, "This comparison field varies within samples. Select the cell-level Wilcoxon test.", "scrna"))
     }
     if (!de_method %in% c("both", "pseudobulk", "cell", "cell_level")) de_method <- "both"
   }
@@ -15153,8 +15220,8 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
     return(record_preflight_failure(project, "scRNA processing", paste0("Doublet method '", doublet_method, "' is not compatible with the ", resolved_engine, " engine. Choose ", paste(allowed_doublet, collapse = ", "), "."), "scrna"))
   }
   params <- data.frame(
-    key = c("normalization", "integration", "batch_column", "cluster_resolution", "min_features", "min_counts", "max_features", "max_percent_mt", "qc_preset", "n_pcs", "n_neighbors", "umap_min_dist", "umap_spread", "umap_metric", "umap_init_pos", "min_cells_per_gene", "doublet_method", "doublet_rate", "remove_doublets", "marker_file", "celltype_file", "reference_file", "reference_label_column", "reference_ortholog_file", "find_cluster_markers", "marker_species", "marker_ortholog_file", "annotation_name", "signature_file", "signature_species", "signature_ortholog_file", "de_group_column", "de_reference", "de_references", "de_comparison", "de_comparisons", "de_comparison_mode", "de_annotation_column", "de_annotation_values", "de_annotation_mode", "de_method", "de_covariates", "pathway_library", "pathway_de_file", "pathway_species", "pathway_ortholog_file", "pathway_gmt_file", "seed", "scvi_max_epochs", "harmony_theta", "harmony_lambda", "harmony_max_iter"),
-    value = as.character(c(normalization, integration, batch_column, checked$cluster_resolution, checked$min_features, checked$min_counts, checked$max_features, checked$max_percent_mt, qc_preset, checked$n_pcs, checked$n_neighbors, checked$umap_min_dist, checked$umap_spread, umap_metric, umap_init_pos, checked$min_cells_per_gene, doublet_method, checked$doublet_rate, isTRUE(remove_doublets), marker_file, celltype_file, reference_file, reference_label_column, reference_ortholog_file, isTRUE(find_cluster_markers), marker_species, marker_ortholog_file, annotation_name, signature_file, signature_species, signature_ortholog_file, de_group_column, de_reference, paste(de_references, collapse = "||"), de_comparison, paste(de_comparisons, collapse = "||"), de_comparison_mode, de_annotation_column, paste(unique(as.character(de_annotation_values %||% "all")), collapse = "||"), de_annotation_mode, de_method, paste(unique(as.character(de_covariates %||% character(0))), collapse = ","), pathway_library, pathway_de_file, pathway_species, pathway_ortholog_file, pathway_gmt_file, checked$seed, checked$scvi_max_epochs, checked$harmony_theta, checked$harmony_lambda, checked$harmony_max_iter)),
+    key = c("normalization", "integration", "batch_column", "cluster_resolution", "min_features", "min_counts", "max_features", "max_percent_mt", "qc_preset", "n_pcs", "n_neighbors", "umap_min_dist", "umap_spread", "umap_metric", "umap_init_pos", "min_cells_per_gene", "doublet_method", "doublet_rate", "remove_doublets", "marker_file", "celltype_file", "reference_file", "reference_label_column", "reference_ortholog_file", "find_cluster_markers", "marker_species", "marker_ortholog_file", "annotation_name", "signature_file", "signature_species", "signature_ortholog_file", "de_replicate_column", "de_group_column", "de_reference", "de_references", "de_comparison", "de_comparisons", "de_comparison_mode", "de_annotation_column", "de_annotation_values", "de_annotation_mode", "de_method", "de_covariates", "pathway_library", "pathway_de_file", "pathway_species", "pathway_ortholog_file", "pathway_gmt_file", "seed", "scvi_max_epochs", "harmony_theta", "harmony_lambda", "harmony_max_iter"),
+    value = as.character(c(normalization, integration, batch_column, checked$cluster_resolution, checked$min_features, checked$min_counts, checked$max_features, checked$max_percent_mt, qc_preset, checked$n_pcs, checked$n_neighbors, checked$umap_min_dist, checked$umap_spread, umap_metric, umap_init_pos, checked$min_cells_per_gene, doublet_method, checked$doublet_rate, isTRUE(remove_doublets), marker_file, celltype_file, reference_file, reference_label_column, reference_ortholog_file, isTRUE(find_cluster_markers), marker_species, marker_ortholog_file, annotation_name, signature_file, signature_species, signature_ortholog_file, de_replicate_column, de_group_column, de_reference, paste(de_references, collapse = "||"), de_comparison, paste(de_comparisons, collapse = "||"), de_comparison_mode, de_annotation_column, paste(unique(as.character(de_annotation_values %||% "all")), collapse = "||"), de_annotation_mode, de_method, paste(unique(as.character(de_covariates %||% character(0))), collapse = ","), pathway_library, pathway_de_file, pathway_species, pathway_ortholog_file, pathway_gmt_file, checked$seed, checked$scvi_max_epochs, checked$harmony_theta, checked$harmony_lambda, checked$harmony_max_iter)),
     stringsAsFactors = FALSE
   )
   qsub <- file.path(SCRIPTS_DIR, "singleCellRNAseq", "qsub_scrna_pipeline.sh")
@@ -15163,7 +15230,14 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   prior_map <- c(qc = "inspect", pca_preview = "qc", preprocess = "pca_preview", cluster = "pca_preview", annotate = "cluster", score = "annotate", differential = "annotate", pathway = "differential")
   prior <- unname(prior_map[stage]) %||% ""
   prior_marker <- if (nzchar(prior)) file.path(out_dir, paste0("_STAGE_", toupper(prior), "_COMPLETE")) else ""
-  if (nzchar(prior_marker) && !file.exists(prior_marker)) return(record_preflight_failure(project, step_label, paste0("Complete ", scrna_stage_step(prior), " before submitting this stage."), "scrna"))
+  if (nzchar(prior_marker) && !file.exists(prior_marker)) {
+    # An inspected, already-clustered object can supply downstream inputs
+    # directly. Once a rebuild starts, enforce that new analysis's checkpoints.
+    rebuilt <- any(file.exists(file.path(out_dir, c("_STAGE_QC_COMPLETE", "_STAGE_PCA_PREVIEW_COMPLETE", "_STAGE_CLUSTER_COMPLETE"))))
+    imported <- stage %in% c("annotate", "score", "differential") && !rebuilt &&
+      file.exists(file.path(out_dir, "_STAGE_INSPECT_COMPLETE")) && scrna_existing_processed_ready(project)
+    if (!imported) return(record_preflight_failure(project, step_label, paste0("Complete ", scrna_stage_step(prior), " before submitting this stage."), "scrna"))
+  }
   # Slurm opens these paths when the worker starts, possibly after another
   # submission or project edit. Give each job its own input and settings files.
   submissions <- file.path(project$data_dir, "manifest", "scrna_submissions")
@@ -16286,7 +16360,7 @@ image_or_file_ui <- function(path, height = "900px", fill_width = FALSE) {
     tags$img(src = paste0("data:", mime, ";base64,", base64enc::base64encode(path)), style = paste0(image_width, " border:1px solid #d8dde8; border-radius:8px;"))
   } else if (ext == "html") {
     html <- paste(readLines(path, warn = FALSE), collapse = "\n")
-    tags$iframe(srcdoc = htmltools::HTML(html), style = paste0("width:100%; height:", height, "; border:1px solid #d8dde8; border-radius:8px;"))
+    tags$iframe(class = "csl-html-report", srcdoc = htmltools::HTML(html), style = paste0("width:100%; height:", height, "; border:1px solid #d8dde8; border-radius:8px;"))
   } else if (ext == "pdf" && BASE64_AVAILABLE) {
     tags$iframe(src = paste0("data:application/pdf;base64,", base64enc::base64encode(path)), style = paste0("width:100%; height:", height, "; border:1px solid #d8dde8; border-radius:8px;"))
   } else {
@@ -16368,6 +16442,23 @@ scrna_de_display_label <- function(value) {
   gsub("_", " ", value, fixed = TRUE)
 }
 
+scrna_de_comparison_label <- function(comparison, population) {
+  comparison <- sub("_vs_", " vs ", comparison, fixed = TRUE)
+  if (!length(population) || is.na(population[[1]]) || !nzchar(population[[1]])) return(comparison)
+  population <- if (tolower(population[[1]]) %in% c("all", "all cells", "global")) "all cells" else population[[1]]
+  paste(comparison, population, sep = " — ")
+}
+
+scrna_de_result_label <- function(path) {
+  row <- safe_read_table(path, 1L, col_classes = "character")
+  if (NROW(row) && "comparison" %in% names(row) && !is.na(row$comparison[[1]]) && nzchar(row$comparison[[1]])) {
+    return(scrna_de_comparison_label(row$comparison[[1]], row$population))
+  }
+  stem <- tools::file_path_sans_ext(basename(path))
+  if (stem %in% c("cell_level_differential_expression", "pseudobulk_differential_expression")) return("Global comparison")
+  scrna_de_display_label(sub("^(pseudobulk_DESeq2|cell_level_Wilcoxon)__", "", stem))
+}
+
 scrna_de_result_file_choices <- function(project, method = c("pseudobulk", "cell")) {
   method <- match.arg(method)
   root <- file.path(scrna_output_dir(project), "differential_expression")
@@ -16375,8 +16466,7 @@ scrna_de_result_file_choices <- function(project, method = c("pseudobulk", "cell
   files <- if (dir.exists(root)) list.files(root, pattern = pattern, recursive = TRUE, full.names = TRUE) else character(0)
   files <- sort(files[file.exists(files) & vapply(files, file_size_for, numeric(1)) > 0])
   if (!length(files)) return(character(0))
-  labels <- substring(normalizePath(files, winslash = "/", mustWork = FALSE), nchar(normalizePath(root, winslash = "/", mustWork = FALSE)) + 2L)
-  labels <- scrna_de_display_label(labels)
+  labels <- vapply(files, scrna_de_result_label, character(1), USE.NAMES = FALSE)
   stats::setNames(files, labels)
 }
 
@@ -16405,22 +16495,39 @@ scrna_pathway_result_file_choices <- function(project) {
     files <- legacy[file.exists(legacy) & file_size_for(legacy) > 0]
   }
   if (!length(files)) return(character(0))
-  stems <- sub("^pathway_fgsea_ranked__", "", sub("\\.tsv$", "", basename(files)))
+  if (identical(basename(files), "pathway_fgsea_ranked.tsv")) return(stats::setNames(files, "Most recent pathway analysis"))
+  stems <- sub("^pathway_fgsea_ranked__", "", tools::file_path_sans_ext(basename(files)))
   labels <- scrna_de_display_label(stems)
-  labels[basename(files) == "pathway_fgsea_ranked.tsv"] <- "Most recent pathway analysis"
-  stats::setNames(files, labels)
+  catalog <- scrna_completed_de_comparison_catalog(project)
+  source_keys <- rep("", length(files))
+  for (i in seq_along(files)) {
+    source <- safe_read_table(file.path(root, paste0("pathway_source__", stems[[i]], ".tsv")), 1L, col_classes = "character")
+    if (!NROW(source) || !all(c("differential_expression_file", "pathway_library") %in% names(source))) next
+    # Match within this project even when it was copied from another location.
+    input <- basename(source$differential_expression_file[[1]])
+    match_at <- which(basename(catalog$path) == input)
+    library <- source$pathway_library[[1]]
+    library_label <- gsub("_", " ", library, fixed = TRUE)
+    if (length(match_at) == 1L) {
+      labels[[i]] <- paste(catalog$label[[match_at]], library_label, sep = " — ")
+    } else if ("comparison" %in% names(source) && !is.na(source$comparison[[1]]) && nzchar(source$comparison[[1]])) {
+      method <- if (startsWith(input, "pseudobulk")) "Pseudobulk DESeq2" else "Cell-level Wilcoxon"
+      labels[[i]] <- paste0(scrna_de_comparison_label(source$comparison[[1]], source$population), " (", method, ") — ", library_label)
+    }
+    source_keys[[i]] <- paste(input, library, sep = "/")
+  }
+  # Older filenames omitted the analysis level. Hide the old copy only when its
+  # provenance identifies the same source and library as a newer result.
+  qualified <- grepl("^(pseudobulk_DESeq2|cell_level_Wilcoxon)__", stems)
+  keep <- qualified | !nzchar(source_keys) | !source_keys %in% source_keys[qualified]
+  stats::setNames(files[keep], labels[keep])
 }
 
 scrna_pathway_plot_for_result <- function(project, path) {
   if (!length(path) || is.na(path[[1]]) || !nzchar(path[[1]]) || !file.exists(path[[1]])) return("")
-  path <- path[[1]]
-  stem <- sub("^pathway_fgsea_ranked__", "", sub("\\.tsv$", "", basename(path)))
-  candidates <- c(
-    file.path(scrna_output_dir(project), "figures", paste0("pathway_fgsea_top20__", stem, ".png")),
-    file.path(scrna_output_dir(project), "figures", "pathway_fgsea_top20.png")
-  )
-  ready <- candidates[file.exists(candidates) & vapply(candidates, file_size_for, numeric(1)) > 0]
-  if (length(ready)) ready[[1]] else ""
+  figure <- sub("^pathway_fgsea_ranked", "pathway_fgsea_top20", tools::file_path_sans_ext(basename(path[[1]])))
+  candidate <- file.path(scrna_output_dir(project), "figures", paste0(figure, ".png"))
+  if (file_size_for(candidate) > 0) candidate else ""
 }
 
 scrna_completed_de_comparison_catalog <- function(project) {
@@ -16442,21 +16549,28 @@ scrna_completed_de_comparison_catalog <- function(project) {
   paths <- normalizePath(files, winslash = "/", mustWork = FALSE)
   relative <- substring(paths, nchar(root_norm) + 2L)
   method <- ifelse(grepl("cell_level_Wilcoxon|cell_level_differential_expression", basename(paths)), "Cell-level Wilcoxon", "Pseudobulk DESeq2")
-  comparison <- sub("^(pseudobulk_DESeq2|cell_level_Wilcoxon)__", "", basename(paths))
-  comparison <- sub("\\.tsv$", "", comparison)
-  comparison[comparison %in% c("cell_level_differential_expression", "pseudobulk_differential_expression")] <- "Global comparison"
-  comparison <- scrna_de_display_label(comparison)
+  comparison <- vapply(paths, scrna_de_result_label, character(1), USE.NAMES = FALSE)
   data.frame(label = paste0(comparison, " (", method, ")"), path = paths, method = method, relative = relative, stringsAsFactors = FALSE)
 }
 
+scrna_annotation_key <- function(name) {
+  key <- gsub("[^A-Za-z0-9_]+", "_", trimws(as.character(name %||% "")))
+  key <- gsub("^_+|_+$", "", key)
+  if (!nzchar(key)) return("cell_type")
+  if (grepl("^[0-9]", key)) paste0("annotation_", key) else key
+}
+
 scrna_marker_score_path <- function(project, annotation_name = "cell_type") {
-  annotation_name <- gsub("[^A-Za-z0-9_]+", "_", trimws(annotation_name %||% "cell_type"))
-  candidates <- c(
-    file.path(scrna_output_dir(project), "tables", paste0("marker_annotation_cluster_scores__", annotation_name, ".tsv")),
-    file.path(scrna_output_dir(project), "tables", "marker_annotation_cluster_scores.tsv")
-  )
-  ready <- candidates[file.exists(candidates) & vapply(candidates, file_size_for, numeric(1)) > 0]
-  if (length(ready)) ready[[1]] else ""
+  key <- scrna_annotation_key(annotation_name)
+  directory <- file.path(scrna_output_dir(project), "tables")
+  named <- file.path(directory, paste0("marker_annotation_cluster_scores__", key, ".tsv"))
+  if (file_size_for(named) > 0) return(named)
+  # Early projects only saved the table for their active annotation.
+  active <- scrna_summary_value(project, "active_annotation", "cell_type")
+  legacy <- file.path(directory, "marker_annotation_cluster_scores.tsv")
+  if (identical(key, active) && file_size_for(legacy) > 0 &&
+      !length(list.files(directory, pattern = "^marker_annotation_cluster_scores__.*[.]tsv$"))) return(legacy)
+  ""
 }
 
 scrna_marker_suggestion_table <- function(project, annotation_name = "cell_type") {
@@ -16725,8 +16839,9 @@ scrna_gene_select_input <- function(project, input_id, label, selected = "") {
   selected <- trimws(as.character(selected %||% ""))
   if (!length(genes)) {
     return(div(class = "scrna-marker-gene-control",
-      textInput(input_id, label, value = selected, placeholder = "Type an exact gene symbol"),
-      tags$p(class = "muted small-note", "This legacy result does not include the exported gene list. Enter an exact gene symbol; its expression will be prepared when requested.")
+      textInput(paste0(input_id, "_exact"), label, value = selected, placeholder = "Enter an exact gene symbol"),
+      actionButton(paste0(input_id, "_apply"), "Show expression", class = "btn-default btn-sm"),
+      tags$p(class = "muted small-note", "Enter the gene symbol used in this object, then select Show expression.")
     ))
   }
   div(class = "scrna-marker-gene-control",
@@ -16815,17 +16930,37 @@ scrna_embedding_table <- function(project, columns = character(0), max_points = 
   x
 }
 
-scrna_biological_sample_ids <- function(project) {
+scrna_replicate_column <- function(project) {
   columns <- scrna_embedding_columns(project)
-  if ("sample_id" %in% columns) {
-    x <- scrna_embedding_table(project, columns = "sample_id", max_points = Inf)
-    ids <- unique(trimws(as.character(x$sample_id %||% character(0))))
-    ids <- ids[nzchar(ids)]
+  if (!all(c("sample_id", "input_sample_id") %in% columns)) return("sample_id")
+  manifest <- scrna_manifest(project)
+  if (NROW(manifest) != 1L || !scrna_source_is_processed_object(project)) return("sample_id")
+  # A multi-sample Seurat or AnnData file retains its original sample IDs here.
+  # For multi-file projects, the sample manifest supplies the replicate IDs.
+  rows <- scrna_embedding_table(project, columns = c("sample_id", "input_sample_id"), max_points = Inf)
+  ids <- trimws(as.character(rows$input_sample_id))
+  if (!all(c("sample_id", "input_sample_id") %in% names(rows))) return("sample_id")
+  if (length(unique(rows$sample_id)) == 1L && length(ids) && !anyNA(ids) &&
+      all(nzchar(ids)) && length(unique(ids)) > 1L && length(unique(ids)) < length(ids)) "input_sample_id" else "sample_id"
+}
+
+scrna_biological_sample_ids <- function(project) {
+  replicate <- scrna_replicate_column(project)
+  if (replicate %in% scrna_embedding_columns(project)) {
+    x <- scrna_embedding_table(project, columns = replicate, max_points = Inf)
+    ids <- unique(trimws(as.character(x[[replicate]])))
+    ids <- ids[!is.na(ids) & nzchar(ids)]
     if (length(ids)) return(ids)
   }
   manifest <- tryCatch(scrna_manifest(project), error = function(e) data.frame())
   ids <- if (NROW(manifest) && "sample_id" %in% names(manifest)) unique(trimws(as.character(manifest$sample_id))) else character(0)
   ids[nzchar(ids)]
+}
+
+scrna_de_group_values <- function(project, field) {
+  data <- scrna_embedding_table(project, columns = field, max_points = Inf)
+  values <- trimws(as.character(data[[field]]))
+  sort(unique(values[!is.na(values) & nzchar(values)]))
 }
 
 scrna_de_population_fields <- function(project, metadata) {
@@ -16844,17 +16979,18 @@ scrna_de_population_fields <- function(project, metadata) {
 }
 
 scrna_de_sample_fields <- function(project, metadata) {
-  excluded <- c("sample_id", "cluster", "cell_type", "input_kind", "input_path", "source_barcode", "predicted_doublet", "annotation_source")
+  replicate <- scrna_replicate_column(project)
+  excluded <- c(replicate, "sample_id", "cluster", "cell_type", "input_kind", "input_path", "source_barcode", "predicted_doublet", "annotation_source")
   candidates <- setdiff(metadata, c(excluded, grep("^(signature__|annotation_source__|cell_type|celltype|subtype$)", metadata, value = TRUE, ignore.case = TRUE)))
   if (!length(candidates)) return(character(0))
-  x <- scrna_embedding_table(project, columns = c("sample_id", candidates), max_points = Inf)
-  if (!NROW(x) || !"sample_id" %in% names(x)) return(character(0))
+  x <- scrna_embedding_table(project, columns = c(replicate, candidates), max_points = Inf)
+  if (!NROW(x) || !replicate %in% names(x)) return(character(0))
   candidates <- candidates[vapply(candidates, function(column) {
     values <- trimws(as.character(x[[column]] %||% character(0)))
-    keep <- nzchar(values) & !is.na(values) & nzchar(as.character(x$sample_id))
+    keep <- nzchar(values) & !is.na(values) & nzchar(as.character(x[[replicate]]))
     if (!any(keep)) return(FALSE)
     distinct <- unique(values[keep])
-    constant_by_sample <- all(vapply(split(values[keep], as.character(x$sample_id[keep])), function(group) length(unique(group)) == 1L, logical(1)))
+    constant_by_sample <- all(vapply(split(values[keep], as.character(x[[replicate]][keep])), function(group) length(unique(group)) == 1L, logical(1)))
     length(distinct) >= 2L && length(distinct) <= 50L && constant_by_sample
   }, logical(1))]
   preferred <- c("condition", "treatment", "group", "genotype", "sex", "age", "batch")
@@ -17073,7 +17209,7 @@ scrna_results_explorer_ui <- function(project = NULL, workflow = NULL, selected_
         tabPanel("SCENIC", h3("Regulon activity by group"), uiOutput("explorer_scenic_results"), plotOutput("explorer_scenic_heatmap")),
         tabPanel("Violins",
           figure_heading("Expression distributions", "Compare a gene or signature across cell populations.",
-            downloadButton("download_scrna_expression_violin", "Download PNG", class = "btn-default btn-sm")),
+            uiOutput("scrna_violin_download_ui", inline = TRUE)),
           div(class = "scrna-figure-tools", uiOutput("scrna_violin_controls_ui"), uiOutput("scrna_violin_status_ui")),
           div(class = "scrna-figure-sheet", plotOutput("scrna_expression_violin", height = "64vh"))),
         tabPanel("Marker panels",
@@ -17181,6 +17317,7 @@ app_css <- "
 .cutrun-updated-note { color:#657084; font-size:13px; font-weight:700; }
 .cutrun-section-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin:16px 0 10px; }
 .cutrun-section-heading h4 { margin:0; }
+#open_cutrun_diffbind_browser { max-width:100%; white-space:normal; }
 .cutrun-section-heading p { margin:0; color:#657084; font-size:13px; flex:1 1 320px; }
 .cutrun-file-meta { display:flex; flex-direction:column; gap:9px; }
 .cutrun-file-meta > div { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-bottom:7px; border-bottom:1px solid #e6edf5; }
@@ -17891,6 +18028,8 @@ ui <- fluidPage(
     shiny::includeScript(file.path(APP_ROOT, "www", "explorer-navigation.js")),
     shiny::includeScript(file.path(APP_ROOT, "www", "loading-feedback.js")),
     shiny::includeScript(file.path(APP_ROOT, "www", "project-gallery.js")),
+    shiny::includeScript(file.path(APP_ROOT, "www", "scrna-settings.js")),
+    shiny::includeScript(file.path(APP_ROOT, "www", "scrna-map.js")),
     shiny::includeScript(file.path(APP_ROOT, "www", "methods-copy.js")),
     tags$script(src = "https://cdn.jsdelivr.net/npm/igv@3.0.2/dist/igv.min.js"),
     tags$script(HTML("
@@ -20330,6 +20469,15 @@ server <- function(input, output, session) {
     scrna_import_workflow(p)
   })
   explorer_layout <- reactiveVal(NULL)
+  cutrun_explorer_layout <- reactiveVal(NULL)
+  observe({
+    if (!isTRUE(existing_project_selected())) return(cutrun_explorer_layout(NULL))
+    p <- current_project()
+    if (!is_cutrun_project(p)) return(cutrun_explorer_layout(NULL))
+    nfcore <- is_nfcore_cutrun_project(p)
+    overlaps <- if (nfcore) as.character(cutrun_peak_overlap_summary_table(p)[["Overlap BED"]]) else character()
+    cutrun_explorer_layout(list(nfcore = nfcore, shared_peaks = !nfcore || any(file.exists(overlaps) & file.access(overlaps, 4L) == 0L)))
+  }, priority = 15)
   observe({
     p <- current_project()
     if (!is_scrna_project(p)) return()
@@ -20420,7 +20568,7 @@ server <- function(input, output, session) {
       if (!is_scrna_project(p)) return(NULL)
       out <- scrna_output_dir(p)
       figures <- list.files(file.path(out, "figures"),
-        pattern = "^0[0-4]_(qc|initial_umap|preintegration_umap|pca|umap).*\\.png$", full.names = TRUE)
+        pattern = "^(0[0-4]_(qc|initial_umap|preintegration_umap|pca|umap)|02b_doublet).*\\.png$", full.names = TRUE)
       paths <- c(figures, file.path(out, "tables", "pca_recommended_parameters.tsv"))
       file.info(paths, extra_cols = FALSE)[, c("size", "mtime")]
     },
@@ -20432,10 +20580,10 @@ server <- function(input, output, session) {
     checkFunc = function() {
       p <- isolate(current_project())
       if (!is_scrna_project(p)) return("")
-      path <- file.path(scrna_output_dir(p), "tables", "marker_annotation_cluster_scores.tsv")
-      if (!file.exists(path)) return("")
+      path <- scrna_marker_score_path(p, isolate(input$scrna_annotation_name) %||% "cell_type")
+      if (!nzchar(path)) return("")
       info <- file.info(path)
-      paste(info$size[[1]], as.numeric(info$mtime[[1]]), sep = "@")
+      paste(path, info$size[[1]], as.numeric(info$mtime[[1]]), sep = "@")
     },
     valueFunc = function() TRUE
   )
@@ -20477,21 +20625,23 @@ server <- function(input, output, session) {
   }
   scrna_annotation_ui_state <- function(project = current_project()) {
     states <- scrna_annotation_ui_settings()
-    states[[scrna_manual_project_key(project)]] %||% list(
-      method = "markers", marker_source = "manual", marker_assignment = "automatic", reference_source = "server", celltype_source = "server"
-    )
+    states[[scrna_manual_project_key(project)]] %||% list()
   }
-  set_scrna_annotation_ui_value <- function(name, value, project = current_project()) {
-    value <- trimws(as.character(value %||% ""))
-    if (!nzchar(value)) return(invisible(NULL))
+  observeEvent(input$scrna_setting_edit, {
+    edit <- input$scrna_setting_edit
+    p <- current_project()
+    if (!is_scrna_project(p) || !identical(edit$project, p$id)) return()
+    fields <- c("method", "marker_source", "marker_assignment", "reference_source", "celltype_source",
+      "annotation_name", "marker_file", "reference_file", "celltype_file", "find_cluster_markers",
+      "signature_source", "signature_file", "de_group_column")
+    if (!(edit$field %in% fields) || length(edit$value) != 1L) return()
     states <- isolate(scrna_annotation_ui_settings())
-    key <- scrna_manual_project_key(project)
-    state <- states[[key]] %||% list(method = "markers", marker_source = "manual", marker_assignment = "automatic", reference_source = "server", celltype_source = "server")
-    state[[name]] <- value
+    key <- scrna_manual_project_key(p)
+    state <- states[[key]] %||% list()
+    state[[edit$field]] <- edit$value
     states[[key]] <- state
     scrna_annotation_ui_settings(states)
-    invisible(value)
-  }
+  }, ignoreInit = TRUE)
   add_scrna_manual_entry <- function(store, name, gene_text, label, minimum_genes = 2L) {
     entry <- scrna_manual_gene_entry(name, gene_text, label, minimum_genes = minimum_genes)
     entries <- isolate(scrna_manual_entries(store))
@@ -20611,7 +20761,8 @@ server <- function(input, output, session) {
     # Apply any deferred status repaint once the user intentionally closes the
     # annotation card. While it is open, its dynamic upload controls stay
     # mounted and cannot flicker or lose their visible selection.
-    if ("tool_panel_annotate_markers" %in% previous && !"tool_panel_annotate_markers" %in% current) {
+    if ("tool_panel_annotate_markers" %in% previous && !"tool_panel_annotate_markers" %in% current &&
+        is_scrna_project(current_project()) && scrna_source_is_processed_object(current_project())) {
       run_cards_refresh(Sys.time())
     }
   }, ignoreInit = TRUE)
@@ -20641,6 +20792,9 @@ server <- function(input, output, session) {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
     p <- current_project()
     if (!isTRUE(existing_project_selected())) return(NULL)
+    species <- genome_species(p)
+    reference <- project_reference_label(p)
+    input_labels <- if (is_scrna_project(p)) scrna_input_labels(scrna_manifest(p)) else if (isTRUE(p$counts_only)) "Counts-only" else if (isTRUE(p$paired_end)) "Paired-end" else "Single-end"
     badge_class <- paste("analysis-badge", p$analysis_key)
     div(class = "project-card",
         div(class = "project-card-top",
@@ -20651,9 +20805,9 @@ server <- function(input, output, session) {
             span(class = badge_class, p$analysis)
         ),
         div(class = "project-meta-row",
-            span(class = "meta-chip", paste("Species", genome_species(p))),
-            span(class = "meta-chip ref-chip", project_reference_label(p)),
-            span(class = "meta-chip", if (isTRUE(p$counts_only)) "Counts-only" else if (isTRUE(p$paired_end)) "Paired-end" else "Single-end")
+            if (nzchar(species) && species != "auto") span(class = "meta-chip", paste("Species", species)),
+            if (nzchar(reference)) span(class = "meta-chip ref-chip", reference),
+            lapply(input_labels, function(label) span(class = "meta-chip", label))
         ),
         div(class = "path-list compact-path-list",
             div(class = "path-item", span("Data"), code(p$data_dir))
@@ -20684,10 +20838,7 @@ server <- function(input, output, session) {
     input_label <- if (isTRUE(p$counts_only)) {
       "Count matrix"
     } else if (single_cell) {
-      kinds <- unique(manifest$input_type)
-      labels <- c(filtered_10x_matrix = "Filtered 10x matrix", fastq_folder = "10x FASTQs",
-                  seurat_rds = "Seurat object", scanpy_h5ad = "AnnData object")
-      ifelse(kinds %in% names(labels), unname(labels[kinds]), kinds)
+      scrna_input_labels(manifest)
     } else if (isTRUE(p$paired_end)) "Paired-end reads" else "Single-end reads"
     tagList(
       h2(class = "setup-project-name", title = p$label, p$label),
@@ -22648,6 +22799,13 @@ server <- function(input, output, session) {
     pipeline_stepper_ui(p, progress_status(), summaries)
   })
 
+  cutrun_progress_snapshot <- reactive({
+    p <- current_project()
+    req(is_nfcore_cutrun_project(p))
+    progress_refresh()
+    cutrun_nfcore_progress_snapshot(p)
+  })
+
   output$pipeline_stepper <- renderUI({
     if (!isTRUE(existing_project_selected())) {
       return(project_required_ui("Choose a project in Setup to track its pipeline progress."))
@@ -22656,17 +22814,16 @@ server <- function(input, output, session) {
     p <- current_project()
 
     if (is_nfcore_cutrun_project(p)) {
-      progress_refresh()
-
-      snapshot <- cutrun_nfcore_progress_snapshot(
-        p
-      )
-
-      return(
-        cutrun_nfcore_progress_overview_ui(
-          snapshot
-        )
-      )
+      downstream <- progress_status()
+      downstream <- downstream[downstream$step != "nf-core/cutandrun", , drop = FALSE]
+      return(tagList(
+        cutrun_nfcore_progress_overview_ui(cutrun_progress_snapshot()),
+        if (NROW(downstream)) tagList(tags$h4("Downstream analysis"),
+          div(class = "status-grid", lapply(seq_len(NROW(downstream)), function(i) {
+            div(class = "status-card", div(class = "status-card-top", tags$strong(downstream$step[i]),
+              status_pill(downstream$status[i], downstream$step[i])))
+          })))
+      ))
     }
 
     layout <- import_layout()
@@ -22687,15 +22844,9 @@ server <- function(input, output, session) {
     p <- current_project()
 
     if (is_nfcore_cutrun_project(p)) {
-      progress_refresh()
-
-      snapshot <- cutrun_nfcore_progress_snapshot(
-        p
-      )
-
       return(
         cutrun_nfcore_sample_progress_ui(
-          snapshot
+          cutrun_progress_snapshot()
         )
       )
     }
@@ -23617,25 +23768,6 @@ server <- function(input, output, session) {
     }
   }, ignoreInit = TRUE)
 
-  # These intent inputs are emitted only by an actual click. Observing the
-  # ordinary dynamic-radio values would also see Shiny remove/recreate the
-  # controls and could overwrite a user's choice with the default.
-  observeEvent(input$scrna_annotation_method_intent, {
-    set_scrna_annotation_ui_value("method", input$scrna_annotation_method_intent)
-  }, ignoreInit = TRUE)
-  observeEvent(input$scrna_marker_source_intent, {
-    set_scrna_annotation_ui_value("marker_source", input$scrna_marker_source_intent)
-  }, ignoreInit = TRUE)
-  observeEvent(input$scrna_marker_assignment_intent, {
-    set_scrna_annotation_ui_value("marker_assignment", input$scrna_marker_assignment_intent)
-  }, ignoreInit = TRUE)
-  observeEvent(input$scrna_reference_source_intent, {
-    set_scrna_annotation_ui_value("reference_source", input$scrna_reference_source_intent)
-  }, ignoreInit = TRUE)
-  observeEvent(input$scrna_celltype_source_intent, {
-    set_scrna_annotation_ui_value("celltype_source", input$scrna_celltype_source_intent)
-  }, ignoreInit = TRUE)
-
   output$scrna_marker_list_preview_ui <- renderUI({
     source <- input$scrna_marker_source %||% ""
     path <- if (identical(source, "upload")) input$scrna_marker_upload$datapath %||% "" else if (identical(source, "server")) input$scrna_marker_file %||% "" else ""
@@ -23648,6 +23780,9 @@ server <- function(input, output, session) {
   })
 
   output$scrna_annotation_settings_ui <- renderUI({
+    # Regenerate the embedded form with its saved values when the parent cards remount.
+    run_cards_refresh()
+    import_layout()
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     engine <- scrna_ui_engine()
     engine_name <- if (identical(engine, "scanpy")) "Scanpy" else "Seurat"
@@ -23658,39 +23793,23 @@ server <- function(input, output, session) {
     ui_state <- isolate(scrna_annotation_ui_state(p))
     pbmc_example <- scrna_is_pbmc3k_example(p)
     default_marker_source <- if (pbmc_example) "server" else "manual"
-    saved_marker_path <- isolate(input$scrna_marker_file) %||% ""
+    saved_marker_path <- ui_state$marker_file %||% ""
     default_marker_path <- if (pbmc_example && (!nzchar(trimws(saved_marker_path)) || identical(saved_marker_path, SCRNA_PBMC3K_LEGACY_MARKERS_FILE))) {
       SCRNA_PBMC3K_MARKERS_FILE
     } else if (nzchar(trimws(saved_marker_path))) saved_marker_path else ""
     inspection_state <- isolate(scrna_reference_inspection())
     retained_reference <- identical(as.character(inspection_state$project_id %||% ""), as.character(p$id %||% p$name)) &&
       nzchar(inspection_state$reference_file %||% "") && file.exists(inspection_state$reference_file %||% "")
-    selected_method <- if (pbmc_example) "markers" else ui_state$method %||% isolate(input$scrna_annotation_method) %||% "markers"
+    selected_method <- ui_state$method %||% "markers"
     if (!selected_method %in% unname(annotation_methods)) selected_method <- "markers"
-    selected_marker_source <- if (pbmc_example) "server" else ui_state$marker_source %||% default_marker_source
+    selected_marker_source <- ui_state$marker_source %||% default_marker_source
     tagList(
-      tags$script(HTML("(function(){
-        var bindings = {
-          scrna_annotation_method: 'scrna_annotation_method_intent',
-          scrna_marker_source: 'scrna_marker_source_intent',
-          scrna_marker_assignment: 'scrna_marker_assignment_intent',
-          scrna_reference_source: 'scrna_reference_source_intent',
-          scrna_celltype_source: 'scrna_celltype_source_intent'
-        };
-        Object.keys(bindings).forEach(function(name){
-          var eventName = 'click.cslAnnotationIntent_' + name;
-          $(document).off(eventName, 'input[name=\"' + name + '\"]');
-          $(document).on(eventName, 'input[name=\"' + name + '\"]', function(){
-            if (window.Shiny) Shiny.setInputValue(bindings[name], this.value, {priority: 'event'});
-          });
-        });
-      })();")),
       div(class = "read-source-note",
         tags$strong(paste0(engine_name, " annotation object")),
         tags$p(paste0("The app automatically loads the post-UMAP ", engine_name, " object: checkpoints/", checkpoint_name, ". You do not need to select another object here.")),
         tags$p(paste0("The completed annotated object will be saved as objects/", output_name, "."))
       ),
-      textInput("scrna_annotation_name", "Annotation metadata name", value = isolate(input$scrna_annotation_name) %||% "cell_type", placeholder = "For example: cell_type_bone_marrow"),
+      textInput("scrna_annotation_name", "Annotation metadata name", value = ui_state$annotation_name %||% "cell_type", placeholder = "For example: cell_type_bone_marrow"),
       tags$p(class = "muted small-note", "Use a new name for each marker system (for example cell_type_broad and cell_type_fine). Existing annotation and signature metadata are retained in the processed object."),
       if (pbmc_example) tags$p(class = "muted small-note", "Marker-list scoring is preselected for the example and uses the bundled canonical PBMC genes. The other annotation methods remain available below.") else NULL,
       radioButtons("scrna_annotation_method", "Annotation method", choices = annotation_methods, selected = selected_method, inline = TRUE),
@@ -23720,7 +23839,7 @@ server <- function(input, output, session) {
           tags$p("Large references are best selected by server path. Laptop uploads up to 2 GB are supported and copied into this project." )
         ),
         radioButtons("scrna_reference_source", "Seurat reference source", choices = c("Browse or paste a server path" = "server", "Upload from laptop" = "upload"), selected = ui_state$reference_source %||% "server", inline = TRUE),
-        conditionalPanel("input.scrna_reference_source == 'server'", div(class = "new-project-path-control", textInput("scrna_reference_file", "Seurat reference object", value = isolate(input$scrna_reference_file) %||% "", placeholder = "Absolute server path to a .rda or .rds reference"), actionButton("browse_scrna_reference_file", "Browse server", class = "btn-default"))),
+        conditionalPanel("input.scrna_reference_source == 'server'", div(class = "new-project-path-control", textInput("scrna_reference_file", "Seurat reference object", value = ui_state$reference_file %||% "", placeholder = "Absolute server path to a .rda or .rds reference"), actionButton("browse_scrna_reference_file", "Browse server", class = "btn-default"))),
         conditionalPanel("input.scrna_reference_source == 'upload'", fileInput("scrna_reference_upload", "Seurat reference from laptop", accept = c(".rda", ".rds"))),
         if (identical(ui_state$reference_source %||% "server", "upload") && retained_reference) div(
           class = "summary-job-status complete",
@@ -23734,11 +23853,11 @@ server <- function(input, output, session) {
       conditionalPanel("input.scrna_annotation_method == 'mapping'",
         tags$p(class = "muted small-note", "Use this when you already have a cell/barcode-to-cell-type table."),
         radioButtons("scrna_celltype_source", "Cell-to-cell-type mapping source", choices = c("Browse or paste a server path" = "server", "Upload from laptop" = "upload"), selected = ui_state$celltype_source %||% "server", inline = TRUE),
-        conditionalPanel("input.scrna_celltype_source == 'server'", div(class = "new-project-path-control", textInput("scrna_celltype_file", "Cell-to-cell-type mapping", value = isolate(input$scrna_celltype_file) %||% "", placeholder = "Absolute server .tsv with cell/barcode and cell_type columns"), actionButton("browse_scrna_celltype_file", "Browse server", class = "btn-default"))),
+        conditionalPanel("input.scrna_celltype_source == 'server'", div(class = "new-project-path-control", textInput("scrna_celltype_file", "Cell-to-cell-type mapping", value = ui_state$celltype_file %||% "", placeholder = "Absolute server .tsv with cell/barcode and cell_type columns"), actionButton("browse_scrna_celltype_file", "Browse server", class = "btn-default"))),
         conditionalPanel("input.scrna_celltype_source == 'upload'", fileInput("scrna_celltype_upload", "Cell-to-cell-type mapping from laptop", accept = c(".tsv", ".txt")))
       ),
       conditionalPanel("input.scrna_annotation_method != 'reference'",
-        checkboxInput("scrna_find_cluster_markers", "Also calculate marker genes for every cluster", value = if (is.null(input$scrna_find_cluster_markers)) pbmc_example else isTRUE(input$scrna_find_cluster_markers)),
+        checkboxInput("scrna_find_cluster_markers", "Also calculate marker genes for every cluster", value = ui_state$find_cluster_markers %||% pbmc_example),
         tags$p(class = "muted small-note", "Optional and potentially slow for large datasets.")
       )
     )
@@ -23762,7 +23881,7 @@ server <- function(input, output, session) {
     }
     if (identical(method, "markers") && is.null(input$scrna_marker_source)) return(NULL)
     if (identical(method, "mapping") && is.null(input$scrna_celltype_source)) return(NULL)
-    assignment_mode <- scrna_annotation_ui_state(p)$marker_assignment %||% input$scrna_marker_assignment %||% "automatic"
+    assignment_mode <- input$scrna_marker_assignment %||% "automatic"
     if (identical(method, "markers") && identical(assignment_mode, "manual")) {
       suggestions <- scrna_marker_suggestion_table(p, input$scrna_annotation_name %||% "cell_type")
       if (!NROW(suggestions)) return(actionButton("run_scrna_annotate", "Generate marker suggestions", class = "btn-primary"))
@@ -23813,11 +23932,14 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$scrna_signature_settings_ui <- renderUI({
+    # Regenerate the embedded form with its saved values when the parent cards remount.
+    run_cards_refresh()
+    import_layout()
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     pbmc_example <- scrna_is_pbmc3k_example(p)
-    saved_signature_path <- isolate(input$scrna_signature_file) %||% ""
-    current_signature_source <- isolate(input$scrna_signature_source) %||% ""
-    default_signature_source <- if (pbmc_example && !current_signature_source %in% c("manual", "server", "upload")) "server" else if (current_signature_source %in% c("manual", "server", "upload")) current_signature_source else "manual"
+    ui_state <- isolate(scrna_annotation_ui_state(p))
+    saved_signature_path <- ui_state$signature_file %||% ""
+    default_signature_source <- ui_state$signature_source %||% if (pbmc_example) "server" else "manual"
     default_signature_path <- if (pbmc_example && !nzchar(trimws(saved_signature_path))) SCRNA_PBMC3K_SIGNATURES_FILE else saved_signature_path
     tagList(
       tags$p(class = "muted small-note", if (pbmc_example) "The PBMC 3K example starts with a bundled set of canonical cell-population signatures. You can replace it or add your own signatures." else "Add every signature you want to calculate, review the collection, and then click Run signature scoring once. All signatures are scored in the same submitted job using normalized expression, never scaled PCA values."),
@@ -23893,11 +24015,9 @@ server <- function(input, output, session) {
     default_group <- if (single_sample && active_annotation %in% group_choices) active_annotation else if (single_sample && "cell_type" %in% group_choices) "cell_type" else if (single_sample) group_choices[[1]] else if ("condition" %in% group_choices) "condition" else group_choices[[1]]
     # These controls must be reactive: changing cell_type to cluster (or any
     # other valid field) should immediately rebuild the available labels.
-    requested_group <- input$scrna_de_group_column %||% default_group
+    requested_group <- scrna_annotation_ui_state(p)$de_group_column %||% input$scrna_de_group_column %||% default_group
     group_column <- selected_choice(requested_group, group_choices, default_group)
-    group_data <- scrna_embedding_table(p, columns = group_column, max_points = Inf)
-    group_values <- if (group_column %in% names(group_data)) sort(unique(trimws(as.character(group_data[[group_column]])))) else character(0)
-    group_values <- group_values[!is.na(group_values) & nzchar(group_values)]
+    group_values <- scrna_de_group_values(p, group_column)
     if (length(group_values) < 2L) return(div(class = "empty-box", paste0("‘", group_column, "’ does not contain two populated groups.")))
     reference_values <- intersect(as.character(input$scrna_de_references %||% input$scrna_de_reference %||% group_values[[1]]), group_values)
     if (!length(reference_values)) reference_values <- group_values[[1]]
@@ -23905,12 +24025,12 @@ server <- function(input, output, session) {
     selected_comparisons <- intersect(as.character(input$scrna_de_comparisons %||% input$scrna_de_comparison), comparison_choices)
     if (!length(selected_comparisons)) selected_comparisons <- head(comparison_choices, 1L)
     group_label <- if (group_column == "cluster") "cluster(s)" else if (group_column == "cell_type") "cell type(s)" else if (single_sample) "cell population(s)" else "group(s)"
-    comparison_controls <- fluidRow(
+    comparison_controls <- div(`data-scrna-comparison-field` = group_column, fluidRow(
       column(6, checkboxGroupInput("scrna_de_references", paste("Reference", group_label), choices = group_values, selected = reference_values, inline = FALSE)),
       column(6, if (length(comparison_choices)) checkboxGroupInput("scrna_de_comparisons", paste("Comparison", group_label), choices = comparison_choices, selected = selected_comparisons, inline = FALSE)
         else tags$p(class = "muted small-note", "Keep at least one group available for comparison by unchecking it in the reference list.")),
       column(12, radioButtons("scrna_de_comparison_mode", "Test selected comparison groups", choices = c("Separately (one result per selected group)" = "separate", "Combined (pool selected groups into one result)" = "combined"), selected = input$scrna_de_comparison_mode %||% "separate", inline = FALSE))
-    )
+    ))
     if (single_sample) {
       return(tagList(
         div(class = "read-source-note", tags$strong("One biological sample detected"), tags$p("Compare two cell populations with a cell-level Wilcoxon test. Pseudobulk is not shown because there are no independent biological replicates; cells are not treated as replicate samples.")),
@@ -23925,18 +24045,20 @@ server <- function(input, output, session) {
     annotation_data <- if (nzchar(annotation_column)) scrna_embedding_table(p, columns = annotation_column, max_points = Inf) else data.frame()
     annotation_values <- if (nzchar(annotation_column) && annotation_column %in% names(annotation_data)) sort(unique(trimws(as.character(annotation_data[[annotation_column]])))) else character(0)
     annotation_values <- c("All cells" = "all", stats::setNames(annotation_values[nzchar(annotation_values)], annotation_values[nzchar(annotation_values)]))
+    pseudobulk_available <- group_column %in% sample_group_choices
     covariate_choices <- setdiff(sample_group_choices, c(group_column, "sample_id"))
     tagList(
-      div(class = "read-source-note", tags$strong("Inference defaults"), tags$p("Pseudobulk sums raw counts within each biological sample and requires at least two independent samples per group. Cell-level Wilcoxon is optional and explicitly reported as exploratory because cells are not independent replicates.")),
+      div(class = "read-source-note", tags$strong(paste0(length(sample_ids), " biological samples · ", scrna_replicate_column(p))), tags$p("Pseudobulk sums raw counts within each biological sample and requires at least two independent samples per group. Cell-level Wilcoxon is optional and explicitly reported as exploratory because cells are not independent replicates.")),
       selectInput("scrna_de_group_column", "Comparison field", choices = group_choices, selected = group_column, selectize = FALSE),
       comparison_controls,
       selectInput("scrna_de_annotation_column", "Annotation field to subset", choices = annotation_choices, selected = annotation_column, selectize = FALSE),
       selectInput("scrna_de_annotation_values", "Populations to analyze", choices = annotation_values, selected = intersect(as.character(input$scrna_de_annotation_values %||% "all"), unname(annotation_values)), multiple = TRUE, selectize = TRUE),
       radioButtons("scrna_de_annotation_mode", "Analyze selected populations", choices = c("Separately (one result per population)" = "separate", "Combined (pool selected populations into one result)" = "combined"), selected = input$scrna_de_annotation_mode %||% "separate", inline = FALSE),
       tags$p(class = "muted small-note", "Select All cells for a global comparison, or choose populations to test separately or as one pooled subset. Every selected comparison receives a descriptive result file. Pseudobulk is available only when the comparison field is constant within each biological sample; otherwise use the cell-level result as exploratory."),
-      selectInput("scrna_de_covariates", "Optional sample-level covariates", choices = covariate_choices, selected = intersect(as.character(input$scrna_de_covariates %||% character(0)), covariate_choices), multiple = TRUE, selectize = TRUE),
-      tags$p(class = "muted small-note", "Use this for a paired subject/donor field or a genuine technical batch. The app checks that the design is full-rank and that every covariate is constant within each biological sample."),
-      radioButtons("scrna_de_method", "Outputs", choices = c("Pseudobulk DESeq2 + cell-level Wilcoxon" = "both", "Pseudobulk DESeq2 only (recommended)" = "pseudobulk", "Cell-level Wilcoxon only" = "cell"), selected = input$scrna_de_method %||% "both")
+      if (pseudobulk_available) selectInput("scrna_de_covariates", "Optional sample-level covariates", choices = covariate_choices, selected = intersect(as.character(input$scrna_de_covariates %||% character(0)), covariate_choices), multiple = TRUE, selectize = TRUE),
+      if (pseudobulk_available) tags$p(class = "muted small-note", "Use this for a paired subject/donor field or a genuine technical batch. The app checks that the design is full-rank and that every covariate is constant within each biological sample."),
+      if (pseudobulk_available) radioButtons("scrna_de_method", "Outputs", choices = c("Pseudobulk DESeq2 + cell-level Wilcoxon" = "both", "Pseudobulk DESeq2 only (recommended)" = "pseudobulk", "Cell-level Wilcoxon only" = "cell"), selected = input$scrna_de_method %||% "both")
+      else div(class = "read-source-note", strong("Cell-level Wilcoxon"), tags$p("This field varies within biological samples. The selected populations will be compared at the cell level."))
     )
   })
 
@@ -24463,8 +24585,9 @@ server <- function(input, output, session) {
     single_biological_sample <- length(scrna_biological_sample_ids(p)) <= 1L
     integration_choice <- if (!multiple_inputs || !isTRUE(input$scrna_correct_batch)) "none" else input$scrna_integration %||% "auto"
     annotation_ui <- isolate(scrna_annotation_ui_state(p))
-    annotation_method <- annotation_ui$method %||% input$scrna_annotation_method %||% "markers"
-    marker_assignment <- annotation_ui$marker_assignment %||% input$scrna_marker_assignment %||% "automatic"
+    annotation_method <- input$scrna_annotation_method %||% annotation_ui$method %||% "markers"
+    de_group_column <- annotation_ui$de_group_column %||% input$scrna_de_group_column %||% "condition"
+    marker_assignment <- input$scrna_marker_assignment %||% annotation_ui$marker_assignment %||% "automatic"
     manual_cluster_mapping <- ""
     if (identical(stage, "annotate") && identical(annotation_method, "markers") && identical(marker_assignment, "manual")) {
       suggestions <- scrna_marker_suggestion_table(p, input$scrna_annotation_name %||% "cell_type")
@@ -24479,7 +24602,7 @@ server <- function(input, output, session) {
         annotation_method <- "mapping"
       }
     }
-    reference_source <- annotation_ui$reference_source %||% input$scrna_reference_source %||% "server"
+    reference_source <- input$scrna_reference_source %||% annotation_ui$reference_source %||% "server"
     inspected_reference <- isolate(scrna_reference_inspection())
     retained_reference <- identical(as.character(inspected_reference$project_id %||% ""), as.character(p$id %||% p$name)) &&
       nzchar(inspected_reference$reference_file %||% "") && file.exists(inspected_reference$reference_file %||% "")
@@ -24542,7 +24665,7 @@ server <- function(input, output, session) {
         signature_ortholog_file = "",
         signature_ortholog_upload = NULL,
         signature_ortholog_source = "server",
-        de_group_column = input$scrna_de_group_column %||% "condition",
+        de_group_column = de_group_column,
         de_reference = input$scrna_de_references %||% input$scrna_de_reference %||% "",
         de_references = input$scrna_de_references %||% input$scrna_de_reference %||% character(0),
         de_comparison = input$scrna_de_comparisons %||% input$scrna_de_comparison %||% "",
@@ -24551,7 +24674,8 @@ server <- function(input, output, session) {
         de_annotation_column = if (single_biological_sample) "" else input$scrna_de_annotation_column %||% "",
         de_annotation_values = if (single_biological_sample) "all" else input$scrna_de_annotation_values %||% "all",
         de_annotation_mode = if (single_biological_sample) "separate" else input$scrna_de_annotation_mode %||% "separate",
-        de_method = if (single_biological_sample) "cell" else input$scrna_de_method %||% "both",
+        de_method = if (single_biological_sample || (stage == "differential" &&
+          !de_group_column %in% scrna_de_sample_fields(p, scrna_all_metadata_columns(p)))) "cell" else input$scrna_de_method %||% "both",
         de_covariates = if (single_biological_sample) character(0) else input$scrna_de_covariates %||% character(0),
         pathway_library = input$scrna_pathway_library %||% "MSigDB_Hallmark_2020",
         pathway_de_file = input$scrna_pathway_de_file %||% "",
@@ -24642,7 +24766,7 @@ server <- function(input, output, session) {
     }
     invalidateLater(5000, session)
     status <- tryCatch(
-      cutrun_nfcore_run_status(p, run_id = "nfcore_cutandrun"),
+      cutrun_nfcore_display_status(p),
       error = function(e) list(
         state = "STATUS_ERROR", has_submission = FALSE, controller_pid = "",
         controller_alive = FALSE, active_children = 0L, child_jobs = data.frame(),
@@ -24766,6 +24890,7 @@ server <- function(input, output, session) {
 
     div(
       tags$h3(state_label),
+      if (isTRUE(status$has_submission)) view_logs_button("nf-core/cutandrun", label = "Workflow logs"),
 
       if (identical(state, "NOT_STARTED")) {
         tags$p(
@@ -25404,14 +25529,13 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$native_results_ui <- renderUI({
+    if (identical(analysis_key(input$analysis), "cutrun")) {
+      layout <- cutrun_explorer_layout()
+      if (is.null(layout)) return(project_required_ui("Choose a project in Setup to open its Results Explorer."))
+      return(do.call(cutrun_results_explorer_ui, layout))
+    }
     if (!isTRUE(existing_project_selected())) {
       return(project_required_ui("Choose a project in Setup to open its Results Explorer."))
-    }
-    if (is_cutrun_project(current_project())) {
-      p <- current_project()
-      nfcore <- is_nfcore_cutrun_project(p)
-      overlaps <- if (nfcore) as.character(cutrun_peak_overlap_summary_table(p)[["Overlap BED"]]) else character()
-      return(cutrun_results_explorer_ui(nfcore, !nfcore || any(file.exists(overlaps) & file.access(overlaps, 4L) == 0L)))
     }
     if (is_scrna_project(current_project())) return(scrna_results_explorer_ui(current_project(), explorer_layout(), isolate(input$scrna_results_tabs)))
     if (is_atac_project(current_project())) {
@@ -25562,9 +25686,11 @@ server <- function(input, output, session) {
   output$scrna_de_manifest <- render_csl_table({
     scrna_de_results_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
-    path <- file.path(scrna_output_dir(p), "tables", "differential_results_manifest.tsv")
-    if (!file.exists(path)) path <- file.path(scrna_output_dir(p), "tables", "differential_jobs.tsv")
-    safe_read_table(path, 10000)
+    paths <- file.path(scrna_output_dir(p), "tables", c("differential_results_manifest.tsv", "differential_jobs.tsv"))
+    paths <- paths[file.exists(paths)]
+    if (!length(paths)) return(data.frame())
+    # Previous releases only refreshed the jobs table after a cell-only run.
+    safe_read_table(paths[[which.max(file.mtime(paths))]], 10000)
   }, page_length = 50, scroll_y = "420px")
   output$scrna_pathway_table <- render_csl_table({
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
@@ -25584,7 +25710,7 @@ server <- function(input, output, session) {
     choices <- scrna_pathway_result_file_choices(p)
     path <- selected_choice(input$scrna_pathway_result_file, choices, if (length(choices)) unname(choices)[[1]] else "")
     plot_path <- scrna_pathway_plot_for_result(p, path)
-    if (!nzchar(plot_path)) return(NULL)
+    if (!nzchar(plot_path)) return(if (length(choices)) div(class = "empty-box", "No enrichment plot is available for this comparison and pathway database."))
     image_or_file_ui(plot_path, "720px")
   })
   output$scrna_pathway_result_table <- render_csl_table({
@@ -25637,9 +25763,14 @@ server <- function(input, output, session) {
   output$scrna_qc_plot_ui <- renderUI({
     scrna_preview_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
-    files <- scrna_result_file_choices(p, "^0[12].*\\.png$")
+    files <- scrna_result_file_choices(p, "^(0[0-2]_qc_|02b_doublet_).*\\.png$")
     if (!length(files)) return(div(class = "empty-box", "QC figures have not been created yet."))
-    selected <- selected_choice(input$scrna_qc_plot, files, unname(files)[[1]])
+    labels <- sub("^0[0-2]b?_", "", tools::file_path_sans_ext(basename(files)))
+    labels <- sub("^qc_pre_filter_", "Before filtering — ", labels)
+    labels <- sub("^qc_post_filter_", "After filtering — ", labels)
+    names(files) <- tools::toTitleCase(gsub("_", " ", labels, fixed = TRUE))
+    preferred <- files[basename(files) == "00_qc_pre_filter_violin.png"]
+    selected <- selected_choice(input$scrna_qc_plot, files, unname(c(preferred, files))[[1]])
     tagList(selectInput("scrna_qc_plot", "QC figure", choices = files, selected = selected, selectize = FALSE), image_or_file_ui(selected, "760px"))
   })
   output$scrna_pre_qc_plot_ui <- renderUI({
@@ -25914,10 +26045,11 @@ server <- function(input, output, session) {
     if (!identical(input$scrna_embedding_color_mode, "marker")) return(NULL)
     scrna_marker_status_ui(current_project(), scrna_embedding_selected_gene(), "retry_umap_marker")
   })
-  scrna_commit_dashboard_gene <- function(project, value, target) {
+  scrna_commit_dashboard_gene <- function(project, value, target, exact = FALSE) {
     candidate <- trimws(as.character(value %||% ""))
     if (!nzchar(candidate)) return(invisible(NULL))
     genes <- scrna_dashboard_gene_choices(project)
+    if (!length(genes) && exact) return(target(candidate))
     match_index <- match(tolower(candidate), tolower(genes))
     if (!is.na(match_index)) target(genes[[match_index]])
     invisible(NULL)
@@ -25941,8 +26073,17 @@ server <- function(input, output, session) {
     p <- isolate(current_project())
     if (is_scrna_project(p)) scrna_commit_dashboard_gene(p, input$scrna_embedding_gene, scrna_embedding_selected_gene)
   }, ignoreInit = FALSE)
+  observeEvent(input$scrna_embedding_gene_apply, {
+    p <- current_project()
+    if (is_scrna_project(p)) scrna_commit_dashboard_gene(p, input$scrna_embedding_gene_exact, scrna_embedding_selected_gene, exact = TRUE)
+  })
+  observeEvent(input$scrna_violin_gene_apply, {
+    p <- current_project()
+    if (is_scrna_project(p)) scrna_commit_dashboard_gene(p, input$scrna_violin_gene_exact, scrna_violin_selected_gene, exact = TRUE)
+  })
   output$scrna_violin_controls_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
+    scrna_annotation_metadata_stamp()
     columns <- scrna_embedding_columns(p)
     signature_choices <- scrna_signature_score_choices(p)
     signatures <- unname(signature_choices)
@@ -25961,11 +26102,18 @@ server <- function(input, output, session) {
       active_annotation,
       "cell_type",
       annotation_columns,
-      scrna_discrete_metadata_fields(p)
+      scrna_discrete_metadata_fields(p),
+      scrna_embedding_filter_fields(p)
     ))
     group_choices <- intersect(group_candidates, metadata_columns)
     group_choices <- setdiff(group_choices, grep("^annotation_source", group_choices, value = TRUE))
-    if (!length(group_choices)) return(div(class = "empty-box", "Complete UMAP and annotation to compare expression distributions by cluster or cell type."))
+    group_values <- scrna_embedding_table(p, columns = group_choices, max_points = Inf)
+    group_choices <- group_choices[vapply(group_choices, function(field) {
+      labels <- trimws(as.character(group_values[[field]]))
+      count <- length(unique(labels[!is.na(labels) & nzchar(labels)]))
+      count > 0L && count <= 60L
+    }, logical(1))]
+    if (!length(group_choices)) return(div(class = "empty-box", "No populated grouping field with up to 60 categories is available for violins."))
     mode_choices <- c("Individual gene" = "gene")
     if (length(signatures)) mode_choices <- c(mode_choices, "Stored signature score" = "signature")
     mode <- selected_choice(isolate(input$scrna_violin_value_mode), mode_choices, "gene")
@@ -25977,7 +26125,8 @@ server <- function(input, output, session) {
         column(5, conditionalPanel("input.scrna_violin_value_mode == 'gene'", scrna_violin_gene_input(p, requested_gene)), conditionalPanel("input.scrna_violin_value_mode == 'signature'", selectInput("scrna_violin_signature", "Signature", choices = signature_choices, selected = selected_choice(isolate(input$scrna_violin_signature), signature_choices, scrna_default_b_cell_signature(signature_choices)), selectize = FALSE))),
         column(4, selectInput("scrna_violin_group", "Separate violins by", choices = group_choices, selected = selected_choice(isolate(input$scrna_violin_group), group_choices, default_group), selectize = FALSE))
       ),
-      tags$p(class = "muted small-note", paste(if (length(signatures)) "Stored signatures are available because signature scoring has been completed. Gene violins use normalized expression from the processed object." else "Run Signature scoring to add reusable signature-score violins. Gene violins use normalized expression from the processed object.", "The y-axis ends at the 98th percentile of the displayed violin with the highest mean so rare extreme cells do not compress the distributions."))
+      tags$p(class = "muted small-note", paste(if (length(signatures)) "Signature violins use the saved per-cell scores." else "Run Signature scoring to add per-cell signature scores.",
+        "Gene violins use normalized expression. The upper axis limit is the 98th percentile of the group with the highest mean."))
     )
   })
   output$scrna_violin_status_ui <- renderUI({
@@ -25995,11 +26144,11 @@ server <- function(input, output, session) {
       x <- scrna_embedding_table(p, columns = c(metadata_columns, value_column), max_points = Inf)
       req(value_column %in% names(x))
       value <- suppressWarnings(as.numeric(x[[value_column]]))
-      label <- gsub("^signature__", "", value_column)
+      label <- scrna_score_labels(value_column)
       y_label <- "Signature score"
     } else {
       gene <- scrna_violin_selected_gene()
-      validate(need(nzchar(trimws(gene)), "Search for a gene and select it from the list to draw violins."))
+      validate(need(nzchar(trimws(gene)), "Choose a gene above to draw its expression violins."))
       x <- scrna_embedding_table(p, columns = metadata_columns, max_points = Inf)
       expression <- scrna_dashboard_marker_values(p, gene)
       validate(need(!is.null(expression), scrna_marker_messages[[scrna_marker_message_key(p, gene)]] %||% "Gene expression is unavailable."))
@@ -26038,6 +26187,10 @@ server <- function(input, output, session) {
     plot
   })
   output$scrna_expression_violin <- renderPlot({ scrna_violin_plot_object() }, res = 120)
+  output$scrna_violin_download_ui <- renderUI({
+    req(tryCatch(!is.null(scrna_violin_plot_object()), error = function(e) FALSE))
+    downloadButton("download_scrna_expression_violin", "Download PNG", class = "btn-default btn-sm")
+  })
   output$download_scrna_expression_violin <- downloadHandler(
     filename = function() {
       value_name <- if (identical(input$scrna_violin_value_mode %||% "gene", "signature")) gsub("^signature__", "", input$scrna_violin_signature %||% "signature") else scrna_violin_selected_gene() %||% "gene"
@@ -26089,6 +26242,7 @@ server <- function(input, output, session) {
   })
   output$scrna_embedding_filter_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
+    scrna_annotation_metadata_stamp()
     embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     fields <- scrna_embedding_filter_fields(p, embedding_view)
     if (!length(fields)) return(tags$p(class = "muted small-note", "No categorical metadata field is available for filtering."))
@@ -26096,7 +26250,7 @@ server <- function(input, output, session) {
     field <- selected_choice(isolate(input$scrna_embedding_filter_field), field_choices, fields[[1]])
     div(class = "scrna-cell-filter",
       selectizeInput("scrna_embedding_filter_field", width = "100%",
-      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = if (identical(input$scrna_embedding_color_mode, "metadata")) "Color and filter by" else "Filter cells by", choices = field_choices, selected = field),
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = "Group cells by", choices = field_choices, selected = field),
       uiOutput("scrna_embedding_filter_values_ui"))
   })
   scrna_filter_choices <- reactive({
@@ -26105,14 +26259,25 @@ server <- function(input, output, session) {
     view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     scrna_embedding_filter_value_choices(p, input$scrna_embedding_filter_field %||% "", view)
   })
+  scrna_filter_context <- reactiveVal(NULL)
   output$scrna_embedding_filter_values_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     field <- trimws(as.character(input$scrna_embedding_filter_field %||% ""))
     if (!nzchar(field)) return(tags$p(class = "muted small-note", "No categorical metadata column is available for coloring and filtering."))
     choices <- scrna_filter_choices()
     if (!length(choices)) return(tags$p(class = "muted small-note", "This metadata column has no populated values."))
+    # Final and initial maps can contain different cells. Preserve the
+    # chosen subset by name when refreshing the same project and field.
+    context <- list(project = p$data_dir, field = field, choices = unname(choices))
+    previous <- isolate(scrna_filter_context())
+    selected <- unname(choices)
+    if (identical(previous$project, context$project) && identical(previous$field, field)) {
+      visible <- isolate(input$scrna_embedding_filter_values) %||% character(0)
+      if (!setequal(visible, previous$choices)) selected <- intersect(visible, selected)
+    }
+    scrna_filter_context(context)
     tagList(
-      checkboxGroupInput("scrna_embedding_filter_values", "Visible groups", choices = choices, selected = unname(choices)),
+      checkboxGroupInput("scrna_embedding_filter_values", "Visible groups", choices = choices, selected = selected),
       div(class = "button-row",
           actionButton("scrna_embedding_filter_select_all", "Select all", class = "btn-default btn-sm"),
           actionButton("scrna_embedding_filter_clear_all", "Clear", class = "btn-default btn-sm"))
@@ -26204,10 +26369,16 @@ server <- function(input, output, session) {
   })
   if (PLOTLY_AVAILABLE) observeEvent(input[["plotly_selected-scrna_embedding"]], {
     req(is_scrna_project(current_project()))
-    selected <- plotly::event_data("plotly_selected", source = "scrna_embedding", priority = "event")
-    if (!is.null(selected) && NROW(selected) && "key" %in% names(selected)) {
-      scrna_embedding_manual_selection(unique(as.character(selected$key)))
+    if (is.null(input[["plotly_selected-scrna_embedding"]])) {
+      scrna_embedding_manual_selection(character(0))
+      return()
     }
+    selected <- plotly::event_data("plotly_selected", source = "scrna_embedding", priority = "event")
+    cells <- if (NROW(selected) && "key" %in% names(selected)) unique(as.character(selected$key)) else character(0)
+    scrna_embedding_manual_selection(cells)
+  }, ignoreInit = TRUE, ignoreNULL = FALSE)
+  if (PLOTLY_AVAILABLE) observeEvent(input[["plotly_doubleclick-scrna_embedding"]], {
+    scrna_embedding_manual_selection(character(0))
   }, ignoreInit = TRUE)
   observeEvent(list(input$scrna_embedding_filter_field, input$scrna_embedding_filter_values, input$scrna_embedding_view), {
     scrna_embedding_manual_selection(character(0))
@@ -26233,7 +26404,9 @@ server <- function(input, output, session) {
     cells <- cells[nzchar(cells)]
     if (!length(cells)) return(NULL)
     tagList(br(), h4(paste0("Selected cells (", length(cells), ")")),
-            tags$p(class = "muted small-note", "The table shows up to 2,000 exact selections. Download the full metadata table for complete export."),
+            if (length(cells) > 2000L) tags$p(class = "muted small-note",
+              "The table shows the first 2,000 selected cells. The TSV includes the entire selection."),
+            downloadButton("download_scrna_selected_cells", "Download selected cells (TSV)", class = "btn-default btn-sm"),
             table_output("scrna_selected_cells"))
   })
   scenic_runs <- scenic_server(input, output, session, current_project)
@@ -26264,13 +26437,6 @@ server <- function(input, output, session) {
   activity_scores <- reactive({
     scenic_activity_column(activity_path(), req(input$scrna_map_regulon))
   })
-  score_labels <- function(fields) {
-    signatures <- startsWith(fields, "signature__")
-    labels <- fields
-    labels[signatures] <- paste(gsub("_", " ", sub("^signature__", "", fields[signatures])), "signature")
-    labels[fields == "doublet_score"] <- "Doublet score"
-    labels
-  }
   output$scrna_score_ui <- renderUI({
     req(identical(input$scrna_embedding_color_mode, "score"))
     scrna_embedding_stamp()
@@ -26278,7 +26444,7 @@ server <- function(input, output, session) {
     if (!length(fields)) return(tags$p("No numeric cell metadata are available."))
     selectizeInput("scrna_map_score", width = "100%",
       options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"),
-      label = "Signature score or numeric metadata", choices = stats::setNames(fields, score_labels(fields)),
+      label = "Signature score or numeric metadata", choices = stats::setNames(fields, scrna_score_labels(fields)),
       selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
   })
   map_field <- reactive({
@@ -26316,6 +26482,22 @@ server <- function(input, output, session) {
         format(attr(cells, "matching_cells") %||% NROW(cells), big.mark = ","))), "matching cells displayed"),
       uiOutput("scrna_embedding_selection_status_ui", inline = TRUE))
   })
+  scrna_zoom_context <- reactive({
+    p <- current_project()
+    view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
+    path <- scrna_embedding_path(p, view)
+    scrna_embedding_stamp()
+    info <- file.info(path, extra_cols = FALSE)
+    digest::digest(list(path, info$size, as.numeric(info$mtime), scrna_active_embedding_filters(),
+      input$scrna_embedding_coordinate_mode %||% "global"), algo = "xxhash64")
+  })
+  scrna_current_zoom <- reactive({
+    zoom <- input$scrna_map_zoom
+    if (!is.list(zoom) || !identical(zoom$context, scrna_zoom_context())) return(NULL)
+    zoom <- list(x = unlist(zoom$x, use.names = FALSE), y = unlist(zoom$y, use.names = FALSE))
+    valid <- function(x) is.numeric(x) && length(x) == 2L && all(is.finite(x)) && x[1] < x[2]
+    if (valid(zoom$x) && valid(zoom$y)) zoom else NULL
+  })
   if (PLOTLY_AVAILABLE) output$scrna_embedding_plot <- plotly::renderPlotly({
     p <- current_project()
     embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
@@ -26333,11 +26515,11 @@ server <- function(input, output, session) {
     validate(need(NROW(x) > 0L, "No cells match the active metadata filter."))
     coordinate_mode <- input$scrna_embedding_coordinate_mode %||% "global"
     global_ranges <- if (identical(coordinate_mode, "global")) scrna_embedding_global_ranges(p, embedding_view) else list(x = NULL, y = NULL)
-    point_size <- max(point_size, scrna_embedding_auto_point_size(NROW(x)))
+    point_size <- scrna_embedding_display_point_size(NROW(x), point_size)
     marker_gene <- ""
     if (identical(color_mode, "marker")) {
       marker_gene <- scrna_embedding_selected_gene()
-      validate(need(nzchar(marker_gene), "Search for a marker gene and select it from the list."))
+      validate(need(nzchar(marker_gene), "Choose a marker gene above to display its expression."))
       expression_data <- scrna_dashboard_marker_values(p, marker_gene)
       validate(need(!is.null(expression_data), scrna_marker_messages[[scrna_marker_message_key(p, marker_gene)]] %||% "Marker expression is unavailable."))
       cell_index <- match(x$cell, expression_data$cell)
@@ -26355,11 +26537,16 @@ server <- function(input, output, session) {
       part <- paste0(column, ": ", as.character(x[[column]]))
       hover <- if (identical(column, hover_columns[[1]])) part else paste0(hover, "<br>", part)
     }
-    if (identical(color_mode, "marker")) hover <- paste0(hover, "<br>", marker_gene, ": ", sprintf("%.3f", value))
-    force_discrete <- identical(color_mode, "metadata") && color_column %in% scrna_discrete_metadata_fields(p)
+    if (color_mode %in% c("marker", "score", "regulon")) {
+      value_label <- if (identical(color_mode, "marker")) marker_gene else scrna_score_labels(color_column)
+      hover <- paste0(hover, "<br>", htmltools::htmlEscape(value_label), ": ", sprintf("%.3f", value))
+    }
+    # The metadata picker offers categories. Integer-valued cluster and
+    # sample IDs use the same discrete legend as text labels.
+    force_discrete <- identical(color_mode, "metadata")
     if (!force_discrete && (is.numeric(value) || is.integer(value))) {
       x$.codespring_color <- value
-      color_title <- switch(color_mode, marker = marker_gene, score = score_labels(color_column), color_column)
+      color_title <- switch(color_mode, marker = marker_gene, score = scrna_score_labels(color_column), color_column)
       plot <- plotly::plot_ly(x, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", mode = "markers", source = "scrna_embedding", key = ~cell, text = hover, hoverinfo = "text", marker = list(color = x$.codespring_color, colorscale = scrna_expression_colorscale(), showscale = isTRUE(input$scrna_embedding_legend %||% TRUE), colorbar = list(title = list(text = color_title, side = "right"), thickness = 12, len = 0.72, outlinewidth = 0), size = point_size, opacity = opacity))
     } else {
       values <- as.character(value); values[is.na(values) | !nzchar(values)] <- "Unassigned"
@@ -26376,6 +26563,7 @@ server <- function(input, output, session) {
       }
     }
     plot <- plotly::event_register(plot, "plotly_selected")
+    plot <- plotly::event_register(plot, "plotly_doubleclick")
     width <- session$clientData$output_scrna_embedding_plot_width %||% 900
     narrow <- width < 680
     axis <- list(zeroline = FALSE, gridcolor = "#E8EEEF", showline = FALSE, constrain = "domain",
@@ -26392,9 +26580,17 @@ server <- function(input, output, session) {
       hoverlabel = list(bgcolor = "#193545", bordercolor = "#193545", font = list(color = "white")),
       hovermode = "closest", margin = list(l = 54, r = 18, t = 22, b = 48)
     )
-    plotly::config(chart, responsive = TRUE, displaylogo = FALSE,
+    chart <- plotly::config(chart, responsive = TRUE, displaylogo = FALSE,
       modeBarButtonsToRemove = c("toImage", "sendDataToCloud"))
+    htmlwidgets::onRender(chart, "function(el, x, state) { window.cslBindMap(el, state.cells, state.context, state.zoom); }",
+      data = list(cells = isolate(scrna_embedding_manual_selection()), context = scrna_zoom_context(),
+        zoom = isolate(scrna_current_zoom())))
   })
+  scrna_export_zoom <- reactive({
+    if (identical(input$scrna_export_scope, "full")) return(NULL)
+    scrna_current_zoom()
+  })
+  scrna_export_cells <- reactive(scrna_zoomed_cells(scrna_map_data(), scrna_export_zoom()))
   scrna_figure_settings <- reactive({
     scrna_embedding_stamp()
     p <- current_project()
@@ -26407,18 +26603,19 @@ server <- function(input, output, session) {
     list(view = view, field = field, gene = gene, filters = scrna_active_embedding_filters(),
       point_scale = input$scrna_save_point_scale %||% 1, legend_position = input$scrna_save_legend %||% "match",
       title = trimws(input$scrna_save_title %||% ""), style = input$scrna_save_style %||% "grid", size = input$scrna_save_size %||% "landscape",
-      discrete = !(input$scrna_embedding_color_mode %||% "metadata") %in% c("score", "regulon") && field %in% scrna_discrete_metadata_fields(p), groups = unname(scrna_filter_choices()),
+      discrete = identical(input$scrna_embedding_color_mode %||% "metadata", "metadata"), groups = unname(scrna_filter_choices()),
       point_size = input$scrna_embedding_point_size %||% 2, opacity = input$scrna_embedding_opacity %||% 0.72,
       legend = isTRUE(input$scrna_embedding_legend %||% TRUE),
-      ranges = if (identical(input$scrna_embedding_coordinate_mode %||% "global", "global"))
+      ranges = scrna_export_zoom() %||% if (identical(input$scrna_embedding_coordinate_mode %||% "global", "global"))
         scrna_embedding_global_ranges(p, view) else list(x = NULL, y = NULL))
   })
   scrna_embedding_publication_plot <- reactive({
     settings <- scrna_figure_settings()
     expression <- if (nzchar(settings$gene)) scrna_dashboard_marker_values(current_project(), settings$gene)
-    scrna_export_plot(scrna_map_data(), settings, expression)
+    scrna_export_plot(scrna_export_cells(), settings, expression)
   })
   output$scrna_save_preview <- renderImage({
+    req(NROW(scrna_export_cells()) > 0L)
     settings <- scrna_figure_settings()
     path <- tempfile(fileext = ".png")
     ggplot2::ggsave(path, scrna_embedding_publication_plot(), width = scrna_figure_width(settings),
@@ -26433,13 +26630,15 @@ server <- function(input, output, session) {
     } else file.path(scrna_output_dir(p), "exports")
   })
   scrna_full_export_needed <- reactive({
+    if (!is.null(scrna_export_zoom())) return(FALSE)
     x <- scrna_map_data()
     total <- attr(x, "matching_cells") %||% NROW(x)
     total > 75000L && (identical(input$scrna_export_scope, "full") || NROW(x) == total)
   })
   output$scrna_export_actions <- renderUI({
-    x <- scrna_map_data()
+    x <- scrna_export_cells()
     if (!NROW(x)) return(tags$p(class = "muted", "Select cells to enable figure export."))
+    req(tryCatch(!is.null(scrna_embedding_publication_plot()), error = function(e) FALSE))
     if (scrna_full_export_needed()) {
       label <- paste("Export all", format(attr(x, "matching_cells"), big.mark = ","), "cells")
       return(tagList(actionButton("queue_scrna_export", label, icon = icon("download"), class = "btn-primary"),
@@ -26553,27 +26752,35 @@ server <- function(input, output, session) {
   output$download_scrna_embedding_pdf <- downloadHandler(
     filename = function() umap_export_name("pdf"),
     content = function(file) ggplot2::ggsave(file, scrna_embedding_publication_plot(),
-      device = grDevices::pdf, width = scrna_figure_width(scrna_figure_settings()), height = 7, units = "in", useDingbats = FALSE)
+      device = scrna_figure_pdf_device, width = scrna_figure_width(scrna_figure_settings()), height = 7, units = "in")
   )
   output$download_scrna_embedding_png <- downloadHandler(
     filename = function() umap_export_name("png"),
     content = function(file) ggplot2::ggsave(file, scrna_embedding_publication_plot(),
       device = "png", width = scrna_figure_width(scrna_figure_settings()), height = 7, units = "in", dpi = 300, bg = "white")
   )
-  if (PLOTLY_AVAILABLE) output$scrna_selected_cells <- render_csl_table({
+  scrna_selection_table <- function(cells) {
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
-    scrna_embedding_selection_reset()
-    cells <- scrna_embedding_manual_selection()
     filters <- scrna_active_embedding_filters()
     filter_columns <- names(filters)
     cells <- cells[nzchar(cells)]
     if (!length(cells)) return(data.frame())
-    cells <- utils::head(cells, 2000L)
     embedding_view <- scrna_selected_embedding_view(p, input$scrna_embedding_view %||% "")
     x <- scrna_embedding_table(p, columns = c(filter_columns, "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source"), cells = cells, view = embedding_view, filters = filters)
     preferred <- intersect(c("cell", filter_columns, "sample_id", "condition", "batch", "cluster", "cell_type", "annotation_source", "UMAP_1", "UMAP_2"), names(x))
     x[, preferred, drop = FALSE]
+  }
+  if (PLOTLY_AVAILABLE) output$scrna_selected_cells <- render_csl_table({
+    scrna_embedding_selection_reset()
+    scrna_selection_table(utils::head(scrna_embedding_manual_selection(), 2000L))
   }, page_length = 50, scroll_y = "360px")
+  output$download_scrna_selected_cells <- downloadHandler(
+    filename = function() paste0(clean_name(current_project()$name), "__selected_cells.tsv"),
+    content = function(file) {
+      rows <- scrna_selection_table(scrna_embedding_manual_selection())
+      req(NROW(rows))
+      utils::write.table(rows, file, sep = "\t", row.names = FALSE, quote = TRUE, na = "")
+    }, contentType = "text/tab-separated-values")
   output$scrna_top_markers_ui <- renderUI({
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     x <- scrna_top_markers_table(p)
@@ -26669,7 +26876,7 @@ server <- function(input, output, session) {
   output$peak_annotation_file_ui <- renderUI({
     progress_refresh()
     choices <- peak_annotation_result_files(current_project())
-    if (!length(choices)) return(div(class = "empty-box", "No gene-annotation tables were found yet. New MACS2 and DiffBind jobs create them automatically; use Backfill for older results."))
+    if (!length(choices)) return(div(class = "empty-box", "No gene-annotation tables are available for this project."))
     selectInput(
       "peak_annotation_file", "Annotated peak file",
       choices = choices,
@@ -26683,8 +26890,8 @@ server <- function(input, output, session) {
   }, page_length = 50)
   output$peak_annotation_table <- render_csl_table({
     path <- validated_project_result_path(current_project(), input$peak_annotation_file)
-    validate(need(nzchar(path), "Choose an annotated peak file from the current project."))
-    safe_read_result_table(path, 10000)
+    if (!nzchar(path)) return(data.frame())
+    safe_read_result_table(path, -1L)
   }, page_length = 50, scroll_y = "600px")
   output$atac_peak_heatmap_ui <- renderUI({
     path <- validated_project_result_path(current_project(), input$atac_peak_file)
@@ -26831,7 +27038,7 @@ server <- function(input, output, session) {
       comparison <- comparisons[match(comparison_id, comparisons$id), , drop = FALSE]
       comparison_samples <- comparison$samples[[1]]
       available <- comparison_samples[comparison_samples %in% samples]
-      selected <- intersect(as.character(input$genome_browser_samples %||% character(0)), available)
+      selected <- intersect(as.character(isolate(input$genome_browser_samples) %||% character(0)), available)
       if (!length(selected)) selected <- available
       condition_labels <- genome_browser_comparison_condition_labels(comparison)
       direction_choices <- c(
@@ -26845,9 +27052,9 @@ server <- function(input, output, session) {
       )
       gene_choices <- c("Choose a gene..." = "", navigation$genes)
       peak_choices <- c("Choose a differential peak..." = "", navigation$peaks)
-      selected_gene <- as.character(input$genome_browser_gene %||% "")
+      selected_gene <- as.character(isolate(input$genome_browser_gene) %||% "")
       if (!selected_gene %in% unname(gene_choices)) selected_gene <- ""
-      selected_peak <- as.character(input$genome_browser_peak %||% "")
+      selected_peak <- as.character(isolate(input$genome_browser_peak) %||% "")
       if (!selected_peak %in% unname(peak_choices)) selected_peak <- ""
       controls <- c(controls, list(
         selectInput("genome_browser_comparison", "Differential comparison", choices = comparison_choices, selected = comparison_id, selectize = FALSE),
@@ -26857,8 +27064,8 @@ server <- function(input, output, session) {
         ),
         tags$h5("Navigate to"),
         if (length(navigation$genes)) selectizeInput(
-          "genome_browser_gene", "Gene", choices = gene_choices, selected = selected_gene,
-          options = list(placeholder = "Search the DiffBind Gene Name column", maxOptions = 200L, dropdownParent = "body")
+          "genome_browser_gene", "Gene among the top 200 differential peaks", choices = gene_choices, selected = selected_gene,
+          options = list(placeholder = "Search genes in the ranked peaks", maxOptions = 200L, dropdownParent = "body")
         ) else div(class = "muted small-note", "No Gene Name values were found in the annotated DiffBind results."),
         if (length(navigation$peaks)) selectizeInput(
           "genome_browser_peak", "Top 200 differential peaks", choices = peak_choices, selected = selected_peak,
@@ -26870,15 +27077,15 @@ server <- function(input, output, session) {
         ),
         checkboxInput(
           "genome_browser_shared_scale", "Use one y-axis scale for all signal tracks",
-          value = if (is.null(input$genome_browser_shared_scale)) TRUE else isTRUE(input$genome_browser_shared_scale)
+          value = isTRUE(isolate(input$genome_browser_shared_scale) %||% TRUE)
         ),
         checkboxInput(
           "genome_browser_comparison_show_peaks", "Include individual sample peak calls",
-          value = isTRUE(input$genome_browser_comparison_show_peaks)
+          value = isTRUE(isolate(input$genome_browser_comparison_show_peaks))
         ),
         checkboxInput(
           "genome_browser_show_differential_peaks", "Show differential peaks as bottom track",
-          value = if (is.null(input$genome_browser_show_differential_peaks)) TRUE else isTRUE(input$genome_browser_show_differential_peaks)
+          value = isTRUE(isolate(input$genome_browser_show_differential_peaks) %||% TRUE)
         ),
         div(class = "muted small-note", "Track order: experimental samples first, reference/control samples below them, differential peaks last."),
         div(class = "muted small-note", paste("Differential BED:", basename(comparison$differential_bed[[1]])))
@@ -27067,7 +27274,7 @@ server <- function(input, output, session) {
       comparison <- comparisons[match(comparison_id, comparisons$id), , drop = FALSE]
       allowed_samples <- comparison$samples[[1]]
       requested_samples <- if (!is.null(samples_override)) samples_override else input$genome_browser_samples
-      selected_samples <- intersect(as.character(requested_samples %||% character(0)), allowed_samples)
+      selected_samples <- intersect(allowed_samples, as.character(requested_samples %||% character(0)))
       if (!length(selected_samples)) selected_samples <- allowed_samples
       metadata <- comparison$sample_metadata[[1]]
       tracks <- genome_browser_preferred_signal_rows(p, catalog, selected_samples, metadata)
@@ -27185,7 +27392,7 @@ server <- function(input, output, session) {
         " The selected CPM signal and peak-call tracks are shown together."
       ) else if (comparison_mode) paste0(
         " Comparison: ", comparison_label, ".",
-        " Differential peaks: ", differential_direction_label, ".",
+        if (differential_loaded) paste0(" Differential peaks: ", differential_direction_label, ".") else "",
         if (shared_signal_scale) " Signal tracks share one y-axis scale." else "",
         if (differential_loaded) " Differential peaks are the bottom track." else ""
       ) else "",
@@ -27317,9 +27524,6 @@ server <- function(input, output, session) {
     hit <- match(comparison_id, comparisons$id)
     if (is.na(hit)) return(invisible(NULL))
     comparison <- comparisons[hit, , drop = FALSE]
-    available <- comparison$samples[[1]]
-    catalog <- genome_browser_catalog()
-    available <- available[available %in% unique(as.character(catalog$sample))]
     navigation <- genome_browser_comparison_navigation(
       comparison$id[[1]], project = p, max_peaks = 200L, direction = direction
     )
@@ -27327,7 +27531,7 @@ server <- function(input, output, session) {
     updateSelectizeInput(session, "genome_browser_gene", choices = c("Choose a gene..." = "", navigation$genes), selected = "")
     updateSelectizeInput(session, "genome_browser_peak", choices = c("Choose a differential peak..." = "", navigation$peaks), selected = top_peak)
     if (nzchar(top_peak)) updateTextInput(session, "genome_browser_locus", value = top_peak)
-    send_genome_browser(comparison_override = comparison$id[[1]], samples_override = available, locus_override = top_peak)
+    send_genome_browser(comparison_override = comparison$id[[1]], locus_override = top_peak)
   }, ignoreInit = TRUE)
   observeEvent(input$load_genome_browser, send_genome_browser(), ignoreInit = TRUE)
   observeEvent(input$genome_browser_ready, {
@@ -28083,52 +28287,19 @@ server <- function(input, output, session) {
   }, page_length = 50)
 
 
-  output$cutrun_seacr_peak_cards <- renderUI({
+  cutrun_selected_seacr_stat_source <- reactive({
     progress_refresh()
-
+    path <- validated_project_result_path(current_project(), input$cutrun_seacr_peak_file)
+    req(nzchar(path))
+    list(path = path, version = file.info(path, extra_cols = FALSE)[, c("size", "mtime"), drop = FALSE])
+  })
+  cutrun_selected_seacr_stats <- bindCache(reactive({
+    cutrun_seacr_region_stats(cutrun_selected_seacr_stat_source()$path)
+  }), cutrun_selected_seacr_stat_source(), cache = "session")
+  output$cutrun_seacr_peak_cards <- renderUI({
     p <- current_project()
-
-    path <- validated_project_result_path(
-      p,
-      input$cutrun_seacr_peak_file
-    )
-
-    if (!nzchar(path)) {
-      return(NULL)
-    }
-
-    peaks <- safe_read_result_table(
-      path,
-      5000
-    )
-
-    total_peaks <- cutrun_seacr_peak_total(
-      path
-    )
-
-    widths <- if (
-      NROW(peaks) &&
-      all(
-        c(
-          "start",
-          "end"
-        ) %in% names(peaks)
-      )
-    ) {
-      clean_metric_number(
-        peaks$end
-      ) -
-        clean_metric_number(
-          peaks$start
-        )
-    } else {
-      numeric(0)
-    }
-
-    widths <- widths[
-      is.finite(widths) &
-        widths > 0
-    ]
+    path <- cutrun_selected_seacr_stat_source()$path
+    stats <- cutrun_selected_seacr_stats()
 
     sample_label <- basename(
       dirname(path)
@@ -28203,7 +28374,7 @@ server <- function(input, output, session) {
       cutrun_metric_card(
         "Total peaks",
         format_metric_value(
-          total_peaks
+          stats$total
         ),
         "Preview shows up to 5,000",
         "green"
@@ -28211,10 +28382,10 @@ server <- function(input, output, session) {
 
       cutrun_metric_card(
         "Median width",
-        if (length(widths)) {
+        if (is.finite(stats$median_width)) {
           paste0(
             format_metric_value(
-              stats::median(widths)
+              stats$median_width
             ),
             " bp"
           )
@@ -28289,20 +28460,57 @@ server <- function(input, output, session) {
     validate(need(nzchar(path), "Choose a MACS2 peak file from the current project."))
     safe_read_result_table(path, 5000)
   }, page_length = 50)
+  output$cutrun_macs2_download_ui <- renderUI({
+    path <- validated_project_result_path(current_project(), input$cutrun_macs2_peak_file)
+    if (!nzchar(path)) return(NULL)
+    tagList(downloadButton("download_cutrun_macs2", "Download peak file"),
+      tags$p(class = "muted small-note", "The preview shows up to 5,000 peaks. The download includes the full peak file."))
+  })
+  output$download_cutrun_macs2 <- downloadHandler(
+    filename = function() basename(validated_project_result_path(current_project(), input$cutrun_macs2_peak_file)),
+    content = function(file) {
+      path <- validated_project_result_path(current_project(), input$cutrun_macs2_peak_file)
+      req(nzchar(path))
+      if (!file.copy(path, file, overwrite = TRUE)) stop("Could not copy the selected peak file.")
+    }
+  )
+  cutrun_comparison_dirs <- reactivePoll(PROGRESS_REFRESH_MS, session, checkFunc = function() {
+    if (!identical(input$web_main_tabs, "Results Explorer") ||
+        !identical(input$cutrun_results_tabs, "Differential Peak Results & Summary") ||
+        !is_cutrun_project(current_project())) return(character())
+    cutrun_diffbind_result_dirs(current_project())
+  }, valueFunc = function() cutrun_diffbind_result_dirs(current_project()))
+  output$cutrun_comparison_available <- reactive(length(cutrun_comparison_dirs()) > 0L)
+  outputOptions(output, "cutrun_comparison_available", suspendWhenHidden = FALSE)
+  output$cutrun_summary_available <- reactive({
+    req(identical(input$cutrun_results_tabs, "Differential Peak Results & Summary"), is_cutrun_project(current_project()))
+    NROW(cutrun_differential_summary_result()) > 0L
+  })
+  outputOptions(output, "cutrun_summary_available", suspendWhenHidden = FALSE)
+  output$cutrun_diffbind_summary_download_ui <- renderUI({
+    cutrun_differential_summary_result()
+    if (!valid_cutrun_xlsx(cutrun_generated_summary_path(current_project(), "differential", "xlsx"))) return(NULL)
+    tagList(downloadButton("download_cutrun_diffbind_summary", "Download comparison summary"), br(), br())
+  })
   output$cutrun_diffbind_comparison_ui <- renderUI({
-    req(identical(input$web_main_tabs %||% "", "Results Explorer"))
-    progress_refresh()
-    dirs <- cutrun_diffbind_result_dirs(current_project())
-    if (!length(dirs)) return(div(class = "empty-box", "No completed CUT&RUN differential comparisons were found yet."))
+    dirs <- cutrun_comparison_dirs()
+    if (!length(dirs)) {
+      conditions <- cutrun_diffbind_conditions(current_project())
+      message <- if (length(conditions) == 1L) paste0("The target samples all have one condition (", conditions,
+        "). Differential binding requires two conditions for the same cell type and mark, with at least two biological replicates per condition.")
+      else "No completed CUT&RUN differential comparisons are available for this project."
+      return(div(class = "empty-box", message))
+    }
     labels <- vapply(dirs, function(path) cutrun_diffbind_result_label(current_project(), path), character(1))
     choices <- stats::setNames(dirs, labels)
     selectInput(
       "cutrun_diffbind_result_dir", "Comparison",
       choices = choices,
-      selected = selected_choice(input$cutrun_diffbind_result_dir, dirs, dirs[[1]]),
+      selected = selected_choice(isolate(input$cutrun_diffbind_result_dir), dirs, dirs[[1]]),
       selectize = FALSE
     )
   })
+  outputOptions(output, "cutrun_diffbind_comparison_ui", suspendWhenHidden = FALSE)
   selected_cutrun_diffbind_dir <- reactive({
     path <- validated_project_result_path(current_project(), input$cutrun_diffbind_result_dir, "dir")
     root <- file.path(current_project()$data_dir, "cutrun_diffbind")
@@ -28318,11 +28526,14 @@ server <- function(input, output, session) {
     updateSelectInput(session, "genome_browser_mode", selected = "comparison")
     updateSelectInput(session, "genome_browser_comparison", selected = path)
     session$onFlushed(function() {
-      send_genome_browser(comparison_override = path, mode_override = "comparison")
+      isolate(send_genome_browser(comparison_override = path, mode_override = "comparison"))
     }, once = TRUE)
   }, ignoreInit = TRUE)
   cutrun_diffbind_all_results <- reactive({
-    safe_read_table(cutrun_diffbind_result_table_path(selected_cutrun_diffbind_dir()), 20000)
+    safe_read_table(cutrun_diffbind_result_table_path(selected_cutrun_diffbind_dir()))
+  })
+  cutrun_diffbind_significant_results <- reactive({
+    safe_read_table(cutrun_diffbind_result_table_path(selected_cutrun_diffbind_dir(), significant = TRUE))
   })
   cutrun_diffbind_filtered_results <- reactive({
     df <- cutrun_diffbind_all_results()
@@ -28346,7 +28557,7 @@ server <- function(input, output, session) {
     df <- cutrun_differential_summary_result()
     validate(need(NROW(df), "Run Differential Peak Summary to generate this table."))
     df
-  }, page_length = 25)
+  }, page_length = 25, scroll_collapse = TRUE)
   output$cutrun_diffbind_run_summary <- render_csl_table({
     df <- cutrun_differential_summary_result()
     validate(need(NROW(df), "The differential-peak summary is queued or has not been generated yet."))
@@ -28354,21 +28565,21 @@ server <- function(input, output, session) {
   }, page_length = 25, scroll_y = "420px")
   output$cutrun_diffbind_results <- render_csl_table({
     cutrun_diffbind_filtered_results()
-  }, page_length = 50, scroll_y = "620px")
+  }, page_length = 50, scroll_y = "620px", empty_message = "No peaks meet the selected FDR and absolute log2 fold cutoffs.")
   output$cutrun_diffbind_significant <- render_csl_table({
-    safe_read_table(cutrun_diffbind_result_table_path(selected_cutrun_diffbind_dir(), significant = TRUE), 20000)
+    cutrun_diffbind_significant_results()
   }, page_length = 50, scroll_y = "620px")
   output$cutrun_diffbind_normalization <- render_csl_table({
     safe_read_table(file.path(selected_cutrun_diffbind_dir(), "normalization_factors.tsv"), 5000)
   }, page_length = 50)
   output$cutrun_diffbind_consensus <- render_csl_table({
-    safe_read_table(file.path(selected_cutrun_diffbind_dir(), "consensus_peak_counts.tsv"), 20000)
+    safe_read_table(file.path(selected_cutrun_diffbind_dir(), "consensus_peak_counts.tsv"))
   }, page_length = 50, scroll_y = "620px")
   output$cutrun_diffbind_cards <- renderUI({
     progress_refresh()
     path <- selected_cutrun_diffbind_dir()
     all <- cutrun_diffbind_all_results()
-    significant <- safe_read_table(cutrun_diffbind_result_table_path(path, significant = TRUE), 20000)
+    significant <- cutrun_diffbind_significant_results()
     filtered <- cutrun_diffbind_filtered_results()
     normalization <- safe_read_table(file.path(path, "normalization_factors.tsv"), 5000)
     mode <- if (NROW(normalization) && "normalization" %in% names(normalization)) paste(unique(as.character(normalization$normalization)), collapse = ", ") else "—"
@@ -28413,12 +28624,23 @@ server <- function(input, output, session) {
   output$cutrun_diffbind_heatmap_ui <- renderUI({
     image_or_file_ui(file.path(selected_cutrun_diffbind_dir(), "differential_peak_heatmap.png"), "760px")
   })
+  cutrun_file_samples_by_tool <- reactive({
+    cutrun_file_samples(current_project(), chromatin_files_for_tool())
+  })
+  cutrun_available_file_samples <- reactiveVal(character())
+  observe({
+    req(identical(input$web_main_tabs, "Results Explorer"), identical(input$cutrun_results_tabs, "Files"),
+        is_cutrun_project(current_project()))
+    choices <- chromatin_files_for_tool()
+    cutrun_available_file_samples(cutrun_file_sample_choices(current_project(), choices, cutrun_file_samples_by_tool()))
+  }, priority = 10)
   cutrun_files_for_sample <- reactive({
     p <- current_project()
     choices <- chromatin_files_for_tool()
-    sample_choices <- cutrun_file_sample_choices(p, choices)
+    matched <- cutrun_file_samples_by_tool()
+    sample_choices <- cutrun_file_sample_choices(p, choices, matched)
     selected_sample <- selected_choice(input$cutrun_file_sample, sample_choices, "__all__")
-    filter_result_files_by_sample(p, choices, selected_sample)
+    filter_result_files_by_sample(p, choices, selected_sample, matched)
   })
   cutrun_files_preview <- reactive({
     validated_project_result_path(current_project(), selected_choice(input$cutrun_file, cutrun_files_for_sample()))
@@ -28429,9 +28651,7 @@ server <- function(input, output, session) {
     selectInput("cutrun_file", "Result file", choices = choices, selected = selected_choice(isolate(input$cutrun_file), choices), selectize = FALSE)
   })
   output$cutrun_file_sample_ui <- renderUI({
-    req(identical(input$web_main_tabs %||% "", "Results Explorer"))
-    choices <- chromatin_files_for_tool()
-    sample_choices <- cutrun_file_sample_choices(current_project(), choices)
+    sample_choices <- req(cutrun_available_file_samples())
     selectInput(
       "cutrun_file_sample",
       "Sample",
@@ -28454,10 +28674,15 @@ server <- function(input, output, session) {
   output$cutrun_file_view <- renderUI({
     path <- cutrun_files_preview()
     if (!nzchar(path)) return(div(class = "empty-box", "Choose a result file from the current project."))
-    ext <- tolower(tools::file_ext(path))
-    if (ext %in% c("txt", "tsv", "csv", "bed", "bedgraph", "narrowpeak", "broadpeak", "xls")) {
-      table_output("cutrun_selected_table")
-    } else if (ext %in% c("bam", "bai", "bw", "zip", "rds")) {
+    type <- cutrun_result_preview_type(path)
+    if (type == "table") {
+      tagList(tags$p(class = "muted small-note", "Table preview shows up to 5,000 rows."),
+        table_output("cutrun_selected_table"))
+    } else if (type == "text") {
+      lines <- readLines(path, n = 201L, warn = FALSE)
+      tagList(if (length(lines) > 200L) tags$p(class = "muted small-note", "Showing the first 200 lines."),
+        tags$pre(paste(utils::head(lines, 200L), collapse = "\n")))
+    } else if (type == "binary") {
       div(class = "empty-box", tags$h4(basename(path)), tags$p("This binary result is ready for downstream use at the server path shown in the sidebar."))
     } else {
       image_or_file_ui(path, "900px")
@@ -28465,7 +28690,7 @@ server <- function(input, output, session) {
   })
   output$cutrun_selected_table <- render_csl_table({
     path <- cutrun_files_preview()
-    validate(need(nzchar(path), "Choose a result file from the current project."))
+    req(nzchar(path), identical(cutrun_result_preview_type(path), "table"))
     safe_read_result_table(path, 5000)
   }, page_length = 50)
   output$download_cutrun_alignment <- downloadHandler(
@@ -28541,7 +28766,7 @@ server <- function(input, output, session) {
   output$download_cutrun_diffbind_significant <- downloadHandler(
     filename = function() paste0(basename(selected_cutrun_diffbind_dir()), "_significant.tsv"),
     content = function(file) {
-      df <- safe_read_table(cutrun_diffbind_result_table_path(selected_cutrun_diffbind_dir(), significant = TRUE), 20000)
+      df <- cutrun_diffbind_significant_results()
       utils::write.table(df, file, sep = "\t", row.names = FALSE, quote = FALSE, na = "")
     }
   )
@@ -28604,6 +28829,8 @@ server <- function(input, output, session) {
 
   log_filter <- reactiveVal(list(project_id = "", step = "All", job_id = "", sample = "", status = ""))
   log_catalog <- reactiveVal(list(project_id = "", entries = data.frame()))
+  log_selection <- reactiveVal(list(project_id = "", path = ""))
+
 
   observeEvent(input$view_submission_logs, {
     req(isTRUE(existing_project_selected()))
@@ -28613,6 +28840,9 @@ server <- function(input, output, session) {
     sample <- if (is.list(target)) first_scalar_string(target$sample, "") else ""
     status <- if (is.list(target)) first_scalar_string(target$status, "") else ""
     log_filter(list(project_id = current_project()$id, step = step, job_id = job_id, sample = sample, status = status))
+    # An explicit status click should open the most relevant log even if a
+    # different file from the same sample was selected on an earlier visit.
+    log_selection(list(project_id = current_project()$id, path = ""))
     updateTextInput(session, "log_find", value = "")
     updateTabsetPanel(session, "web_main_tabs", selected = "Logs")
   }, ignoreInit = TRUE)
@@ -28712,22 +28942,35 @@ server <- function(input, output, session) {
   filtered_log_choices <- reactive({
     filter <- active_log_filter()
     entries <- filter_log_entries(project_log_entries(), filter$step, filter$job_id, filter$sample)
-    if (nzchar(filter$sample) && NROW(entries)) {
-      failed <- startsWith(filter$status, "Likely failed")
-      populated <- vapply(entries$path, file_size_for, numeric(1)) > 0
-      stream_order <- if (failed) c("error", "output", "submit") else c("output", "submit", "error")
-      entries <- entries[order(!populated, match(entries$log_type, stream_order)), , drop = FALSE]
+    failed <- identical(filter$status, "Failed") || startsWith(filter$status, "Likely failed")
+    if (!identical(filter$step, "All") && NROW(entries)) {
+      bytes <- file.info(entries$path, extra_cols = FALSE)$size
+      populated <- !is.na(bytes) & bytes > 0
+      stream_order <- if (failed) c("task_failure", "error", "output", "task", "submit") else c("output", "error", "task", "task_failure", "submit")
+      rank <- match(entries$log_type, stream_order, nomatch = length(stream_order) + 1L)
+      entries <- entries[order(!populated, rank), , drop = FALSE]
     }
     log_file_choices(entries)
   })
 
+  observeEvent(input$selected_log_file, {
+    project <- current_project()
+    path <- input$selected_log_file
+    if (length(path) == 1L && path %in% unname(filtered_log_choices())) {
+      log_selection(list(project_id = project$id, path = path))
+    }
+  }, ignoreNULL = TRUE)
+
   selected_log_path <- reactive({
     choices <- filtered_log_choices()
     req(length(choices))
-    selected_choice(input$selected_log_file, choices, choices[[1]])
+    selection <- log_selection()
+    path <- if (identical(selection$project_id, current_project()$id)) selection$path else ""
+    selected_choice(path, choices, choices[[1]])
   })
 
   output$log_picker_ui <- renderUI({
+    input$view_submission_logs
     choices <- filtered_log_choices()
     if (!length(choices)) return(NULL)
     selectizeInput("selected_log_file", "Log file", choices = choices,
@@ -28738,6 +28981,11 @@ server <- function(input, output, session) {
   output$log_viewer_ui <- renderUI({
     filter <- active_log_filter()
     has_logs <- length(filtered_log_choices()) > 0L
+    if (!has_logs && startsWith(filter$step, "nf-core/cutandrun · ")) {
+      return(div(class = "empty-box", role = "status",
+        tags$p("No readable task log is available in the Nextflow work directory for this selection."),
+        view_logs_button("nf-core/cutandrun", label = "Open workflow logs")))
+    }
     if (!has_logs) return(div(class = "empty-box", role = "status",
       if (nzchar(filter$job_id)) "No log has been written for this job yet."
       else if (nzchar(filter$sample)) paste("No", filter$step, "logs are available for", filter$sample, "yet.")

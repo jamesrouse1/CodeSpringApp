@@ -180,6 +180,10 @@ qc <- stage("qc", list(
   qc_summary_by_sample.tsv = data.frame(cells_after_qc_and_doublets = c(120, 30))))
 reported <- app$methods_sentence_for_step("QC & doublets", qc, sc)
 stopifnot(all(vapply(c("Scrublet", "150 cells", "200 UMIs"), grepl, logical(1), x = reported)))
+de <- stage("differential", list(differential_jobs.tsv =
+  data.frame(status = "prepared", cell_result_file = "cell_level_Wilcoxon__a.tsv")))
+reported <- app$methods_sentence_for_step("Differential expression", de, sc)
+stopifnot(grepl("Wilcoxon rank-sum", reported), !grepl("DESeq2", reported))
 de <- stage("differential", list(differential_results_manifest.tsv =
   data.frame(pseudobulk_status = "skipped", cell_result_file = "cell_level_Wilcoxon__a.tsv")))
 reported <- app$methods_sentence_for_step("Differential expression", de, sc)

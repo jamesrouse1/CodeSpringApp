@@ -116,6 +116,35 @@ mixed_design <- rbind(
 )
 mixed_design$control_sample[[1]] <- "IgG_rep1"
 
+# Opening and saving an imported design must not quietly enroll excluded libraries.
+excluded <- mixed_design
+excluded$include <- c(TRUE, FALSE, TRUE)
+source_design <- file.path(root, "included_flags.tsv")
+write.table(excluded, source_design, sep = "\t", quote = FALSE, row.names = FALSE)
+edited_project <- sheet_project
+edited_project$data_dir <- file.path(root, "editor", "data")
+edited_project$design_matrix_path <- source_design
+edited <- app_env$design_editor_from_project(edited_project)
+assert(identical(as.logical(edited$include), excluded$include), "the sample editor re-included an explicitly excluded library")
+edited_project$design_matrix_path <- app_env$write_design_matrix(edited_project, edited, app_env$cutrun_design_required_metadata())
+assert(identical(as.character(app_env$project_samples(edited_project)), as.character(excluded$sample[excluded$include])),
+  "saving the unchanged form should keep exactly the previously included samples")
+
+
+# Reading a manifest with a completely blank column can produce logical NA.
+# Shared controls have no control of their own; required target fields still matter.
+one_control <- mixed_design[3L, , drop = FALSE]
+control_manifest <- file.path(root, "single_control.tsv")
+write.table(one_control, control_manifest, sep = "\t", row.names = FALSE, quote = FALSE)
+observed_control <- app_env$safe_read_table(control_manifest)
+assert(is.na(observed_control$control_sample[[1L]]), "fixture must reproduce inferred missing control column")
+control_validation <- app_env$cutrun_design_validation(observed_control)
+assert(!"control_sample" %in% control_validation$issues$field, "a blank matched-control field must stay blank on reloading an IgG row")
+missing_condition <- mixed_design[1L, , drop = FALSE]
+missing_condition$condition <- NA_character_
+assert("condition" %in% app_env$cutrun_design_validation(missing_condition)$issues$field,
+       "a missing target condition must remain a validation error")
+
 expect_error_matching(
   app_env$cutrun_nfcore_samplesheet(sheet_project, mixed_design),
   "every target, or for none.*H3K4me3_rep2",

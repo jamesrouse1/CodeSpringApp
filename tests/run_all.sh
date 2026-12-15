@@ -7,6 +7,7 @@ lab_root="${1:-$(cd -- "$repo_root/../CodeSpringLab-fix" && pwd)}"
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_input_discovery.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_shared_examples.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_example_submission.R)
+(cd "$repo_root" && Rscript --vanilla tests/test_scrna_annotation_review.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_marker_queries.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_umap_export.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_advanced.R)
@@ -48,6 +49,7 @@ echo "All CodeSpringApp tests passed."
 
 (cd "$repo_root" && Rscript --vanilla tests/test_action_progress.R)
 (cd "$repo_root" && node tests/test_loading_feedback.js)
+(cd "$repo_root" && node tests/test_scrna_map_legend.js)
 
 (cd "$repo_root" && Rscript --vanilla tests/test_project_controls.R)
 

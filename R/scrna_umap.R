@@ -6,11 +6,14 @@ scrna_embedding_auto_point_size <- function(n_cells) {
   max(1.6, min(6, 2.8 * sqrt(50000 / n_cells)))
 }
 
-scrna_embedding_publication_point_size <- function(n_cells, requested = 2) {
+scrna_embedding_display_point_size <- function(n_cells, requested = 2) {
   requested <- suppressWarnings(as.numeric(requested))
   if (!is.finite(requested)) requested <- 2
-  interactive_size <- max(requested, scrna_embedding_auto_point_size(n_cells))
-  max(0.12, min(1.5, interactive_size * 0.25))
+  scrna_embedding_auto_point_size(n_cells) * max(1, min(8, requested)) / 2
+}
+
+scrna_embedding_publication_point_size <- function(n_cells, requested = 2) {
+  scrna_embedding_display_point_size(n_cells, requested) * 0.25
 }
 
 scrna_figure_theme <- function() {
@@ -136,6 +139,30 @@ scrna_figure_width <- function(settings) {
   if (identical(settings$size, "square")) 7 else if (identical(settings$size, "wide")) 12 else 8.5
 }
 
+scrna_figure_pdf_device <- function(filename, width, height, ...) {
+  if (isTRUE(capabilities("cairo"))) {
+    # Embed the font so symbols in genes, conditions and custom titles survive export.
+    grDevices::cairo_pdf(filename, width = width, height = height, ...)
+  } else {
+    grDevices::pdf(filename, width = width, height = height, useDingbats = FALSE, ...)
+  }
+}
+
+scrna_zoomed_cells <- function(cells, zoom) {
+  if (is.null(zoom)) return(cells)
+  inside <- cells$UMAP_1 >= zoom$x[1] & cells$UMAP_1 <= zoom$x[2] &
+    cells$UMAP_2 >= zoom$y[1] & cells$UMAP_2 <= zoom$y[2]
+  cells[inside, , drop = FALSE]
+}
+
+scrna_score_labels <- function(fields) {
+  signatures <- startsWith(fields, "signature__")
+  labels <- gsub("_", " ", fields, fixed = TRUE)
+  labels[signatures] <- paste(gsub("_", " ", sub("^signature__", "", fields[signatures])), "signature")
+  labels[fields == "doublet_score"] <- "Doublet score"
+  labels
+}
+
 scrna_export_plot <- function(x, settings, expression = NULL) {
   if (identical(settings$legend_position, "right") || identical(settings$legend_position, "bottom")) settings$legend <- TRUE
   plot <- scrna_export_base(x, settings, expression)
@@ -154,7 +181,7 @@ scrna_export_base <- function(x, settings, expression = NULL) {
   if (length(settings$point_scale)) point_size <- point_size * settings$point_scale
   opacity <- settings$opacity
   global_ranges <- settings$ranges
-  field_label <- gsub("_", " ", settings$field, fixed = TRUE)
+  field_label <- scrna_score_labels(settings$field)
   title <- if (identical(settings$view, "unintegrated")) "Initial UMAP" else "UMAP"
   if (nzchar(settings$gene)) title <- paste(title, "of", settings$gene, "expression")
   else if (nzchar(field_label)) title <- paste(title, "by", field_label)
@@ -219,7 +246,7 @@ scrna_run_figure_export <- function(directory) {
   if (!dir.create(stage)) stop("Could not create the figure output directory.")
   on.exit(unlink(stage, recursive = TRUE), add = TRUE)
   ggplot2::ggsave(file.path(stage, "umap.png"), figure, width = scrna_figure_width(settings), height = 7, units = "in", dpi = 300, bg = "white")
-  ggplot2::ggsave(file.path(stage, "umap.pdf"), figure, width = scrna_figure_width(settings), height = 7, units = "in", device = grDevices::pdf, useDingbats = FALSE)
+  ggplot2::ggsave(file.path(stage, "umap.pdf"), figure, width = scrna_figure_width(settings), height = 7, units = "in", device = scrna_figure_pdf_device)
   if (!file.rename(stage, file.path(directory, "figures"))) stop("Could not publish the exported figures.")
 }
 

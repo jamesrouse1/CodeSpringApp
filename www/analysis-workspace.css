@@ -345,7 +345,7 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .design-builder-toolbar .shiny-input-container { width: 100%; }
 .design-builder-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
 .design-builder-footer pre { margin: 0; white-space: pre-wrap; }
-.design-builder-footer pre:empty { display: none; }
+.design-builder-footer pre:empty { padding: 0; border: 0; }
 .web-main .design-form-table-wrap { border-color: #d6e1e6; border-radius: 12px; }
 .web-main .design-form-table { --design-grid-line: #e4ebef; min-width: 100%; width: max-content; }
 .web-main .design-form-table td { padding: 8px 10px; background: #fff; border-top-color: var(--design-grid-line); }

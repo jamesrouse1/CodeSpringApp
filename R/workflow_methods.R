@@ -289,6 +289,8 @@ methods_annotation_text <- function(rows, cite) {
 
 methods_scrna_de_text <- function(rows, cite) {
   results <- methods_stage_table(rows, "differential", "differential_results_manifest.tsv")
+  # Cell-only jobs publish the comparison manifest directly from Seurat or Scanpy.
+  if (!NROW(results)) results <- methods_stage_table(rows, "differential", "differential_jobs.tsv")
   sentences <- character()
   if (any(results$pseudobulk_status == "complete", na.rm = TRUE)) {
     sentences <- paste0("Raw counts were summed by sample within each tested population. Differences between groups were tested across samples with ",
@@ -313,6 +315,7 @@ methods_scrna_pathway_text <- function(rows, cite) {
   url <- methods_recorded_values(info, "source_url")
   if (!length(url)) library <- basename(methods_recorded_values(info, "cached_gmt"))
   if (length(library) && length(url)) {
+    library <- gsub("_", " ", library, fixed = TRUE)
     library <- if (grepl("Hallmark", library, ignore.case = TRUE)) cite("msigdb", library) else cite("enrichr", library)
   }
   paste0(text,

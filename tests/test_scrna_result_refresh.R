@@ -5,7 +5,8 @@ library(shiny)
 definitions <- parse("app.R")
 app <- new.env(parent = globalenv())
 helpers <- c("%||%", "safe_read_table", "file_size_for", "scrna_output_dir", "analysis_key", "is_scrna_project",
-  "scrna_de_result_file_choices", "scrna_de_display_label", "scrna_de_result_method_choices",
+  "scrna_de_result_file_choices", "scrna_de_display_label", "scrna_de_comparison_label", "scrna_de_result_label",
+  "scrna_completed_de_comparison_catalog", "scrna_pathway_plot_for_result", "scrna_de_result_method_choices",
   "scrna_pathway_result_file_choices", "selected_choice", "render_csl_table",
   "normalize_csl_table_data", "format_pvalues_for_display", "pvalue_columns")
 for (x in definitions) {
@@ -15,6 +16,9 @@ app$DT_AVAILABLE <- FALSE
 seurat_result <- data.frame(p_val = 5.4e-81, p_val_adj = 7.3e-77, avg_log2FC = 1.23)
 stopifnot(identical(app$pvalue_columns(seurat_result), c("p_val", "p_val_adj")),
   all(as.numeric(app$format_pvalues_for_display(seurat_result)[1, 1:2]) > 0))
+scanpy_result <- data.frame(pvals = 2.61e-117, pvals_adj = 3.56e-113, scores = 23)
+stopifnot(identical(app$pvalue_columns(scanpy_result), c("pvals", "pvals_adj")),
+  all(grepl("e-", unlist(app$format_pvalues_for_display(scanpy_result)[1L, 1:2]))))
 app$PROGRESS_REFRESH_MS <- 20000L
 root <- tempfile("scrna_results_")
 dir.create(file.path(root, "scrna", "differential_expression"), recursive = TRUE)
@@ -56,6 +60,40 @@ testServer(server, {
   session$elapse(app$PROGRESS_REFRESH_MS + 1L)
   stopifnot(all(contents() == ""))
 })
+# Old installations refreshed only the jobs manifest for a cell-only rerun.
+old <- files[[2]]
+jobs <- file.path(dirname(old), "differential_jobs.tsv")
+utils::write.table(data.frame(comparison = "previous condition"), old, sep = "\t", row.names = FALSE)
+utils::write.table(data.frame(comparison = "new cluster contrast"), jobs, sep = "\t", row.names = FALSE)
+Sys.setFileTime(old, Sys.time() - 10)
+testServer(server, {
+  stopifnot(grepl("new cluster contrast", output$scrna_de_manifest, fixed = TRUE))
+})
+unlink(c(old, jobs))
+# A legacy unqualified result and two new analysis levels can coexist.
+de_root <- file.path(root, "scrna", "differential_expression")
+tabs <- file.path(root, "scrna", "tables")
+figs <- file.path(root, "scrna", "figures")
+dir.create(figs)
+stem <- "CD8_T_vs_CD14_Monocytes__global"
+legacy <- paste0(stem, "__Hallmark")
+new_stems <- paste0(c("cell_level_Wilcoxon__", "pseudobulk_DESeq2__"), legacy)
+de_files <- file.path(de_root, sub("__Hallmark$", ".tsv", new_stems))
+for (path in de_files) writeLines(c("comparison\tpopulation\tgene", "CD8 T, NK cells_vs_B cells, CD14+ Monocytes\tglobal\tCD8A"), path)
+for (i in 1:3) {
+  name <- c(legacy, new_stems)[[i]]
+  writeLines(c("pathway\tNES", "Example\t1.2"), file.path(tabs, paste0("pathway_fgsea_ranked__", name, ".tsv")))
+  writeLines(c("pathway_library\tdifferential_expression_file", paste("Hallmark", de_files[[if (i == 3L) 2L else 1L]], sep = "\t")),
+    file.path(tabs, paste0("pathway_source__", name, ".tsv")))
+}
+choices <- app$scrna_pathway_result_file_choices(app$current_project())
+stopifnot(length(choices) == 2L, all(grepl("CD14+ Monocytes", names(choices), fixed = TRUE)),
+  any(grepl("Pseudobulk DESeq2", names(choices))), any(grepl("Cell-level Wilcoxon", names(choices))))
+writeLines("other result", file.path(figs, "pathway_fgsea_top20.png"))
+stopifnot(identical(app$scrna_pathway_plot_for_result(app$current_project(), choices[[1]]), ""))
+specific <- file.path(figs, sub("ranked", "top20", sub("[.]tsv$", ".png", basename(choices[[1]]))))
+writeLines("selected result", specific)
+stopifnot(identical(app$scrna_pathway_plot_for_result(app$current_project(), choices[[1]]), normalizePath(specific)))
 unlink(root, recursive = TRUE)
 cat("Single-cell comparison, pathway and QC tables follow file creation, replacement and deletion.\n")
 
@@ -79,10 +117,10 @@ for (x in definitions) {
       deparse1(x[[2]]) %in% c("scrna_result_file_choices", "job_history_file_signature",
         "job_history_cache_key", "project_job_rows", "project_job_records")) eval(x, app)
 }
-images <- c("scrna_pre_qc_plot_ui", "scrna_post_qc_plot_ui", "scrna_pca_output_ui",
+images <- c("scrna_qc_plot_ui", "scrna_pre_qc_plot_ui", "scrna_post_qc_plot_ui", "scrna_pca_output_ui",
   "scrna_pca_elbow_compact_ui", "scrna_preintegration_umap_ui", "scrna_umap_output_ui")
 figs <- c("00_qc_pre_filter_violin.png", "01_qc_post_filter_violin.png", "03_pca_elbow_preview.png",
-  "02_initial_umap_sample.png", "04_umap_clusters_pre_annotation.png")
+  "02_initial_umap_sample.png", "04_umap_clusters_pre_annotation.png", "02b_doublet_scores.png")
 wanted <- c("last_project_progress_files", "scrna_preview_stamp", paste0("output$", images))
 handlers <- Filter(function(x) is.call(x) && identical(x[[1]], quote(`<-`)) &&
   deparse1(x[[2]]) %in% wanted, as.list(server_body)[-1L])
@@ -123,6 +161,10 @@ testServer(server, {
     Sys.setFileTime(marker, written_at + i)
     poll()
     stopifnot(all(grepl(paste0("rendition", i), preview())), update_count() == baseline + i)
+    qc <- xml2::read_html(output$scrna_qc_plot_ui$html)
+    options <- xml2::xml_find_all(qc, "//option")
+    stopifnot(setequal(basename(xml2::xml_attr(options, "value")), figs[c(1L, 2L, 6L)]),
+      basename(xml2::xml_attr(xml2::xml_find_first(qc, "//option[@selected]"), "value")) == figs[[1L]])
   }
   poll()
   stopifnot(update_count() == baseline + 2L)
@@ -177,3 +219,54 @@ testServer(server, {
 })
 unlink(c(app$root_a, app$root_b, app$JOBS_PATH), recursive = TRUE)
 cat("Run Pipeline follows project-specific jobs, shared completion markers and scRNA previews across sessions.\n")
+
+# Rebuilding the filter field also replaces its checkboxes in Chrome.
+# Recoloring a subset must keep those controls mounted.
+app$filter_renders <- 0L
+app$scrna_selected_embedding_view <- function(...) "integrated"
+app$scrna_embedding_filter_fields <- function(...) {
+  app$filter_renders <- app$filter_renders + 1L
+  c("cell_type", "cluster", app$added_group)
+}
+picker_parts <- c("scrna_filter_context", "output$scrna_embedding_filter_ui", "output$scrna_embedding_filter_values_ui")
+picker <- Filter(function(x) is.call(x) && identical(x[[1]], quote(`<-`)) &&
+  deparse1(x[[2]]) %in% picker_parts, as.list(server_body)[-1L])
+stopifnot(length(picker) == length(picker_parts))
+server <- function(input, output, session) {
+  current_project <- reactive(list(data_dir = input$project_id, analysis_key = "scrna"))
+  scrna_annotation_metadata_stamp <- reactive(input$annotation_revision)
+  scrna_filter_choices <- reactive({
+    if (input$scrna_embedding_filter_field == "cluster") return(c("0", "1"))
+    if (identical(input$scrna_embedding_view, "integrated")) c("B cells", "T cells") else c("B cells", "T cells", "Monocytes")
+  })
+}
+body(server) <- as.call(c(as.list(body(server)), picker))
+environment(server) <- app
+testServer(server, {
+  session$setInputs(project_id = "first", scrna_embedding_view = "integrated", scrna_embedding_color_mode = "metadata",
+    scrna_embedding_filter_field = "cell_type", scrna_embedding_filter_values = "B cells")
+  stopifnot(grepl("scrna_embedding_filter_field", output$scrna_embedding_filter_ui$html))
+  initial <- app$filter_renders
+  for (color in c("score", "marker", "metadata")) {
+    session$setInputs(scrna_embedding_color_mode = color)
+    stopifnot(app$filter_renders == initial)
+  }
+  app$added_group <- "new_reference_label"
+  session$setInputs(annotation_revision = 1L)
+  stopifnot(grepl("new_reference_label", output$scrna_embedding_filter_ui$html, fixed = TRUE))
+  checked <- function() {
+    html <- xml2::read_html(output$scrna_embedding_filter_values_ui$html)
+    xml2::xml_attr(xml2::xml_find_all(html, "//input[@checked]"), "value")
+  }
+  session$setInputs(scrna_embedding_view = "unintegrated")
+  stopifnot(identical(checked(), "B cells"))
+  session$setInputs(scrna_embedding_filter_values = character(), scrna_embedding_view = "integrated")
+  stopifnot(!length(checked()))
+  session$setInputs(scrna_embedding_filter_values = c("B cells", "T cells"), scrna_embedding_view = "unintegrated")
+  stopifnot(identical(checked(), c("B cells", "T cells", "Monocytes")))
+  session$setInputs(project_id = "second", scrna_embedding_filter_values = "B cells")
+  stopifnot(identical(checked(), c("B cells", "T cells", "Monocytes")))
+  session$setInputs(scrna_embedding_filter_field = "cluster")
+  stopifnot(identical(checked(), c("0", "1")))
+})
+cat("Recoloring an interactive UMAP preserves its mounted group filters.\n")

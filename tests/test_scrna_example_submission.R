@@ -37,12 +37,34 @@ shiny::testServer(app$MAIN_SERVER, {
             identical(app$scrna_manifest(p)$input_path, normalizePath(example_matrix)))
   before <- readLines(saved_sheet)
 
+  # Reopening a project restores its explicit edits. Late events from the
+  # previously mounted form must not change the current project's choices.
+  edit_setting <- function(field, value, id = p$id) {
+    session$setInputs(scrna_setting_edit = list(project = id, field = field, value = value))
+  }
+  edit_setting("method", "mapping")
+  edit_setting("marker_source", "upload")
+  edit_setting("annotation_name", "broad_lineages")
+  edit_setting("signature_source", "manual")
+  edit_setting("method", "reference", "scrna/another_project")
+  stopifnot(identical(scrna_annotation_ui_state(p)$method, "mapping"),
+    identical(scrna_annotation_ui_state(p)$marker_source, "upload"),
+    identical(scrna_annotation_ui_state(p)$annotation_name, "broad_lineages"),
+    identical(scrna_annotation_ui_state(p)$signature_source, "manual"),
+    length(scrna_annotation_ui_state(list(id = "scrna/another_project"))) == 0L)
+  edit_setting("method", "markers")
+
   if (app$PLOTLY_AVAILABLE) {
     # Plotly delivers lasso events only after the embedding is mounted.
     stopifnot(!length(scrna_embedding_manual_selection()))
     session$userData$plotlyShinyEventIDs <- "plotly_selected-scrna_embedding"
     session$setInputs(`plotly_selected-scrna_embedding` = '[{"key":"A-1"},{"key":"B-1"}]')
     stopifnot(identical(scrna_embedding_manual_selection(), c("A-1", "B-1")))
+    session$setInputs(`plotly_selected-scrna_embedding` = NULL)
+    stopifnot(!length(scrna_embedding_manual_selection()))
+    session$setInputs(`plotly_selected-scrna_embedding` = '[{"key":"C-1"}]')
+    session$setInputs(`plotly_doubleclick-scrna_embedding` = '"scrna_embedding_plot"')
+    stopifnot(!length(scrna_embedding_manual_selection()))
   }
 
   session$setInputs(run_scrna_inspect = 1L)
@@ -93,5 +115,61 @@ shiny::testServer(app$MAIN_SERVER, {
   session$setInputs(scrna_de_references = groups[c(1L, 3L)], scrna_de_comparisons = "CD8 T")
   stopifnot(!grepl("Keep at least one group available", controls(), fixed = TRUE),
     grepl('value="CD8 T" checked', controls(), fixed = TRUE))
+
+  # Rebinding another input can publish the old field. Keep the user's explicit choice.
+  edit_setting("de_group_column", "cluster")
+  session$setInputs(scrna_de_group_column = "cell_type")
+  stopifnot(grepl('data-scrna-comparison-field="cluster"', controls(), fixed = TRUE))
+  edit_setting("de_group_column", "cell_type")
+  stopifnot(grepl('data-scrna-comparison-field="cell_type"', controls(), fixed = TRUE))
+
+  # A failed rerun must not inherit the previous job's green completion badge.
+  file.create(file.path(inspect[[4L]], "_STAGE_DIFFERENTIAL_COMPLETE"))
+  runs <- data.frame(step = "Differential expression", slurm_state = c("COMPLETED", "FAILED"))
+  current_status <- function() {
+    status <- app$project_status(p, jobs = runs, active_states = character())
+    status$status[status$step == "Differential expression"]
+  }
+  stopifnot(identical(current_status(), "Likely failed"))
+  runs$slurm_state[2] <- "CANCELLED by user"
+  stopifnot(identical(current_status(), "Cancelled"))
+  runs$slurm_state[2] <- "COMPLETED"
+  stopifnot(identical(current_status(), "Complete"))
+
+  # Download every lassoed barcode even when the on-screen table is capped.
+  coords <- data.frame(cell = sprintf("bc%04d", 1:2002), UMAP_1 = 1:2002, UMAP_2 = 1:2002,
+    cluster = rep(c("0", "1"), 1001), seurat_clusters = rep(0:1, 1001),
+    input_sample_id = rep(c("donor_A", "donor_B"), 1001), condition = NA_character_,
+    signature__QA = seq(0, 1, length.out = 2002))
+  write.table(coords, file.path(tab_dir, "umap_coordinates.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+  session$elapse(app$PROGRESS_REFRESH_MS + 1L)
+  session$setInputs(scrna_embedding_filter_field = "cluster", scrna_embedding_filter_values = c("0", "1"))
+  scrna_embedding_manual_selection(coords$cell[1:2001])
+  session$flushReact()
+  stopifnot(NROW(scrna_selection_table(head(scrna_embedding_manual_selection(), 2000L))) == 2000L,
+    identical(utils::read.delim(output$download_scrna_selected_cells)$cell, coords$cell[1:2001]))
+  session$setInputs(scrna_embedding_color_mode = "metadata", scrna_embedding_filter_field = "seurat_clusters")
+  violin_controls <- output$scrna_violin_controls_ui$html
+  stopifnot(isTRUE(scrna_figure_settings()$discrete),
+    !grepl('value="condition"', violin_controls, fixed = TRUE),
+    all(vapply(c("input_sample_id", "seurat_clusters"), function(field)
+      grepl(paste0('value="', field, '"'), violin_controls, fixed = TRUE), logical(1))))
+  session$setInputs(scrna_embedding_color_mode = "score", scrna_map_score = "seurat_clusters")
+  stopifnot(identical(scrna_figure_settings()$discrete, FALSE))
+  zoom <- list(context = scrna_zoom_context(), x = c(1, 10), y = c(2, 12))
+  session$setInputs(scrna_map_zoom = zoom, scrna_export_scope = "view")
+  stopifnot(identical(scrna_current_zoom(), zoom[c("x", "y")]),
+    identical(scrna_export_zoom(), scrna_current_zoom()))
+  session$setInputs(scrna_export_scope = "full", scrna_embedding_point_size = 4)
+  stopifnot(is.null(scrna_export_zoom()), identical(scrna_current_zoom(), zoom[c("x", "y")]))
+  session$setInputs(scrna_embedding_filter_values = "0", scrna_export_scope = "view")
+  stopifnot(is.null(scrna_current_zoom()), is.null(scrna_export_zoom()))
+  session$setInputs(scrna_embedding_color_mode = "marker", scrna_violin_value_mode = "gene")
+  unavailable <- function(id) tryCatch({ output[[id]]; FALSE }, shiny.silent.error = function(e) TRUE)
+  stopifnot(unavailable("scrna_export_actions"), unavailable("scrna_violin_download_ui"))
+  session$setInputs(scrna_embedding_color_mode = "metadata", scrna_violin_value_mode = "signature",
+    scrna_violin_signature = "signature__QA", scrna_violin_group = "input_sample_id")
+  stopifnot(grepl("download_scrna_embedding_pdf", output$scrna_export_actions$html, fixed = TRUE),
+    grepl("download_scrna_expression_violin", output$scrna_violin_download_ui$html, fixed = TRUE))
 })
 cat("PBMC 3K example project, tutorial defaults, and queued submission snapshots passed.\n")

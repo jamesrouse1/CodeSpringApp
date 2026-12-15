@@ -8,14 +8,38 @@ const host = {
   querySelectorAll: () => cards,
   getClientRects: () => visible ? [1] : []
 };
-const document = {getElementById: id => ({project_id: project, run_step_cards: host})[id]};
+const document = {
+  getElementById: id => ({project_id: project, run_step_cards: host})[id],
+  addEventListener: (name, callback) => handlers[name] = callback
+};
 const window = {
   jQuery: () => ({one: (name, fn) => handlers[name] = fn, on: (name, ...args) => handlers[name] = args.pop()}),
   requestAnimationFrame: fn => frames.push(fn),
   sessionStorage: {setItem: (key, val) => storage.set(key, val)}
 };
 const Shiny = {addCustomMessageHandler: (name, fn) => messages[name] = fn};
-vm.runInNewContext(fs.readFileSync('www/explorer-navigation.js', 'utf8'), {document, window, Shiny});
+class HTMLIFrameElement {}
+vm.runInNewContext(fs.readFileSync('www/explorer-navigation.js', 'utf8'), {document, window, Shiny, HTMLIFrameElement});
+// Same-document report links must scroll the report; MultiQC's own tabs
+// keep their Bootstrap click behavior.
+const frame = new HTMLIFrameElement();
+let reportClick, scrolled = 0;
+frame.classList = {contains: name => name === 'csl-html-report'};
+frame.contentDocument = {
+  location: {pathname: 'srcdoc'},
+  addEventListener: (name, callback) => { if (name === 'click') reportClick = callback; },
+  getElementById: id => id === 'fragment_lengths' && {scrollIntoView: () => scrolled++}
+};
+handlers.load({target: frame});
+let consumed = false;
+const link = {target: '', getAttribute: () => '#fragment_lengths', hasAttribute: () => false};
+const click = {button: 0, target: {closest: () => link}, preventDefault: () => { consumed = true; }};
+reportClick(click);
+assert(consumed && scrolled === 1);
+consumed = false;
+link.hasAttribute = name => name === 'data-bs-toggle';
+reportClick(click);
+assert(!consumed && scrolled === 1);
 handlers['shiny:connected']();
 function panel(step, open = false, id = step) {
   return {id, open, dataset: {statusStep: step}, contains: () => false, getClientRects: () => [1]};

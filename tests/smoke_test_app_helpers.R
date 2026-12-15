@@ -98,11 +98,12 @@ assert(
     grepl("write_last_analysis(input$analysis)", app_text, fixed = TRUE),
   "the selected analysis is restored after a browser reconnect"
 )
-assert(
-  identical(app_env$SAMPLE_PROGRESS_NICE_LIMIT, 30L) &&
-    grepl("Showing compact sample progress", app_text, fixed = TRUE),
-  "large projects use the compact paginated progress view"
-)
+if (app_env$DT_AVAILABLE) {
+  samples <- data.frame(step = "Cutadapt", sample = sprintf("library_%02d", 1:31))
+  compact <- as.character(app_env$sample_progress_matrix_ui(samples))
+  assert(grepl('id="sample_progress_detail_table"', compact, fixed = TRUE),
+    "large projects use the compact paginated progress view")
+}
 cutrun_progress_root <- tempfile("cutrun_progress_")
 dir.create(file.path(cutrun_progress_root, "seacr", "spikein_non_stringent"), recursive = TRUE)
 cutrun_progress_files <- file.path(
@@ -152,14 +153,15 @@ unlink(cutrun_download_root, recursive = TRUE, force = TRUE)
 unlink(cutrun_download_file, force = TRUE)
 assert(
   !grepl("scrna_runtime_executable", app_text, fixed = TRUE) &&
-    grepl("Annotation files are requested only at the annotation step", app_text, fixed = TRUE) &&
+    grepl('uiOutput("scrna_annotation_settings_ui")', app_text, fixed = TRUE) &&
+    grepl('fileInput("new_scrna_input_upload"', app_text, fixed = TRUE) &&
     grepl("Upload one Seurat/Scanpy object from laptop", app_text, fixed = TRUE),
   "single-cell setup exposes annotation and upload controls in the appropriate workflow steps"
 )
 assert(
   !app_env$scrna_uses_input_manifest(list(analysis_key = "scrna", scrna_input_mode = "single")) &&
     app_env$scrna_uses_input_manifest(list(analysis_key = "scrna", scrna_input_mode = "multiple")) &&
-    grepl("Read a processed Seurat or Scanpy object", app_text, fixed = TRUE) &&
+    grepl("conditionalPanel(\"input.new_scrna_start_mode == 'object'\"", app_text, fixed = TRUE) &&
     grepl("One folder or file per line", app_text, fixed = TRUE) &&
     grepl("new_scrna_inputs_editor_ui", app_text, fixed = TRUE) &&
     grepl("Use an existing sample-design file instead", app_text, fixed = TRUE),
@@ -239,15 +241,14 @@ assert(
     grepl('}, ignoreInit = TRUE, priority = 1000)', app_text, fixed = TRUE),
   "only deliberate post-initialization browser-mode changes update the saved mode"
 )
+# The real Shiny handoff and checkbox updates are exercised in
+# test_cutrun_nfcore_result_refresh.R. Check the generated IGV display settings
+# here without depending on R-version-specific deparse formatting.
 assert(
-  grepl('send_genome_browser(', server_source, fixed = TRUE) &&
-    grepl('mode_override = "comparison"', server_source, fixed = TRUE) &&
-    grepl('send_genome_browser(mode_override = mode)', server_source, fixed = TRUE) &&
-    grepl('}, ignoreInit = TRUE, priority = -100)', server_source, fixed = TRUE) &&
-    grepl('isolate(tryCatch({', server_source, fixed = TRUE) &&
-    grepl('Could not switch genome-browser tracks:', server_source, fixed = TRUE) &&
-    grepl('if (is.null(input$genome_browser_show_differential_peaks)) TRUE', server_source, fixed = TRUE),
-  "every browser-mode change explicitly replaces IGV tracks and comparison mode defaults to its differential BED"
+  identical(app_env$genome_browser_signal_display_config(TRUE, TRUE)$autoscaleGroup, "codespring_comparison_signal") &&
+    is.null(app_env$genome_browser_signal_display_config(TRUE, FALSE)$autoscaleGroup) &&
+    is.null(app_env$genome_browser_signal_display_config(FALSE, TRUE)$autoscaleGroup),
+  "comparison signals can share or independently choose a y-axis scale"
 )
 assert(
   grepl("genome_browser_comparison_show_peaks", server_source, fixed = TRUE),
@@ -354,18 +355,72 @@ assert(
     !any(c("STAR", "featureCounts / Subread", "RSEM", "Kallisto") %in% pbmc_method_tools$Name),
   "scRNA Methods lists single-cell tools and citations instead of bulk RNA-seq references"
 )
-assert(grepl('image_or_file_ui(selected, "900px", fill_width = TRUE)', app_text, fixed = TRUE), "cluster-number and cell-type marker panels fill the same viewer width")
-pbmc_local_umap <- app_env$scrna_umap_focus_settings(pbmc_project, "local")
-pbmc_global_umap <- app_env$scrna_umap_focus_settings(pbmc_project, "global")
-assert(
-  identical(pbmc_local_umap, list(n_neighbors = 20L, min_dist = 0.3, n_pcs = 10L)) &&
-    identical(pbmc_global_umap, list(n_neighbors = 30L, min_dist = 0.6, n_pcs = 10L)) &&
-    grepl('numericInput("scrna_n_neighbors"', app_text, fixed = TRUE) &&
-    grepl('numericInput("scrna_cluster_n_neighbors"', app_text, fixed = TRUE) &&
-    grepl('input$scrna_n_pcs %||% tutorial_umap$n_pcs', app_text, fixed = TRUE) &&
-    grepl('How to adjust normalization and UMAP settings', app_text, fixed = TRUE),
-  "the PBMC example keeps editable UMAP fields in both stages while retaining distinct Local/Global presets"
-)
+local({
+  project <- list(analysis_key = "scrna", data_dir = tempfile("marker-panels-"))
+  figures <- file.path(project$data_dir, "scrna", "figures")
+  dir.create(figures, recursive = TRUE)
+  on.exit(unlink(project$data_dir, recursive = TRUE))
+  paths <- file.path(figures, paste0("07_marker_annotation_dotplot_by_", c("cluster", "cell_type"), ".png"))
+  # Distinct two-pixel PNG files, also usable on headless compute nodes.
+  images <- c(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGNgKNoERAAGnwJJ82THZgAAAABJRU5ErkJggg==",
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGO4GscARAAKFgJn1HByHgAAAABJRU5ErkJggg==")
+  for (i in seq_along(paths)) writeBin(base64enc::base64decode(images[i]), paths[i])
+  renderer <- Filter(function(x) is.call(x) && identical(x[[1]], quote(`<-`)) &&
+    identical(x[[2]], quote(output$scrna_marker_panel_ui)), as.list(body(app_env$MAIN_SERVER)))[[1L]]
+  server <- function(input, output, session) {
+    current_project <- function() project
+    progress_refresh <- shiny::reactiveVal(0L)
+    eval(renderer)
+  }
+  environment(server) <- list2env(list(project = project, renderer = renderer), parent = app_env)
+  shiny::testServer(server, {
+    for (group in c("cluster", "cell_type")) {
+      session$setInputs(scrna_marker_panel_group = group)
+      html <- xml2::read_html(output$scrna_marker_panel_ui$html)
+      img <- xml2::xml_find_all(html, "//div[contains(@class,'scrna-marker-panel-scroll')]/img")
+      expected <- paths[if (group == "cluster") 1L else 2L]
+      assert(length(img) == 1L && identical(xml2::xml_attr(img, "src"),
+        paste0("data:image/png;base64,", base64enc::base64encode(expected))),
+        "cluster and cell-type panels show their own image in the same scrollable viewer")
+    }
+  })
+})
+local({
+  controls <- c("scrna_cluster_n_neighbors", "scrna_cluster_umap_min_dist", "scrna_cluster_n_pcs")
+  steps <- as.list(body(app_env$MAIN_SERVER))[-1L]
+  renderers <- Filter(function(expr) is.call(expr) && identical(expr[[1]], quote(`<-`)) &&
+    (identical(expr[[2]], quote(output$scrna_preprocess_settings_ui)) ||
+       identical(expr[[2]], quote(output$scrna_cluster_settings_ui))), steps)
+  preset_observer <- Filter(function(expr) is.call(expr) && identical(expr[[1]], quote(observeEvent)) &&
+    identical(expr[[2]], quote(list(progress_refresh(), input$scrna_cluster_umap_focus))), steps)
+  assert(length(renderers) == 2L && length(preset_observer) == 1L, "the PCA and UMAP settings have working Shiny renderers")
+  updates <- new.env(parent = emptyenv())
+  choices_helper <- Filter(function(expr) is.call(expr) && identical(expr[[1]], quote(`<-`)) &&
+    identical(expr[[2]], quote(scrna_ui_choices)), steps)
+  setup <- list2env(list(project = pbmc_methods_project, steps = c(choices_helper, renderers, preset_observer),
+    updateNumericInput = function(session, inputId, value, ...) updates[[inputId]] <- as.numeric(value)), parent = app_env)
+  server <- function(input, output, session) {
+    current_project <- function() project
+    scrna_ui_engine <- function() "seurat"
+    progress_refresh <- shiny::reactiveVal(0L)
+    scrna_umap_defaults_applied <- shiny::reactiveVal("")
+    for (expr in steps) eval(expr)
+  }
+  environment(server) <- setup
+  shiny::testServer(server, {
+    session$setInputs(scrna_cluster_umap_focus = "local")
+    preview <- xml2::read_html(output$scrna_preprocess_settings_ui$html)
+    final <- xml2::read_html(output$scrna_cluster_settings_ui$html)
+    preview_ids <- xml2::xml_attr(xml2::xml_find_all(preview, "//input|//select"), "id")
+    final_fields <- xml2::xml_find_all(final, "//input[@type='number' and not(@disabled) and not(@readonly)]")
+    assert("scrna_normalization" %in% preview_ids && !any(controls %in% preview_ids) &&
+      all(controls %in% xml2::xml_attr(final_fields, "id")), "the PCA preview exposes normalization and the final map exposes editable UMAP parameters")
+    assert(identical(unname(unlist(mget(controls, updates))), c(20, 0.3, 10)), "the PBMC local preset updates the final map controls")
+    session$setInputs(scrna_cluster_umap_focus = "global")
+    assert(identical(unname(unlist(mget(controls, updates))), c(30, 0.6, 10)), "the PBMC global preset updates the same controls")
+  })
+})
 dir.create(file.path(pbmc_manifest_dir, "scrna", "tables"), recursive = TRUE)
 utils::write.table(
   data.frame(cluster = c("0", "1"), `Naive CD4 T` = c(0.8, 0.1), `B cells` = c(0.2, 0.9), check.names = FALSE),
@@ -409,15 +464,17 @@ signature_umap <- app_env$scrna_continuous_embedding_ggplot(
   "Module score",
   publication_size
 )
+violin_input <- xml2::read_html(as.character(app_env$scrna_violin_gene_input(pbmc_project)))
+assert(
+  identical(xml2::xml_attr(xml2::xml_find_first(violin_input, "//input[@type='text']"), "value"), ""),
+  "the violin gene search starts empty until the user selects a marker"
+)
 assert(
   "cell_type" %in% app_env$scrna_all_metadata_columns(pbmc_project) &&
     "cell_type" %in% app_env$scrna_de_population_fields(pbmc_project, app_env$scrna_all_metadata_columns(pbmc_project)) &&
     identical(app_env$scrna_default_b_cell_signature(signature_choices), "signature__B_cells") &&
     grepl('signature_species = "auto"', app_text, fixed = TRUE) &&
     !grepl('selectInput("scrna_signature_species"', app_text, fixed = TRUE) &&
-    grepl('Group marker figures by', app_text, fixed = TRUE) &&
-    grepl('(_panel_[0-9]+)?\\\\.png', app_text, fixed = TRUE) &&
-    grepl('requested_gene <- "CD8A"', app_text, fixed = TRUE) &&
     grepl('default_group <- if ("cell_type" %in% group_choices)', app_text, fixed = TRUE) &&
     grepl('scrna_run_signature_umap_plot', app_text, fixed = TRUE) &&
     grepl('scrna_continuous_embedding_ggplot(', app_text, fixed = TRUE) &&
@@ -576,11 +633,25 @@ assert(!file.exists(app_env$scrna_embedding_path(scoped_scrna_project)), "a new 
 app_env$DEFAULT_RESULTS_ROOT <- saved_default_root
 unlink(c(stale_config_root, canonical_results_root), recursive = TRUE, force = TRUE)
 unlink(embedding_test_root, recursive = TRUE, force = TRUE)
-assert(
-  grepl('"Each input sample (recommended default)" = "sample_id"', app_text, fixed = TRUE) &&
-    grepl('batch_column = if (is.null(input$scrna_batch_column)) "sample_id"', app_text, fixed = TRUE),
-  "multi-sample integration defaults to one integration group per input sample"
-)
+local({
+  renderer <- Filter(function(expr) is.call(expr) && identical(expr[[1]], quote(`<-`)) &&
+    identical(expr[[2]], quote(output$scrna_batch_column_ui)), as.list(body(app_env$MAIN_SERVER)))[[1L]]
+  project <- list(id = "scrna/two_samples", analysis_key = "scrna")
+  server <- function(input, output, session) {
+    current_project <- function() project
+    scrna_batch_default_project <- shiny::reactiveVal("")
+    scrna_manifest <- function(p) data.frame(sample_id = c("s1", "s2"), input_path = c("p1", "p2"), batch = c("A", "A"))
+    eval(renderer)
+  }
+  environment(server) <- list2env(list(project = project, renderer = renderer), parent = app_env)
+  shiny::testServer(server, {
+    html <- xml2::read_html(output$scrna_batch_column_ui$html)
+    options <- xml2::xml_find_all(html, "//select[@id='scrna_batch_column']/option")
+    assert(identical(xml2::xml_attr(options[!is.na(xml2::xml_attr(options, "selected"))], "value"), "sample_id") &&
+      "batch" %in% xml2::xml_attr(options, "value"),
+      "multi-sample integration selects each input sample by default and offers shared technical batches")
+  })
+})
 assert(identical(unname(app_env$project_analysis_choices()), c("RNA-seq", "scRNA-seq", "ATAC-seq", "CUT&RUN", "ChIP-seq")), "biological project selectors use one canonical order and spelling")
 assert(
   grepl('unset = file.path(DEFAULT_RESULTS_ROOT, "fetchngs")', app_text, fixed = TRUE) &&
@@ -611,11 +682,12 @@ assert(
 show_fetch_tabs_pos <- regexpr('lapply(fetchngs_tabs, function(tab) showTab("web_main_tabs", tab, session = session))', server_source, fixed = TRUE)[[1]]
 hide_analysis_tabs_pos <- regexpr('lapply(analysis_tabs, function(tab) hideTab("web_main_tabs", tab, session = session))', server_source, fixed = TRUE)[[1]]
 show_analysis_tabs_pos <- regexpr('lapply(non_viewer_tabs, function(tab) showTab("web_main_tabs", tab, session = session))', server_source, fixed = TRUE)[[1]]
-hide_fetch_tabs_pos <- regexpr('lapply(fetchngs_tabs, function(tab) hideTab("web_main_tabs", tab, session = session))', server_source, fixed = TRUE)[[1]]
+# The separate Sarek branch also hides FetchNGS; compare the normal analysis branch here.
+analysis_switch_source <- substring(server_source, show_analysis_tabs_pos)
+hide_fetch_tabs_pos <- regexpr('lapply(fetchngs_tabs, function(tab) hideTab("web_main_tabs", tab, session = session))', analysis_switch_source, fixed = TRUE)[[1]]
 assert(
   all(c(show_fetch_tabs_pos, hide_analysis_tabs_pos, show_analysis_tabs_pos, hide_fetch_tabs_pos) > 0L) &&
-    show_fetch_tabs_pos < hide_analysis_tabs_pos &&
-    show_analysis_tabs_pos < hide_fetch_tabs_pos,
+    show_fetch_tabs_pos < hide_analysis_tabs_pos,
   "analysis switching reveals and selects a destination before hiding the active source tab"
 )
 for (key in c("rna", "atac", "cutrun", "chip")) {
@@ -1553,12 +1625,11 @@ assert(
     grepl("validated_project_result_path", server_source, fixed = TRUE),
   "ATAC Files matches the RNA file catalog with tool/sample filters and protected copy, download, and confirmed-delete actions"
 )
-for (ui_check in list(
-  ATAC = atac_ui_text,
-  ChIP = chip_ui_text,
-  CUTRUN = cutrun_ui_text
-)) {
-  assert(grepl("Developed by CSHL's Bioinformatics Shared Resource", ui_check, fixed = TRUE), paste(names(ui_check), "Results Explorer uses the shared branded header"))
+explorer_pages <- list(`ATAC-seq` = atac_ui_text, `ChIP-seq` = chip_ui_text, `CUT&RUN` = cutrun_ui_text)
+for (pipeline in names(explorer_pages)) {
+  ui_check <- explorer_pages[[pipeline]]
+  heading <- xml2::xml_find_all(xml2::read_html(ui_check), "//header[contains(@class,'explorer-heading')]/h2")
+  assert(identical(xml2::xml_text(heading), paste(pipeline, "Results Explorer")), paste(pipeline, "Results Explorer shows its pipeline heading"))
   assert(grepl("Overview", ui_check, fixed = TRUE) && grepl("QC", ui_check, fixed = TRUE) && grepl("Files", ui_check, fixed = TRUE), "custom Results Explorer exposes the standard navigation")
   assert(grepl("Signal &amp; Peaks", ui_check, fixed = TRUE) || grepl("Signal & Peaks", ui_check, fixed = TRUE), "custom Results Explorer exposes standardized signal and peak navigation")
 }
@@ -2017,16 +2088,17 @@ assert(
 inferred_project <- seacr_selector_project
 inferred_project$data_dir <- file.path(root, "cutrun_inferred_results")
 inferred_project$design_matrix_path <- file.path(inferred_project$data_dir, "manifest", "design_matrix.txt")
-for (sample in c("AKPS_Creb-AA1", "AKPS_Creb-AA2", "AKPS_Creb-Veh1", "AKPS_Creb-Veh2", "AKPS_IgG_AA", "AKPS_IgG_Veh")) {
+inferred_samples <- c("AKPS_Creb-AA1", "AKPS_Creb-AA2", "AKPS_Creb_Veh_rep1", "AKPS_Creb_Veh_rep2", "AKPS_IgG_AA", "AKPS_IgG_Veh")
+for (sample in inferred_samples) {
   dir.create(file.path(inferred_project$data_dir, "bowtie2", sample), recursive = TRUE, showWarnings = FALSE)
 }
 inferred_design <- app_env$project_design_df(inferred_project)
 assert(
-  NROW(inferred_design) == 6L &&
-    all(c("AA", "Veh") %in% inferred_design$condition) &&
-    all(c("1", "2") %in% inferred_design$replicate) &&
+  setequal(inferred_design$sample, inferred_samples) && all(inferred_design$condition == "") &&
+    identical(inferred_design$replicate[match(inferred_samples[1:4], inferred_design$sample)], c("", "", "1", "2")) &&
+    all(inferred_design$target_class[match(inferred_samples[5:6], inferred_design$sample)] == "control") &&
     sum(tolower(inferred_design$mark) == "igg") == 2L,
-  "completed CUT&RUN outputs without a saved manifest infer sample, condition, replicate, mark, and control metadata from sample folders"
+  "CUT&RUN discovers sample folders and explicit replicates and controls without guessing experimental conditions"
 )
 shared_overlap_navigation <- app_env$cutrun_individual_peak_navigation(shared_overlap_bed, max_peaks = 2L)
 assert(
@@ -2442,9 +2514,13 @@ dir.create(file.path(processed_project$data_dir, "scrna", "tables"), recursive =
 write.table(data.frame(sample_id = "existing", input_kind = "seurat_rds", pca_detected = TRUE, umap_detected = TRUE, clusters_detected = TRUE, annotation_columns_detected = "cell_type"), file.path(processed_project$data_dir, "scrna", "tables", "input_processing_detected.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)
 dir.create(file.path(processed_project$data_dir, "scrna", "objects"), recursive = TRUE)
 writeLines("project-local processed object", file.path(processed_project$data_dir, "scrna", "objects", "processed_seurat.rds"))
+processed_status <- app_env$project_status(processed_project)
+status_by_step <- stats::setNames(processed_status$status, processed_status$step)
 assert(
   app_env$scrna_source_is_processed_object(processed_project) && app_env$scrna_existing_processed_ready(processed_project) &&
-    all(app_env$project_status(processed_project)$status[app_env$project_status(processed_project)$step %in% c("Normalize & PCA", "UMAP & clustering", "Annotate & markers")] == "Complete"),
+    identical(unname(status_by_step["Normalize, PCA & UMAP"]), "Complete") &&
+    identical(unname(status_by_step["Annotate & markers"]), "Not started") &&
+    "cell_type" %in% app_env$scrna_detected_input_state(processed_project)$annotations,
   "a processed object with PCA, UMAP, clusters, and annotations is adopted for continuation without mandatory reconstruction"
 )
 assert(
@@ -2637,20 +2713,6 @@ assert(
     grepl("cell_type (22 labels)", ready_reference_html, fixed = TRUE) &&
     !grepl("Active identities", other_project_reference_html, fixed = TRUE),
   "reference labels render only after a successful inspection of the current project's actual reference"
-)
-assert(
-  grepl("scrna_annotation_method_intent", app_text, fixed = TRUE) &&
-    grepl("click.cslAnnotationIntent_", app_text, fixed = TRUE) &&
-    grepl('annotation_method <- annotation_ui$method %||% input$scrna_annotation_method', app_text, fixed = TRUE) &&
-    !grepl('tags$input(type = "hidden", id = "scrna_annotation_method"', app_text, fixed = TRUE) &&
-    !grepl('tags$input(type = "hidden", id = "scrna_marker_source"', app_text, fixed = TRUE) &&
-    grepl('selected_method <- if (pbmc_example) "markers"', app_text, fixed = TRUE) &&
-    grepl('selected_marker_source <- if (pbmc_example) "server"', app_text, fixed = TRUE) &&
-    grepl('scrna_marker_assignment: \'scrna_marker_assignment_intent\'', app_text, fixed = TRUE) &&
-    grepl('marker_assignment = "automatic"', app_text, fixed = TRUE) &&
-    grepl('controls_ready <- all(vapply(suggestions$cluster', app_text, fixed = TRUE) &&
-    grepl('default_signature_source <- if (pbmc_example', app_text, fixed = TRUE),
-  "annotation method and source persistence is driven by explicit user intent rather than dynamic-control recreation"
 )
 assert(
   is.infinite(app_env$scrna_cellranger_max_parallel()) &&
