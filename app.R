@@ -1591,6 +1591,8 @@ cleanup_previous_shiny_processes <- function() {
 ANALYSIS_CATALOG <- data.frame(
   key = c("fetchngs", "sarek", "rna", "scrna", "atac", "cutrun", "chip"),
   label = c("FetchNGS", "Sarek WGS", "RNA-seq", "scRNA-seq", "ATAC-seq", "CUT&RUN", "ChIP-seq"),
+  group = c("Standalone workflows", "Standalone workflows", "Gene expression", "Gene expression",
+            "Chromatin profiling", "Chromatin profiling", "Chromatin profiling"),
   description = c(
     "Retrieve public sequencing data and metadata through nf-core/fetchngs",
     "Prepare, run, and explore nf-core/sarek genome analyses",
@@ -1608,6 +1610,16 @@ analysis_choices <- function() stats::setNames(ANALYSIS_CATALOG$label, ANALYSIS_
 project_analysis_choices <- function() {
   catalog <- ANALYSIS_CATALOG[!ANALYSIS_CATALOG$key %in% c("fetchngs", "sarek"), , drop = FALSE]
   stats::setNames(catalog$label, catalog$label)
+}
+
+analysis_type_input <- function(id, choices, selected) {
+  labels <- unname(choices)
+  group <- ANALYSIS_CATALOG$group[match(labels, ANALYSIS_CATALOG$label)]
+  groups <- factor(group, levels = c("Gene expression", "Chromatin profiling", "Standalone workflows"))
+  tagAppendAttributes(
+    selectInput(id, "Analysis type", choices = split(labels, groups, drop = TRUE), selected = selected),
+    class = "analysis-picker"
+  )
 }
 
 is_fetchngs_analysis <- function(x) identical(analysis_key(x), "fetchngs")
@@ -17929,7 +17941,7 @@ ui <- fluidPage(
       div(id = "workspace_project_controls",
         div(class = "project-controls-heading", icon("folder-open"), "Project controls"),
         div(class = "workspace-project-fields",
-          selectInput("analysis", "Analysis type", choices = analysis_choices(), selected = read_last_analysis(), selectize = FALSE),
+          analysis_type_input("analysis", analysis_choices(), selected = read_last_analysis()),
           conditionalPanel("input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
             div(class = "project-choice-actions",
               actionButton("choose_existing_project", "Select existing project", class = "btn-default"),
@@ -19806,7 +19818,7 @@ server <- function(input, output, session) {
       ) else tagList(
         div(class = "setup-fields",
           textInput("new_project_name", "Project name", value = isolate(input$new_project_name %||% ""), placeholder = "e.g. my_project"),
-          selectInput("new_project_analysis", "Analysis type", choices = project_analysis_choices(), selected = input$analysis, selectize = FALSE),
+          analysis_type_input("new_project_analysis", project_analysis_choices(), selected = analysis_label(new_analysis_key)),
           uiOutput("new_species_ui"), uiOutput("new_genome_version_ui")),
 
         if (identical(new_analysis_key, "cutrun")) tagList(

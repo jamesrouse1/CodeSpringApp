@@ -129,6 +129,74 @@ body > .container-fluid > .row > [class*="col-sm-"] {
 }
 .project-controls-heading i { color: #8fdfcd; }
 .web-sidebar .control-label, .workspace-setup .control-label { font-weight: 650; color: var(--cs-ink); }
+.analysis-picker .selectize-control { margin-bottom: 0; }
+.analysis-picker .selectize-control.single .selectize-input {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 9px 34px 9px 13px;
+  border: 1px solid #a9bdbf;
+  border-radius: 9px;
+  box-shadow: none;
+  font-size: 15px;
+  font-weight: 600;
+}
+.analysis-picker .selectize-control.single .selectize-input:focus-within {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 1px;
+}
+body .analysis-picker .selectize-input input:focus-visible { outline: none !important; }
+.analysis-picker .selectize-control.single .selectize-input:not(.no-arrow)::after {
+  width: 8px;
+  height: 8px;
+  margin-top: -6px;
+  border: solid var(--cs-accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.analysis-picker .selectize-control.single .selectize-input:not(.no-arrow).dropdown-active::after {
+  margin-top: -2px;
+  transform: rotate(225deg);
+}
+.analysis-picker .selectize-dropdown {
+  margin-top: 5px;
+  padding: 4px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(15 48 55 / 15%) !important;
+}
+.analysis-picker .selectize-dropdown-content { max-height: min(400px, 50vh) !important; }
+.analysis-picker .selectize-dropdown .optgroup::before { display: none; }
+.analysis-picker .optgroup + .optgroup { margin-top: 4px; border-top: 1px solid #dfe8e7; }
+.analysis-picker .selectize-dropdown .optgroup-header {
+  padding: 7px 9px 3px !important;
+  color: var(--cs-muted) !important;
+  font-size: 12px;
+  font-weight: 600;
+}
+.analysis-picker .selectize-dropdown [data-selectable] {
+  position: relative;
+  padding: 7px 30px 7px 12px !important;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.analysis-picker .selectize-dropdown .option.selected {
+  color: #07564b !important;
+  background: #e7f4ef !important;
+  font-weight: 650;
+}
+.analysis-picker .selectize-dropdown .option.active { box-shadow: inset 0 0 0 1px #75a9a0; }
+.analysis-picker .selectize-dropdown .option.selected::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 6px;
+  height: 10px;
+  margin-top: -6px;
+  border: solid currentColor;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
 .web-sidebar .muted, .workspace-setup .muted { color: var(--cs-muted); }
 .web-sidebar .form-control, .workspace-setup .form-control {
   min-height: 38px;
