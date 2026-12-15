@@ -19,7 +19,7 @@ HUB_PEAK_TYPES <- c("narrow", "broad")
 
 hub_peak_catalog <- function(kind) {
   k <- HUB_PEAK_KINDS[[kind]]
-  example <- file.path(CSL_ROOT, "scripts_DoNotTouch", "test")
+  example <- example_dataset_paths(kind)
   list(
     species = c("human", "mouse"),
     references = list(human = "GRCh38 / GENCODE v50 (Bowtie2)", mouse = "GRCm39 / GENCODE M39 (Bowtie2)"),
@@ -36,9 +36,9 @@ hub_peak_catalog <- function(kind) {
     run_modes = HUB_RUN_MODES,
     notify = list(email_to = hub_email_address(), every_hours = "0 to 24", default = "off"),
     limits = list(max_samples = HUB_MAX_SAMPLES, max_fastq_dirs = HUB_MAX_FASTQ_DIRS, min_replicates_per_group = 2L),
-    example = list(fastq_dir = file.path(example, paste0("fastq_", kind)),
-                   design_matrix = file.path(example, paste0("manifest_", kind), "design_matrix.txt"),
-                   species = "mouse", paired_end = identical(kind, "atac"),
+    example = list(fastq_dir = example$fastq_dir,
+                   design_matrix = file.path(example$design_dir, "design_matrix.txt"),
+                   species = example$species %||% "mouse", paired_end = !identical(example$paired_end, "single"),
                    diffbind = if (identical(kind, "atac")) list(column = "condition", reference = "day1", comparison = "day3")
                               else list(column = "condition", reference = "control", comparison = "siGATA"))
   )

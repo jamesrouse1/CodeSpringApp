@@ -2,32 +2,147 @@
 #SBATCH --cpus-per-task=20
 #SBATCH --mem=128G
 #SBATCH --partition=cpuq
-set -eo pipefail
+set -Ee -o pipefail
 object=$1
 tf=$2
 rankings=$3
 motifs=$4
-run=$5
+run=$(cd "$5" && pwd)
 helper=$6
 rscript=$7
 profile=$8
 promoter=${9:-}
-cd "$run"
-printf 'SCENIC worker log: %s/worker.log\n' "$run"
-exec 3>&2 >>worker.log 2>&1
+mode=${14:-single}
+seed_count=${15:-1}
+recurrence=${16:-0.8}
+focus_tf=${17:-}
+seed=777
+work=$run
+case "$mode" in
+  single|coverage|consensus-aggregate) ;;
+  consensus-baseline) work="$run/seeds/$seed" ;;
+  consensus-seed)
+    task=${SLURM_ARRAY_TASK_ID:-}
+    if [[ ! "$task" =~ ^[1-9][0-9]?$ || ! "$seed_count" =~ ^[1-9][0-9]?$ ]] || (( task >= seed_count )); then
+      echo "Invalid SCENIC array index for the requested number of seeds." >&2
+      exit 1
+    fi
+    seed=$((seed + task))
+    work="$run/seeds/$seed"
+    ;;
+  *) printf 'Unknown SCENIC worker mode: %s\n' "$mode" >&2; exit 1 ;;
+esac
+mkdir -p "$work"
+cd "$work"
+if [[ "$mode" == consensus-baseline ]]; then
+  worker_log="$run/worker.log"
+else
+  worker_log="$work/worker.log"
+fi
+printf 'SCENIC worker log: %s\n' "$worker_log"
+exec 3>&2 >>"$worker_log" 2>&1
+write_status() {
+  local path=$1 value=$2
+  printf '%s\n' "$value" > "$path.tmp.$$"
+  mv "$path.tmp.$$" "$path"
+}
+progress() {
+  write_status "$work/stage" "$1"
+  if [[ "$mode" == consensus-baseline ]]; then
+    write_status "$run/stage" "$1"
+  fi
+}
+rm -f "$work/failed"
 report_failure() {
-  local status=$1
-  printf 'SCENIC stopped during %s (exit %s).\n' "$(cat stage)" "$status" > failed
-  cat failed >&3
-  tail -40 worker.log >&3
+  local status=$1 stage=$mode
+  if [[ -f "$work/stage" ]]; then
+    stage=$(cat "$work/stage")
+  fi
+  write_status "$work/failed" "SCENIC stopped during $stage (exit $status)."
+  if [[ "$mode" == consensus-baseline ]]; then
+    write_status "$run/failed" "$(cat "$work/failed")"
+  fi
+  if [[ "$stage" == "Checking reference compatibility" && -s "$run/coverage.partial.tsv" ]]; then
+    mv "$run/coverage.partial.tsv" "$run/coverage.tsv"
+  fi
+  cat "$work/failed" >&3
+  tail -40 "$worker_log" >&3
   exit "$status"
 }
 trap 'report_failure "$?"' ERR
-echo "Preparing counts" > stage
+if [[ "$mode" == consensus-baseline ]]; then
+  rm -f "$run/failed"
+fi
+case "$mode" in
+  consensus-seed) progress "GRNBoost2" ;;
+  consensus-aggregate) progress "Building consensus" ;;
+  *) progress "Preparing counts" ;;
+esac
 source "${CSL_SCENIC_CONDA_SH:-/grid/it/data/elzar/easybuild/software/Anaconda3/2024.02-1/etc/profile.d/conda.sh}"
-conda activate "${CSL_SCENIC_ENV:-scenic_env}"
-if [[ "$object" == *.[rR][dD][sS] ]]; then
-  "$rscript" --vanilla - "$object" <<'RS'
+# BSR's shared environment (tools/install-scenic-env in CodeSpringPipelines); fall back to the
+# person's own env named scenic_env when the shared one is not installed. CSL_SCENIC_ENV overrides.
+scenic_env="${CSL_SCENIC_ENV:-/grid/bsr/data/data/bsr_readable_data/pipelines/envs/scenic_env_pyscenic0.12.1}"
+[[ -d "$scenic_env" || -n "${CSL_SCENIC_ENV:-}" ]] || scenic_env=scenic_env
+conda activate "$scenic_env"
+# Only the env's packages: a personal ~/.local can shadow them (pySCENIC once landed there).
+export PYTHONNOUSERSITE=1
+expression="$run/expression.loom"
+frozen_tf="$run/transcription_factors.txt"
+run_annotations="$run/ctx-annotations.tsv"
+manifest="$run/provenance.json"
+databases=("$rankings")
+rank=7500
+min_genes=10; nes=2.5; motif_auc=0.03
+extra_ctx_options=(--all_modules --mask_dropouts)
+standard=false
+if [[ -n "$promoter" ]]; then
+  databases+=("$promoter")
+  rank=5000
+  min_genes=20; nes=3; motif_auc=0.05
+  extra_ctx_options=()
+  standard=true
+fi
+min_genes=${10:-$min_genes}
+nes=${11:-$nes}
+rank=${12:-$rank}
+motif_auc=${13:-$motif_auc}
+python - "$min_genes" "$nes" "$rank" "$motif_auc" "$mode" "$seed_count" "$recurrence" <<'PYVALIDATE'
+import math, sys
+values = [float(x) for x in sys.argv[1:5]]
+if not all(math.isfinite(x) for x in values):
+    raise SystemExit("SCENIC thresholds must be finite numbers.")
+minimum, nes, rank, auc = values
+if minimum < 2 or minimum != int(minimum) or rank < 1 or rank != int(rank) or nes <= 0 or not 0 < auc <= 1:
+    raise SystemExit("Invalid SCENIC thresholds: module size >=2 and rank >=1 must be integers; NES >0; 0 < motif AUC <=1.")
+mode, seeds, recurrence = sys.argv[5:]
+if mode.startswith("consensus-") and (not seeds.isdigit() or not 2 <= int(seeds) <= 14 or not 0 < float(recurrence) <= 1):
+    raise SystemExit("SCENIC consensus requires 2–14 seeds and a recurrence fraction greater than 0 and at most 1.")
+PYVALIDATE
+ctx_options=("${extra_ctx_options[@]}" --auc_threshold "$motif_auc" --nes_threshold "$nes" --min_genes "$min_genes")
+threads=${SLURM_CPUS_PER_TASK:-20}
+
+record_parameters() {
+  local dest=$1
+  {
+    printf 'parameter\tvalue\nmin_genes\t%s\nnes_threshold\t%s\nrank_threshold\t%s\nauc_threshold\t%s\n' \
+      "$min_genes" "$nes" "$rank" "$motif_auc"
+    printf 'aucell_threshold\t0.05\naucell_seed\t777\nmode\t%s\nseed\t%s\nseed_count\t%s\nrecurrence\t%s\n' \
+      "$mode" "$seed" "$seed_count" "$recurrence"
+    printf 'activating_only\t%s\nfocus_tf\t%s\n' "$standard" "$focus_tf"
+    if [[ "$standard" == true ]]; then
+      printf 'mask_dropouts\tfalse\n'
+    else
+      printf 'mask_dropouts\ttrue\n'
+    fi
+  } > "$dest.tmp.$$"
+  mv "$dest.tmp.$$" "$dest"
+}
+
+prepare_counts() {
+  local input=$object snapshot="$run/expression.partial.loom"
+  cp "$tf" "$frozen_tf"
+  if [[ "$input" == *.[rR][dD][sS] ]]; then
+    "$rscript" --vanilla - "$input" <<'RS'
 suppressPackageStartupMessages(library(Seurat))
 object <- readRDS(commandArgs(TRUE)[1])
 rna <- object[["RNA"]]
@@ -37,45 +152,112 @@ Matrix::writeMM(counts, "counts.mtx")
 writeLines(rownames(counts), "genes")
 writeLines(colnames(counts), "cells")
 RS
-  object=.
-fi
-if [[ "$object" == *.[lL][oO][oO][mM] ]]; then
-  ln -s "$object" expression.loom
-else
-  python "$helper" prepare "$object" expression.loom "$profile" "$tf"
-fi
-echo "Checking reference compatibility" > stage
-echo "Checking the pySCENIC cisTarget command"
-pyscenic ctx --help >/dev/null
-databases=("$rankings")
-rank=7500
-ctx_options=(--all_modules --auc_threshold 0.03 --nes_threshold 2.5 --min_genes 10 --mask_dropouts)
-if [[ -n "$promoter" ]]; then
-  databases+=("$promoter")
-  rank=5000
-  ctx_options=(--auc_threshold 0.05 --nes_threshold 3 --min_genes 20)
-  echo "Checking raw RNA counts and cell identifiers"
-  python "$helper" check_counts expression.loom
-fi
-for database in "${databases[@]}"; do
-  printf 'Checking ranking database %s with %s and %s\n' "$database" "$tf" "$motifs"
-  python "$helper" validate expression.loom "$tf" "$database" "$motifs" "$rank"
-done
-threads=${SLURM_CPUS_PER_TASK:-20}
-echo "GRNBoost2" > stage
-# pySCENIC's multiprocessing driver runs the same GRNBoost2 estimator without
-# constructing a distributed Dask graph on a single Slurm node.
-if command -v arboreto_with_multiprocessing.py >/dev/null; then
-  grn=(arboreto_with_multiprocessing.py)
-else
-  grn=(pyscenic grn)
-fi
-"${grn[@]}" expression.loom "$tf" -o adjacencies.tsv --method grnboost2 --seed 777 --num_workers "$threads"
-echo "cisTarget" > stage
-pyscenic ctx adjacencies.tsv "${databases[@]}" --annotations_fname "$motifs" --expression_mtx_fname expression.loom --output regulons.csv --rank_threshold "$rank" "${ctx_options[@]}" --num_workers "$threads"
-echo "AUCell" > stage
-auc_threads=$(( threads < 10 ? threads : 10 ))
-pyscenic aucell expression.loom regulons.csv --output activities.csv --auc_threshold 0.05 --seed 777 --num_workers "$auc_threads"
-python "$helper" activities activities.csv activities.partial.gz
-mv activities.partial.gz activities.tsv.gz
-echo "Complete" > stage
+    input=.
+  fi
+  if [[ "$input" == *.[lL][oO][oO][mM] ]]; then
+    cp "$input" "$snapshot"
+  else
+    python "$helper" prepare "$input" "$snapshot" "$profile" "$frozen_tf"
+  fi
+  python "$helper" check_counts "$snapshot" "$run/expressed_genes.txt"
+  mv "$snapshot" "$expression"
+}
+
+check_references() {
+  local database coverage="$run/coverage.partial.tsv"
+  progress "Checking reference compatibility"
+  echo "Checking the pySCENIC cisTarget command"
+  pyscenic ctx --help >/dev/null
+  python "$helper" prepare_annotations "$motifs" "$run_annotations"
+  python "$helper" reference_manifest "$manifest" "$object" "$tf" "$motifs" \
+    "$expression" "$frozen_tf" "$run_annotations" "${databases[@]}"
+  printf 'database\tcells\tinput_genes\tmapped_genes\tgene_fraction\tinput_tfs\texpressed_tfs\tmapped_tfs\ttf_fraction\trank_cutoff\n' > "$coverage"
+  for database in "${databases[@]}"; do
+    printf 'Checking ranking database %s with %s and %s\n' "$database" "$tf" "$motifs"
+    python "$helper" validate "$expression" "$frozen_tf" "$database" "$run_annotations" \
+      "$run/expressed_genes.txt" "$rank" >> "$coverage"
+  done
+  mv "$coverage" "$run/coverage.tsv"
+}
+
+score_cells() {
+  local regulons=$1 destination=$2
+  local auc_threads=$((threads < 10 ? threads : 10))
+  progress "AUCell"
+  pyscenic aucell "$expression" "$regulons" --output "$destination/activities.csv" \
+    --auc_threshold 0.05 --seed 777 --num_workers "$auc_threads"
+  python "$helper" activities "$destination/activities.csv" "$destination/activities.partial.gz"
+  mv "$destination/activities.partial.gz" "$destination/activities.tsv.gz"
+}
+
+run_network() {
+  local grn=(pyscenic grn)
+  local count
+  progress "GRNBoost2"
+  # Use the single-node GRNBoost2 driver without building a distributed Dask graph.
+  if command -v arboreto_with_multiprocessing.py >/dev/null; then
+    grn=(arboreto_with_multiprocessing.py)
+  fi
+  "${grn[@]}" "$expression" "$frozen_tf" -o adjacencies.tsv --method grnboost2 --seed "$seed" --num_workers "$threads"
+  if [[ -n "$focus_tf" ]]; then
+    progress "Checking module coverage"
+    python "$helper" module_coverage "$expression" adjacencies.tsv module_coverage.partial.tsv \
+      "$focus_tf" "$min_genes" "$standard" "${databases[@]}"
+    mv module_coverage.partial.tsv module_coverage.tsv
+  fi
+  progress "cisTarget"
+  pyscenic ctx adjacencies.tsv "${databases[@]}" --annotations_fname "$run_annotations" \
+    --expression_mtx_fname "$expression" --output regulons.csv \
+    --rank_threshold "$rank" "${ctx_options[@]}" --num_workers "$threads"
+  count=$(python "$helper" count_regulon_rows regulons.csv)
+  if [[ "$count" == 0 ]]; then
+    echo "cisTarget completed without a motif-supported regulon for seed $seed."
+    if [[ "$mode" == single ]]; then
+      progress "No regulons"
+      return
+    fi
+  else
+    score_cells regulons.csv "$work"
+  fi
+  write_status "$work/stage" "Complete"
+}
+
+verify_baseline() {
+  local dest=$1
+  python "$helper" verify_references "$manifest" "$expression" "$frozen_tf" "$run_annotations" "${databases[@]}"
+  record_parameters "$dest"
+  python "$helper" verify_parameters "$run/parameters.tsv" "$dest"
+}
+
+case "$mode" in
+  single|coverage|consensus-baseline)
+    record_parameters "$run/parameters.tsv"
+    prepare_counts
+    check_references
+    if [[ "$mode" == coverage ]]; then
+      progress "Coverage complete"
+    else
+      if [[ "$mode" == consensus-baseline ]]; then
+        record_parameters "$work/parameters.tsv"
+      fi
+      run_network
+      if [[ "$mode" == consensus-baseline ]]; then
+        write_status "$run/stage" "Consensus seeds"
+      fi
+    fi
+    ;;
+  consensus-seed)
+    verify_baseline "$work/parameters.tsv"
+    run_network
+    ;;
+  consensus-aggregate)
+    verify_baseline "$run/consensus_parameters.tsv"
+    python "$(dirname "$helper")/scenic-consensus.py" "$run" "$seed_count" "$recurrence"
+    if [[ -s "$run/consensus.gmt" ]]; then
+      score_cells "$run/consensus.gmt" "$run"
+      progress "Complete"
+    else
+      progress "No stable regulons"
+    fi
+    ;;
+esac

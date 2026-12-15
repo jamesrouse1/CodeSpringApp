@@ -2,6 +2,7 @@
 """Install shared cisTarget references and submit a standalone pySCENIC job."""
 import argparse
 import csv
+from decimal import Decimal
 import hashlib
 import os
 from pathlib import Path
@@ -85,9 +86,14 @@ def reference_paths(root, species):
     return tf, wide, motif, promoter
 
 
-def submit(root, species, source, output, minutes=None):
+def submit(root, species, source, output, minutes=None, mode="single", seed_count=10,
+           recurrence=Decimal("0.8"), focus_tf=""):
     if minutes is not None and not 1 <= minutes <= 2147483647:
         raise ValueError("The time limit must be a positive whole number of minutes within integer range.")
+    if mode == "consensus" and not 2 <= seed_count <= 14:
+        raise ValueError("Choose 2–14 seeds for consensus.")
+    if mode == "consensus" and (not recurrence.is_finite() or not 0 < recurrence <= 1):
+        raise ValueError("Choose a recurrence fraction greater than zero and at most one.")
     source, output = source.resolve(), output.resolve()
     if not source.is_file() or source.suffix.lower() not in {".rds", ".h5ad", ".loom"}:
         raise ValueError("Input must be an existing .rds, .h5ad, or .loom file.")
@@ -96,18 +102,52 @@ def submit(root, species, source, output, minutes=None):
         raise ValueError("Slurm sbatch is unavailable in this shell.")
     scripts = Path(__file__).resolve().parent
     output.mkdir(parents=True, exist_ok=False)
-    worker = output / "run-scrna-scenic"
-    helper = output / "scenic-loom.py"
-    shutil.copy2(str(scripts / worker.name), str(worker))
-    shutil.copy2(str(scripts / helper.name), str(helper))
+    snapshot = output / "worker"
+    snapshot.mkdir()
+    for name in ("run-scrna-scenic", "scenic-loom.py", "scenic-consensus.py"):
+        shutil.copy2(str(scripts / name), str(snapshot / name))
     shutil.copy2(str(tf.parent / MANIFEST), str(output / MANIFEST))
-    job = subprocess.check_output([
-        "sbatch", "--parsable", *([f"--time={minutes}"] if minutes is not None else []), "--job-name=scenic-" + species, "--chdir=" + str(output),
-        "--output=" + str(output / "slurm-%j.log"), str(worker), str(source), str(tf),
-        str(wide), str(motif), str(output), str(helper), os.environ.get("CSL_RSCRIPT") or shutil.which("Rscript") or "Rscript",
-        species, str(promoter)], universal_newlines=True).strip()
-    (output / "job-id").write_text(job + "\n")
-    print(f"Submitted Slurm job {job}\nResults and log: {output}")
+    (output / "mode").write_text(mode + "\n")
+    (output / "seed-count").write_text(f"{seed_count if mode == 'consensus' else 1}\n")
+    worker_args = [str(snapshot / "run-scrna-scenic"), str(source), str(tf), str(wide),
+                   str(motif), str(output), str(snapshot / "scenic-loom.py"),
+                   os.environ.get("CSL_RSCRIPT") or shutil.which("Rscript") or "Rscript",
+                   species, str(promoter), "", "", "", ""]
+    flags = ["sbatch", "--parsable", f"--job-name=scenic-{species}", f"--chdir={output}"]
+    if minutes is not None:
+        flags.append(f"--time={minutes}")
+
+    def queue(stage, job_file, extra=(), log="slurm-%j.log"):
+        raw = subprocess.check_output([
+            *flags, f"--output={output / log}", *extra, *worker_args,
+            stage, str(seed_count), str(recurrence), focus_tf,
+        ], stderr=subprocess.STDOUT, universal_newlines=True).strip()
+        ids = [line.split(";", 1)[0] for line in raw.splitlines() if line.split(";", 1)[0].isdigit()]
+        if len(ids) != 1:
+            raise ValueError(f"Slurm did not return a job ID for {stage}: {raw}")
+        job = ids[0]
+        (output / job_file).write_text(job + "\n")
+        print(f"Submitted {stage}: {job}", flush=True)
+        return job
+
+    print(f"Results and logs: {output}", flush=True)
+    try:
+        if mode == "coverage":
+            queue("coverage", "job-id", ("--cpus-per-task=2", "--mem=12G"))
+        elif mode == "single":
+            queue("single", "job-id")
+        else:
+            baseline = queue("consensus-baseline", "job-id")
+            array = queue("consensus-seed", "array-job-id",
+                          (f"--dependency=afterok:{baseline}", "--kill-on-invalid-dep=yes",
+                           f"--array=1-{seed_count - 1}%2"), "slurm-%A_%a.log")
+            queue("consensus-aggregate", "aggregate-job-id",
+                  (f"--dependency=afterok:{array}", "--kill-on-invalid-dep=yes"))
+    except (subprocess.CalledProcessError, ValueError) as error:
+        detail = error.output.strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
+        message = f"SCENIC submission stopped. {detail}"
+        (output / "receipt").write_text(message + "\n")
+        raise ValueError(message) from error
 
 
 def main():
@@ -120,6 +160,11 @@ def main():
     paths.add_argument("species", choices=SPECIES)
     run = sub.add_parser("run", help="Submit GRNBoost2, cisTarget and AUCell to Slurm")
     run.add_argument("--time-minutes", type=int, help="Requested wall time in minutes (default: partition setting)")
+    run.add_argument("--mode", choices=("coverage", "single", "consensus"), default="single")
+    run.add_argument("--seed-count", type=int, default=10, help="Number of independent seeds for consensus")
+    run.add_argument("--recurrence", type=Decimal, default=Decimal("0.8"),
+                     help="Minimum fraction of seeds supporting a consensus regulon and each retained target")
+    run.add_argument("--focus-tf", default="", help="Report module coverage for this exact TF symbol after GRN")
     run.add_argument("species", choices=SPECIES)
     run.add_argument("input", type=Path)
     run.add_argument("output", type=Path, help="New run directory on a compute-node accessible filesystem")
@@ -133,7 +178,8 @@ def main():
         for path in reference_paths(root, args.species):
             print(path)
     elif args.command == "run":
-        submit(root, args.species, args.input, args.output, args.time_minutes)
+        submit(root, args.species, args.input, args.output, args.time_minutes,
+               args.mode, args.seed_count, args.recurrence, args.focus_tf)
     else:
         parser.error("Choose install, paths, or run.")
 

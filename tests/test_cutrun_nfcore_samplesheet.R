@@ -160,6 +160,27 @@ assert(
   "nf-core samplesheet FASTQs must be absolute paths"
 )
 
+alias_project <- project
+alias_project$design_matrix_path <- file.path(fastq_dir, ".", "design_matrix.txt")
+assert(
+  identical(app_env$cutrun_nfcore_resolve_fastq(alias_project, files[[1]]), sheet$fastq_1[[1]]),
+  "aliases of the same FASTQ must resolve to one file"
+)
+
+second_fastq_dir <- file.path(root, "second_fastq")
+dir.create(second_fastq_dir)
+invisible(file.create(file.path(second_fastq_dir, files[[1]])))
+ambiguous_project <- project
+ambiguous_project$fastq_dirs <- c(fastq_dir, second_fastq_dir)
+ambiguity <- tryCatch(
+  app_env$cutrun_nfcore_resolve_fastq(ambiguous_project, files[[1]]),
+  error = conditionMessage
+)
+assert(
+  grepl("Relative FASTQ path is ambiguous", ambiguity, fixed = TRUE),
+  "distinct files with identical relative paths must remain ambiguous"
+)
+
 written <- app_env$cutrun_nfcore_write_inputs(
   project,
   run_dir = file.path(data_dir, "nfcore_cutandrun")

@@ -16,11 +16,18 @@ fake_bin <- file.path(test_home, "bin")
 dir.create(fake_bin)
 writeLines(c("#!/bin/sh", "exit 0"), file.path(fake_bin, "squeue"))
 Sys.chmod(file.path(fake_bin, "squeue"), "0755")
+# The fake controller starter only inspects the command. Supply the Linux-only
+# launcher name on development hosts too.
+writeLines(c("#!/bin/sh", "exit 0"), file.path(fake_bin, "setsid"))
+Sys.chmod(file.path(fake_bin, "setsid"), "0755")
 Sys.setenv(PATH = paste(fake_bin, Sys.getenv("PATH"), sep = ":"))
-Sys.setenv(CSL_CODESPRINGLAB_ROOT = lab_root, CSL_WEB_APP_ROOT = repo_root, CSL_WEB_HOME = file.path(path.expand("~"), ".codespringweb_hubtest"),
+user_home <- normalizePath(path.expand("~"))
+app_home_parent <- if (startsWith(repo_root, paste0(user_home, "/"))) repo_root else user_home
+test_app_home <- tempfile(".codespringweb_hubtest-", tmpdir = app_home_parent)
+Sys.setenv(CSL_CODESPRINGLAB_ROOT = lab_root, CSL_WEB_APP_ROOT = repo_root, CSL_WEB_HOME = test_app_home,
            CSL_RESULTS_ROOT = file.path(test_home, "results"), CSL_HUB_POLL_SECONDS = "1", CSL_HUB_MAX_SUBMIT = "5",
            CSL_HUB_MAILER = fake_mailer, CSL_HUB_REPORT_FILE_MB = "0.01")
-on.exit(unlink(c(test_home, Sys.getenv("CSL_WEB_HOME")), recursive = TRUE), add = TRUE)
+on.exit(unlink(c(test_home, test_app_home), recursive = TRUE), add = TRUE)
 
 app <- new.env(parent = globalenv())
 old <- setwd(repo_root)
@@ -33,8 +40,19 @@ setwd(old)
 assert <- function(value, message) if (!isTRUE(value)) stop("ASSERTION FAILED: ", message, call. = FALSE)
 pass <- function(message) cat("ok -", message, "\n")
 
-fastq <- file.path(lab_root, "scripts_DoNotTouch", "test", "fastq")
-design <- file.path(lab_root, "scripts_DoNotTouch", "test", "manifest", "design_matrix.txt")
+test_dir <- file.path(lab_root, "scripts_DoNotTouch", "test")
+write_fastq_fixture <- function(design, directory) {
+  dir.create(directory, recursive = TRUE)
+  names <- unique(unlist(lapply(read.delim(design)$filename, app$split_fastq_path_list), use.names = FALSE))
+  for (name in names) {
+    connection <- gzfile(file.path(directory, name), "wt")
+    writeLines(c("@fixture", "ACGT", "+", "IIII"), connection)
+    close(connection)
+  }
+  normalizePath(directory)
+}
+design <- file.path(test_dir, "manifest", "design_matrix.txt")
+fastq <- write_fastq_fixture(design, file.path(test_home, "rna_fastq"))
 base_spec <- function(...) {
   spec <- list(pipeline = "rnaseq", project_name = "hubtest_rna", fastq_dirs = list(fastq), paired_end = TRUE,
                species = "mouse", design_matrix_path = design,
@@ -52,11 +70,17 @@ assert(identical(runnable, c("rnaseq", "atac", "chip")), "RNA-seq, ATAC and ChIP
 assert(identical(cat_$atac$default_adapter, "Nextera Transposase ATAC") && identical(cat_$chip$macs2$default_qvalue, "0.01"), "ATAC and ChIP use the app's defaults")
 assert("mouse_gencodeM39" %in% vapply(cat_$rnaseq$references, `[[`, "", "genome_version"), "references come from the app's catalog")
 assert(!"__custom__" %in% unlist(cat_$rnaseq$adapters_r1), "custom adapter sequences are not offered to the Hub")
+for (kind in c("rnaseq", "atac", "chip")) {
+  selected <- app$example_dataset_paths(if (kind == "rnaseq") "rna" else kind)
+  assert(identical(cat_[[kind]]$example$fastq_dir, selected$fastq_dir), paste(kind, "example reads use the App's selected location"))
+  assert(identical(cat_[[kind]]$example$design_matrix, file.path(selected$design_dir, "design_matrix.txt")),
+         paste(kind, "example design uses the App's selected location"))
+}
 pass("catalog lists BSR pipelines and the app's own options")
 
 # ---- check ----------------------------------------------------------------------------------------
 ok <- app$hub_check_rnaseq(base_spec())
-assert(isTRUE(ok$ok), paste("the bundled example passes:", paste(ok$errors, collapse = "; ")))
+assert(isTRUE(ok$ok), paste("the RNA fixture passes:", paste(ok$errors, collapse = "; ")))
 plan <- app$hub_plan(ok)
 assert(identical(vapply(plan$steps, `[[`, "", "step"), c("Cutadapt", "FastQC", "STAR", "featureCounts", "DESeq2")), "plan has the BSR RNA-seq steps in order")
 star <- plan$steps[[3]]
@@ -346,9 +370,12 @@ assert(identical(app$hub_status(res$project_id)$report, rep_$report), "status po
 pass("report packet: app plots and small files embedded, big ones listed, text escaped")
 
 # ---- ATAC-seq and ChIP-seq ---------------------------------------------------------------------------
-test_dir <- file.path(lab_root, "scripts_DoNotTouch", "test")
+atac_design <- file.path(test_dir, "manifest_atac", "design_matrix.txt")
+chip_design <- file.path(test_dir, "manifest_chip", "design_matrix.txt")
+peak_reads <- list(atac = write_fastq_fixture(atac_design, file.path(test_home, "atac_fastq")),
+                   chip = write_fastq_fixture(chip_design, file.path(test_home, "chip_fastq")))
 peak_spec <- function(kind, ...) {
-  spec <- list(pipeline = kind, project_name = paste0("hubtest_", kind), fastq_dirs = list(file.path(test_dir, paste0("fastq_", kind))),
+  spec <- list(pipeline = kind, project_name = paste0("hubtest_", kind), fastq_dirs = list(peak_reads[[kind]]),
                paired_end = identical(kind, "atac"), species = "mouse",
                design_matrix_path = file.path(test_dir, paste0("manifest_", kind), "design_matrix.txt"),
                diffbind = if (identical(kind, "atac")) list(column = "condition", reference = "day1", comparison = "day3")
@@ -424,5 +451,5 @@ assert(grepl("bulk ChIP-seq run report", html) && grepl("Differential peaks (Dif
 assert(grepl("MACS2 peaks", html) && grepl("diffbind_volcano_byDiffPeaks.png", html, fixed = TRUE), "peaks QC and DiffBind's plots are in the report")
 pass("ATAC/ChIP QC and report come from the tools' own outputs")
 
-unlink(file.path(Sys.getenv("CSL_RESULTS_ROOT")), recursive = TRUE)
+unlink(c(test_home, test_app_home), recursive = TRUE)
 cat("All hub bridge tests passed.\n")
