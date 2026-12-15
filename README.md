@@ -275,7 +275,7 @@ For multiple samples, choose the parent folder to discover sample inputs or add 
 
 Choose the **Results root** in project setup; the app writes the processed
 object, figures, tables, logs, and job temporary storage under
-`<results_root>/<project_name>/data/scrna/`. Source objects and matrices are
+`<results_root>/by-pipeline/scrna/<project_name>/data/scrna/`. Source objects and matrices are
 never changed. Input inspection, QC/doublets, normalization/PCA,
 integration/clustering, and annotation/markers each run as their own SLURM
 job. Each successful stage writes a checkpoint, so later stages resume from
@@ -380,10 +380,12 @@ Project configs inside the cloned CodeSpringLab or CodeSpringApp repositories ar
 
 New projects start with empty input paths. Load an example from Setup to fill in its input paths.
 
-For new projects, it creates project-local outputs under:
+The project picker lists projects for the selected pipeline. RNA-seq and CUT&RUN
+can each have a project named `example_dataset`. New projects use the following
+folder layout. Existing projects open from the locations in their saved configs.
 
 ```text
-<results_root>/<project_name>/
+<results_root>/by-pipeline/<pipeline>/<project_name>/
   data/
   log/
   shiny/
@@ -422,10 +424,10 @@ CodeSpringApp records submitted job metadata under:
 ~/.codespringweb/
 ```
 
-Project logs are written under:
+For newly created projects, the project logs are in:
 
 ```text
-<results_root>/<project_name>/log/
+<results_root>/by-pipeline/<pipeline>/<project_name>/log/
 ```
 
 FetchNGS controller logs and nf-core execution reports are stored under

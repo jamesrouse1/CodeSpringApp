@@ -44,13 +44,18 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
   column-gap: clamp(16px, 2vw, 30px);
   padding: 18px var(--cs-margin);
 }
-.brand-mark {
+.masthead-institution {
   grid-area: logo;
   display: block;
   width: clamp(190px, 21vw, 304px);
   max-width: 100%;
+}
+.brand-mark {
+  display: block;
+  width: 100%;
   height: auto;
 }
+.masthead-institution:focus-visible, .masthead-partner:focus-visible { outline: 3px solid #38a997; outline-offset: 3px; }
 .masthead-partner .bsr-logo {
   position: absolute;
   top: 50%;
@@ -69,6 +74,7 @@ body > .container-fluid { width: 100%; max-width: none; padding: 0 0 36px; }
 }
 .masthead-partner::before {
   content: "";
+  pointer-events: none;
   position: absolute;
   z-index: -1;
   inset-block: -50px;
@@ -453,7 +459,7 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
     gap: 8px 12px;
     padding: 15px var(--cs-margin);
   }
-  .brand-mark { width: 220px; }
+  .masthead-institution { width: 220px; }
   .brand-resource { font-size: 9px; line-height: 1.4; letter-spacing: .06em; }
   .masthead-title h1 { font-size: clamp(21px, 5.4vw, 30px); }
   .masthead-credit { margin-top: 5px; font-size: 12px; }
@@ -605,3 +611,5 @@ body :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible 
 @media (max-width:600px) {
   .project-gallery { grid-template-columns:1fr; }
 }
+
+#run_step_cards > [data-run-project][hidden] { display: none !important; }

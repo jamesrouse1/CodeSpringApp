@@ -1,5 +1,5 @@
 helpers <- c("%||%", "project_config_roots", "is_managed_project_config", "delete_projects",
-             "project_result_dir", "project_result_dir_is_safe", "delete_project_results",
+             "project_result_dir", "project_result_dir_is_safe", "other_project_uses_results", "delete_project_results",
              "cancel_active_project_jobs", "cancel_slurm_jobs")
 for (expr in parse("app.R")) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
@@ -20,7 +20,7 @@ message <- cancel_active_project_jobs(list(name = "demo", label = "Demo"))
 stopifnot(startsWith(message, "ERROR"), grepl("Cancellation denied by scheduler", message, fixed = TRUE))
 
 config <- function(name, external = FALSE) {
-  project <- list(name = name, label = name, source_config = file.path(PROJECT_CONFIG_ROOT, paste0(name, ".py")),
+  project <- list(id = paste0("rna/", name), name = name, label = name, source_config = file.path(PROJECT_CONFIG_ROOT, paste0(name, ".py")),
     results_root = DEFAULT_RESULTS_ROOT, data_dir = file.path(DEFAULT_RESULTS_ROOT, name, "data"),
     external_results = external)
   dir.create(project$data_dir, recursive = TRUE)
@@ -37,6 +37,7 @@ keep_data <- config("keep_data")
 remove_data <- config("remove_data")
 busy <- config("busy")
 imported <- config("imported", external = TRUE)
+discover_projects <- function() list(keep_data, remove_data, busy, imported)
 ticks <- character()
 track_progress <- function(index, project) ticks <<- c(ticks, paste(index, project$name))
 

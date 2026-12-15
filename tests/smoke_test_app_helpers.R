@@ -321,7 +321,7 @@ blank_new_project <- app_env$new_project_from_inputs(list(
   new_fastq_dir = "",
   new_paired_end = "paired"
 ))
-assert(identical(blank_new_project$results_root, app_env$DEFAULT_RESULTS_ROOT), "a blank results field safely falls back to the current user's results root")
+assert(identical(blank_new_project$results_root, file.path(app_env$DEFAULT_RESULTS_ROOT, "by-pipeline", "rna")), "a blank results field uses the RNA-seq folder under the current user's results root")
 assert(!app_env$is_example_design(blank_new_project$design_matrix_path), "a normal new project does not inherit an example design matrix")
 assert(!nzchar(blank_new_project$fastq_dir), "a normal new project does not inherit shared example FASTQs")
 assert(
@@ -578,6 +578,13 @@ utils::write.table(
 )
 stale_config_project <- list(data_dir = stale_config_root, results_root = canonical_results_root, name = canonical_project_name, analysis_key = "scrna", analysis = "scRNA-seq")
 assert(NROW(app_env$scrna_embedding_table(stale_config_project, max_points = Inf)) == 2L, "interactive UMAP falls back to the canonical results-root path when a saved visualizer data path is stale")
+saved_default_root <- app_env$DEFAULT_RESULTS_ROOT
+app_env$DEFAULT_RESULTS_ROOT <- canonical_results_root
+scoped_scrna_project <- stale_config_project
+scoped_scrna_project$results_root <- file.path(canonical_results_root, "by-pipeline", "scrna")
+scoped_scrna_project$data_dir <- file.path(scoped_scrna_project$results_root, canonical_project_name, "data")
+assert(!file.exists(app_env$scrna_embedding_path(scoped_scrna_project)), "a new scRNA project cannot inherit a same-named legacy UMAP")
+app_env$DEFAULT_RESULTS_ROOT <- saved_default_root
 unlink(c(stale_config_root, canonical_results_root), recursive = TRUE, force = TRUE)
 unlink(embedding_test_root, recursive = TRUE, force = TRUE)
 assert(

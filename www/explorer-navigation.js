@@ -141,6 +141,22 @@
   });
 
   $(function () {
+    var runCards = document.getElementById("run_step_cards");
+    function syncRunPage() {
+      var page = runCards.querySelector("[data-run-project]");
+      if (!page) return;
+      var analysis = document.getElementById("analysis").value;
+      page.hidden = page.dataset.runAnalysis !== analysis || page.dataset.runProject !== activeProject();
+    }
+    // Discard the old view immediately, while Shiny resolves the new pipeline or project.
+    $(document).on("change", "#analysis, #project_id", function () {
+      syncRunPage();
+      if (this.id === "analysis" && this.value !== "FetchNGS" && this.value !== "Sarek WGS") {
+        $("#web_main_tabs a[data-value='Setup']").tab("show");
+      }
+    });
+    new MutationObserver(syncRunPage).observe(runCards, {childList: true});
+
     var contextToggle = document.getElementById("explorer_context_toggle");
     contextToggle.addEventListener("click", function () {
       var expanded = contextToggle.getAttribute("aria-expanded") === "true";

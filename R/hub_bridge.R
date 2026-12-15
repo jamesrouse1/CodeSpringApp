@@ -249,6 +249,12 @@ hub_new_project <- function(b, analysis) {
   ))
 }
 
+hub_project_conflict <- function(project) {
+  if (is.null(project_creation_conflict(project, discover_projects()))) return(NULL)
+  list(ok = FALSE, errors = paste0("A project or results folder named '", project$name,
+    "' already exists in ", project$analysis, ". Choose another project name."))
+}
+
 hub_check_reads <- function(project, design, paired) {
   # Every read file must resolve, using the app's own pairing logic on a scratch copy of the design.
   # Returns the read paths, or one string starting "ERROR: ".
@@ -315,10 +321,8 @@ hub_check_rnaseq <- function(spec) {
   if (length(quants) && !rna_optional_quantifiers_available(project)) {
     return(list(ok = FALSE, errors = "RSEM and Kallisto aren't available for this reference (maize). Choose no extra quantification."))
   }
-  if (dir_has_contents(project_result_dir(project))) {
-    return(list(ok = FALSE, errors = paste0("A results folder for '", name, "' already exists (", project_result_dir(project),
-      "). Choose another project name; the Hub never clears existing results.")))
-  }
+  conflict <- hub_project_conflict(project)
+  if (!is.null(conflict)) return(conflict)
 
   reads <- hub_check_reads(project, design, paired)
   if (is.character(reads) && length(reads) == 1 && startsWith(reads, "ERROR:")) return(list(ok = FALSE, errors = sub("^ERROR: ", "", reads)))
@@ -435,12 +439,21 @@ hub_start <- function(spec, starter = NULL) {
   if (!isTRUE(checked$ok)) return(checked)
   plan <- hub_plan(checked)
   p <- checked$project
-  log_dir <- file.path(project_result_dir(p), "log")
+  project_dir <- reserve_project_results(p)
+  cfg <- NULL
+  keep_project <- FALSE
+  on.exit({
+    if (!keep_project) {
+      if (!is.null(cfg)) unlink(cfg)
+      unlink(project_dir, recursive = TRUE)
+    }
+  }, add = TRUE)
+  log_dir <- file.path(project_dir, "log")
   dir.create(file.path(p$data_dir, "manifest"), recursive = TRUE, showWarnings = FALSE)
   dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
   p$design_matrix_path <- file.path(p$data_dir, "manifest", "design_matrix.txt")
   utils::write.table(checked$design, p$design_matrix_path, sep = "\t", quote = FALSE, row.names = FALSE)
-  cfg <- write_project_config(p)
+  cfg <- write_project_config(p, create_only = TRUE)
   # Store the checked choices, so the controller never re-reads anything the caller could have changed.
   spec$pipeline <- checked$pipeline
   spec$trim <- checked$trim
@@ -464,12 +477,8 @@ hub_start <- function(spec, starter = NULL) {
   ), hub_status_path(p))
 
   launched <- hub_launch_controller(p, starter)
-  if (!isTRUE(launched$ok)) {
-    # Nothing was started: remove only what this call just created (the folder was empty before).
-    unlink(project_result_dir(p), recursive = TRUE)
-    unlink(cfg)
-    return(launched)
-  }
+  if (!isTRUE(launched$ok)) return(launched)
+  keep_project <- TRUE
   list(ok = TRUE, project_id = p$id, results_dir = project_result_dir(p), controller_pid = launched$pid,
        controller_host = launched$host, status_file = hub_status_path(p), project_config = cfg, plan = plan)
 }

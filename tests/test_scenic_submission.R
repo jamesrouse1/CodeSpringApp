@@ -2,7 +2,7 @@ library(shiny)
 # Use the production submitter, manifest writer, history writer and receipt parser.
 # Only the scheduler and on-disk project/reference data are fixtures.
 helpers <- c("%||%", "append_run_manifest", "save_job", "submit_sbatch", "submit_screen_message",
-  "parse_sbatch_job_id", "clean_name", "job_name_for", "analysis_key", "analysis_notebook_dir",
+  "parse_sbatch_job_id", "clean_name", "job_name_for", "project_job_name_prefix", "analysis_key", "analysis_notebook_dir",
   "rna_workdir", "genome_species", "genome_reference_catalog", "genome_reference_key",
   "is_atac_project", "is_cutrun_project", "is_chip_project", "is_scrna_project", "gencode_label",
   "genome_resources", "fetchngs_job_is_terminal", "read_log_excerpt")

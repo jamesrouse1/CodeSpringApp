@@ -85,7 +85,16 @@ plan <- app$hub_plan(ok)
 assert(identical(vapply(plan$steps, `[[`, "", "step"), c("Cutadapt", "FastQC", "STAR", "featureCounts", "DESeq2")), "plan has the BSR RNA-seq steps in order")
 star <- plan$steps[[3]]
 assert(identical(star$resources_per_job[["mem-per-cpu"]], "50G") && identical(star$resources_per_job[["cpus-per-task"]], "4"), "resources are read from CodeSpringLab's #SBATCH headers")
-assert(startsWith(plan$results_dir, Sys.getenv("CSL_RESULTS_ROOT")), "results go to the user's results root")
+assert(identical(plan$results_dir, file.path(Sys.getenv("CSL_RESULTS_ROOT"), "by-pipeline", "rna", "hubtest_rna")),
+       "results use the RNA project namespace")
+legacy <- ok$project
+legacy$results_root <- Sys.getenv("CSL_RESULTS_ROOT")
+legacy$data_dir <- file.path(legacy$results_root, legacy$name, "data")
+legacy$design_matrix_path <- file.path(legacy$data_dir, "manifest", "design_matrix.txt")
+legacy_cfg <- app$write_project_config(legacy)
+assert(!isTRUE(app$hub_check_rnaseq(base_spec())$ok), "an existing flat-layout RNA config also protects its project name")
+unlink(legacy_cfg)
+unlink(app$project_result_dir(legacy), recursive = TRUE)
 pass("check accepts the example and plans CodeSpringLab's steps and resources")
 
 refused <- function(spec, pattern, label) {
@@ -140,7 +149,7 @@ assert(identical(st$state, "stopped"), "a controller that isn't running is repor
 resumed <- app$hub_resume(res$project_id, starter = starter)
 assert(isTRUE(resumed$ok) && length(started_commands) == 2, "a stopped run can be resumed")
 failing <- app$hub_start(base_spec(project_name = "hubtest_fail"), starter = function(command) "no pid")
-assert(!isTRUE(failing$ok) && !dir.exists(file.path(Sys.getenv("CSL_RESULTS_ROOT"), "hubtest_fail")), "a failed start leaves nothing behind")
+assert(!isTRUE(failing$ok) && !dir.exists(file.path(Sys.getenv("CSL_RESULTS_ROOT"), "by-pipeline", "rna", "hubtest_fail")), "a failed start leaves nothing behind")
 pass("start, status and resume")
 
 # ---- one step at a time: the controller pauses after each step (fake submitters, no Slurm) -------

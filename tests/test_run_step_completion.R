@@ -26,14 +26,14 @@ stopifnot(check(c("COMPLETED", "PENDING"), "Complete") == "pending",
 # Mock both scheduler commands while exercising the production history cache.
 e <- new.env(parent = globalenv())
 helpers <- c("%||%", "extract_job_id", "extract_output_field", "job_history", "job_history_file_signature",
-             "job_history_cache_key", "active_slurm_states", "recent_submission")
+             "job_history_cache_key", "project_job_rows", "active_slurm_states", "recent_submission")
 for (x in parse("app.R")) {
   if (is.call(x) && identical(x[[1]], as.name("<-")) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% helpers) eval(x, e)
 }
 e$JOBS_PATH <- tempfile(); e$JOB_HISTORY_CACHE <- new.env(); e$MAX_SLURM_JOB_IDS_PER_REFRESH <- 50L
 e$SLURM_QUERY_TIMEOUT_SECONDS <- 1L; e$CURRENT_USER <- "test"
 project <- list(name = "demo", id = "rna/demo", data_dir = "/demo/data", analysis = "RNA-seq")
-records <- data.frame(project = "demo", step = "Cutadapt", output = paste("job_id:", ids))
+records <- data.frame(project = "demo", analysis = "RNA-seq", step = "Cutadapt", output = paste("job_id:", ids))
 write.table(records, e$JOBS_PATH, sep = "\t", row.names = FALSE)
 e$queue_available <- TRUE; e$queue <- "502|RUNNING|00:30|test"; e$acct <- "501|COMPLETED|01:20|start|end|test"
 e$Sys.which <- function(cmd) if (cmd == "squeue" && !e$queue_available) "" else cmd
@@ -56,7 +56,7 @@ stopifnot(identical(final$slurm_state, rep("COMPLETED", 2)),
   identical(final$elapsed, c("01:20", "01:21")),
   identical(final$elapsed_captured, c(captured, as.numeric(e$clock))))
 # An empty queue response while another job is pending also retains old results.
-records <- rbind(records, data.frame(project = "demo", step = "Cutadapt", output = "job_id: 503"))
+records <- rbind(records, data.frame(project = "demo", analysis = "RNA-seq", step = "Cutadapt", output = "job_id: 503"))
 write.table(records, e$JOBS_PATH, sep = "\t", row.names = FALSE)
 e$queue_available <- TRUE; e$queue <- character(); e$acct <- "503|FAILED|00:01|start|end|test"
 stopifnot(identical(states(), c("COMPLETED", "COMPLETED", "FAILED")))

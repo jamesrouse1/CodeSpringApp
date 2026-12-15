@@ -94,10 +94,8 @@ hub_check_peaks <- function(spec, kind) {
   if (length(errors)) return(list(ok = FALSE, errors = errors))
 
   project <- hub_new_project(b, k$analysis)
-  if (dir_has_contents(project_result_dir(project))) {
-    return(list(ok = FALSE, errors = paste0("A results folder for '", b$name, "' already exists (", project_result_dir(project),
-      "). Choose another project name; the Hub never clears existing results.")))
-  }
+  conflict <- hub_project_conflict(project)
+  if (!is.null(conflict)) return(conflict)
   reads <- hub_check_reads(project, design, b$paired)
   if (is.character(reads) && length(reads) == 1 && startsWith(reads, "ERROR:")) return(list(ok = FALSE, errors = sub("^ERROR: ", "", reads)))
   list(ok = TRUE, pipeline = kind, project = project, design = design, paired = b$paired, species = b$species,

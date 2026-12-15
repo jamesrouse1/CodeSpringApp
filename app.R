@@ -1526,9 +1526,9 @@ replace_fetchngs_run_accession_input <- function(input_path, value, run_dir) {
 }
 
 LOGO_PATH <- file.path(SCRIPTS_DIR, "Logo.png")
-FLOWCHART_PATH <- file.path(SCRIPTS_DIR, "flowchart.png")
+FLOWCHART_FILES <- c(rna = "flowchart.png", atac = "flowchart_atac.png", chip = "flowchart_chip.png")
 if (file.exists(LOGO_PATH)) addResourcePath("codespring_logo", dirname(LOGO_PATH))
-if (file.exists(FLOWCHART_PATH)) addResourcePath("codespring_flowchart", dirname(FLOWCHART_PATH))
+if (any(file.exists(file.path(SCRIPTS_DIR, FLOWCHART_FILES)))) addResourcePath("codespring_flowchart", SCRIPTS_DIR)
 
 is_codespring_process_command <- function(command) {
   command <- trimws(as.character(command %||% ""))
@@ -1864,18 +1864,17 @@ migrate_user_legacy_projects <- function() {
 
   jobs <- tryCatch(utils::read.delim(JOBS_PATH, check.names = FALSE, stringsAsFactors = FALSE, fill = TRUE), error = function(e) data.frame())
   if (!NROW(jobs)) return(invisible(character(0)))
-  known_data_dirs <- if ("data_dir" %in% names(jobs)) {
-    values <- as.character(jobs$data_dir)
-    values <- values[!is.na(values) & nzchar(values)]
-    unique(normalizePath(values, winslash = "/", mustWork = FALSE))
-  } else character(0)
+  if (!"data_dir" %in% names(jobs)) return(invisible(character(0)))
+  has_path <- !is.na(jobs$data_dir) & nzchar(jobs$data_dir)
+  jobs <- jobs[has_path, , drop = FALSE]
+  jobs$data_dir <- normalizePath(jobs$data_dir, winslash = "/", mustWork = FALSE)
 
   migrated <- character(0)
   for (path in legacy_files) {
     project <- legacy_project_from_config(path)
     if (is.null(project)) next
     project_data_dir <- normalizePath(project$data_dir %||% "", winslash = "/", mustWork = FALSE)
-    belongs_to_user <- nzchar(project_data_dir) && project_data_dir %in% known_data_dirs
+    belongs_to_user <- nzchar(project_data_dir) && any(project_job_rows(project, jobs))
     if (!belongs_to_user) next
 
     destination_dir <- file.path(PROJECT_CONFIG_ROOT, project$analysis_key)
@@ -2000,7 +1999,7 @@ discover_projects <- function() {
 }
 
 new_project_from_inputs <- function(input) {
-  key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+  key <- analysis_key(input$analysis %||% input$new_project_analysis %||% "RNA-seq")
   project_name <- clean_name(input$new_project_name %||% paste0("new_", key, "_project"), paste0("new_", key, "_project"))
   label <- input$new_project_name %||% project_name
   existing_results <- identical(input$new_project_mode %||% "new", "existing_results")
@@ -2013,7 +2012,10 @@ new_project_from_inputs <- function(input) {
   } else {
     requested_results_root <- trimws(as.character(input$new_results_root %||% ""))
     if (!nzchar(requested_results_root)) requested_results_root <- DEFAULT_RESULTS_ROOT
-    results_root <- normalizePath(path.expand(requested_results_root), winslash = "/", mustWork = FALSE)
+    base <- normalizePath(path.expand(requested_results_root), winslash = "/", mustWork = FALSE)
+    # A hyphen is never part of an app-generated project name, so this
+    # directory cannot overlap a legacy flat project named e.g. "cutrun".
+    results_root <- file.path(base, "by-pipeline", key)
     data_dir <- file.path(results_root, project_name, "data")
     if (identical(key, "scrna")) {
       design_path <- file.path(data_dir, "manifest", "scrna_samples.tsv")
@@ -2159,6 +2161,10 @@ delete_projects <- function(projects_to_delete, delete_data = FALSE, on_progress
         messages <- c(messages, paste("Project files are outside managed results storage for", project$label))
         next
       }
+      if (other_project_uses_results(project, discover_projects())) {
+        messages <- c(messages, paste("Another saved project uses this results folder:", project_result_dir(project)))
+        next
+      }
     }
     if (!isTRUE(project$external_results)) {
       cancelled <- cancel_active_project_jobs(project)
@@ -2192,6 +2198,31 @@ project_result_dir_is_safe <- function(project, path = project_result_dir(projec
     basename(path) == (project$name %||% project$label)
 }
 
+other_project_uses_results <- function(project, saved_projects) {
+  path <- normalizePath(project_result_dir(project), winslash = "/", mustWork = FALSE)
+  any(vapply(saved_projects, function(other) {
+    if (identical(other$id, project$id)) return(FALSE)
+    other_path <- if (isTRUE(other$external_results)) other$data_dir else project_result_dir(other)
+    other_path <- normalizePath(other_path, winslash = "/", mustWork = FALSE)
+    identical(other_path, path) || startsWith(other_path, paste0(path, "/")) || startsWith(path, paste0(other_path, "/"))
+  }, logical(1)))
+}
+
+reserve_project_results <- function(project) {
+  path <- project_result_dir(project)
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  if (!dir.create(path, showWarnings = FALSE)) {
+    if (file.exists(path)) stop("Project results already exist for ", project$name, " in ", project$analysis, ".")
+    stop("Could not create project results folder: ", path)
+  }
+  invisible(path)
+}
+
+discard_empty_project_folder <- function(path) {
+  # remove(2) only removes a directory if it is still empty at the time of removal.
+  if (dir.exists(path)) suppressWarnings(file.remove(path))
+}
+
 dir_has_contents <- function(path) {
   if (!dir.exists(path)) return(FALSE)
   entries <- list.files(path, all.files = TRUE, no.. = TRUE)
@@ -2203,10 +2234,8 @@ prune_project_job_history <- function(project) {
   if (!file.exists(JOBS_PATH)) return(invisible(0))
   jobs <- tryCatch(utils::read.delim(JOBS_PATH, check.names = FALSE, stringsAsFactors = FALSE, fill = TRUE), error = function(e) data.frame())
   if (!NROW(jobs)) return(invisible(0))
-  remove <- rep(FALSE, NROW(jobs))
-  if ("project_id" %in% names(jobs) && nzchar(project$id %||% "")) remove <- remove | jobs$project_id == project$id
-  if ("data_dir" %in% names(jobs) && nzchar(project$data_dir %||% "")) remove <- remove | jobs$data_dir == project$data_dir
-  if (!any(remove) && "project" %in% names(jobs) && nzchar(project$name %||% "")) remove <- jobs$project == project$name
+  remove <- project_job_rows(project, jobs)
+  if (!any(remove)) return(invisible(0L))
   removed <- sum(remove)
   jobs <- jobs[!remove, , drop = FALSE]
   utils::write.table(jobs, JOBS_PATH, sep = "\t", row.names = FALSE, quote = TRUE, append = FALSE, col.names = TRUE)
@@ -2235,21 +2264,31 @@ project_creation_conflict <- function(project, saved_projects = list()) {
   result_dir <- project_result_dir(project)
   config_exists <- file.exists(cfg)
   results_exist <- !isTRUE(project$external_results) && file.exists(result_dir)
-  if (!config_exists && !results_exist) return(NULL)
+  shared <- !isTRUE(project$external_results) && other_project_uses_results(project, saved_projects)
+  if (!config_exists && !results_exist && !shared) return(NULL)
   saved <- Filter(function(x) identical(normalizePath(x$source_config %||% "", mustWork = FALSE),
     normalizePath(cfg, mustWork = FALSE)), saved_projects)
-  same_location <- !config_exists || (length(saved) == 1L && !isTRUE(saved[[1]]$external_results) &&
-    identical(project_result_dir(saved[[1]]), result_dir))
-  list(path = result_dir, config = cfg,
-    can_replace = !isTRUE(project$external_results) && same_location &&
-      project_result_dir_is_safe(project) && (!file.exists(result_dir) || dir.exists(result_dir)))
+  existing <- if (length(saved) == 1L) saved[[1]] else project
+  path <- project_result_dir(existing)
+  # A duplicate in the same base may predate pipeline-specific storage.
+  # Replace only the folder named in the dialog, never two sets of results.
+  legacy_location <- !results_exist && identical(project$results_root,
+    file.path(existing$results_root, "by-pipeline", project$analysis_key))
+  replaceable_config <- !config_exists || (length(saved) == 1L &&
+    (identical(path, result_dir) || legacy_location))
+  list(path = path, config = cfg, config_exists = config_exists, existing = existing,
+    can_replace = !isTRUE(project$external_results) && !isTRUE(existing$external_results) &&
+      replaceable_config && !shared && !other_project_uses_results(existing, saved_projects) &&
+      project_result_dir_is_safe(existing) && (!file.exists(path) || dir.exists(path)))
 }
 
-write_project_config <- function(project) {
+write_project_config <- function(project, create_only = FALSE) {
   cfg_dir <- project_config_dir(project$analysis_key)
   dir.create(cfg_dir, recursive = TRUE, showWarnings = FALSE)
-  dir.create(project$data_dir, recursive = TRUE, showWarnings = FALSE)
-  dir.create(dirname(project$design_matrix_path), recursive = TRUE, showWarnings = FALSE)
+  if (!isTRUE(project$external_results)) {
+    dir.create(project$data_dir, recursive = TRUE, showWarnings = FALSE)
+    dir.create(dirname(project$design_matrix_path), recursive = TRUE, showWarnings = FALSE)
+  }
   cfg_path <- file.path(cfg_dir, paste0(clean_name(project$name, "project"), ".py"))
   lines <- c(
     sprintf("analysis_type = %s", deparse(project$analysis_key)),
@@ -2310,7 +2349,14 @@ write_project_config <- function(project) {
       "remove_mitochondrial_reads = 'y'"
     )
   }
-  writeLines(lines, cfg_path)
+  tmp <- tempfile(".project-config-", tmpdir = cfg_dir)
+  on.exit(unlink(tmp), add = TRUE)
+  writeLines(lines, tmp)
+  published <- if (create_only) suppressWarnings(file.link(tmp, cfg_path)) else file.rename(tmp, cfg_path)
+  if (!published) {
+    if (create_only && file.exists(cfg_path)) stop("A project named ", project$name, " already exists in ", project$analysis, ".")
+    stop("Could not save project configuration: ", cfg_path)
+  }
   cfg_path
 }
 
@@ -4533,6 +4579,26 @@ job_history_cache_key <- function(project) {
   paste(project$id %||% project$name %||% "project", project$data_dir %||% "", sep = "\r")
 }
 
+project_job_rows <- function(project, jobs) {
+  field <- function(name) {
+    values <- if (name %in% names(jobs)) as.character(jobs[[name]]) else rep("", nrow(jobs))
+    values[is.na(values)] <- ""
+    values
+  }
+  id <- field("project_id")
+  path <- field("data_dir")
+  pipeline <- field("analysis")
+  name <- field("project")
+  # Jobs without a data folder predate pipeline-specific storage.
+  scoped <- identical(basename(dirname(project$results_root %||% "")), "by-pipeline")
+  (nzchar(path) | !scoped) &
+    (nzchar(id) | (nzchar(pipeline) & (nzchar(name) | nzchar(path))) | (scoped & nzchar(path))) &
+    (!nzchar(id) | id == (project$id %||% "")) &
+    (!nzchar(path) | path == (project$data_dir %||% "")) &
+    (!nzchar(pipeline) | pipeline == (project$analysis %||% "")) &
+    (!nzchar(name) | name == (project$name %||% ""))
+}
+
 job_history_file_signature <- function() {
   if (!file.exists(JOBS_PATH)) return("missing")
   info <- file.info(JOBS_PATH)
@@ -4557,17 +4623,7 @@ job_history <- function(project, force_refresh = FALSE) {
   if (!file.exists(JOBS_PATH)) return(data.frame())
   jobs <- tryCatch(utils::read.delim(JOBS_PATH, check.names = FALSE, stringsAsFactors = FALSE, fill = TRUE), error = function(e) data.frame())
   if (!NROW(jobs) || !"project" %in% names(jobs) || !"step" %in% names(jobs) || !"output" %in% names(jobs)) return(data.frame())
-  if ("project_id" %in% names(jobs) && any(nzchar(jobs$project_id %||% ""))) {
-    jobs <- jobs[jobs$project_id == (project$id %||% ""), , drop = FALSE]
-  } else {
-    jobs <- jobs[jobs$project == project$name, , drop = FALSE]
-  }
-  if ("data_dir" %in% names(jobs) && any(nzchar(jobs$data_dir %||% ""))) {
-    jobs <- jobs[!nzchar(jobs$data_dir %||% "") | jobs$data_dir == (project$data_dir %||% ""), , drop = FALSE]
-  }
-  if ("analysis" %in% names(jobs) && nzchar(project$analysis %||% "")) {
-    jobs <- jobs[jobs$analysis == project$analysis, , drop = FALSE]
-  }
+  jobs <- jobs[project_job_rows(project, jobs), , drop = FALSE]
   if (!NROW(jobs)) return(data.frame())
   jobs$step[jobs$step == "Count matrix"] <- "featureCounts"
   jobs$step[jobs$step == "RSEM optional"] <- "RSEM (optional)"
@@ -4964,14 +5020,7 @@ deleted_step_records <- function(project) {
   if (!file.exists(JOBS_PATH)) return(data.frame())
   jobs <- tryCatch(utils::read.delim(JOBS_PATH, check.names = FALSE, stringsAsFactors = FALSE, fill = TRUE), error = function(e) data.frame())
   if (!NROW(jobs) || !"project" %in% names(jobs) || !"step" %in% names(jobs) || !"output" %in% names(jobs)) return(data.frame())
-  if ("project_id" %in% names(jobs) && any(nzchar(jobs$project_id %||% ""))) {
-    jobs <- jobs[jobs$project_id == (project$id %||% ""), , drop = FALSE]
-  } else {
-    jobs <- jobs[jobs$project == project$name, , drop = FALSE]
-  }
-  if ("data_dir" %in% names(jobs) && any(nzchar(jobs$data_dir %||% ""))) {
-    jobs <- jobs[!nzchar(jobs$data_dir %||% "") | jobs$data_dir == (project$data_dir %||% ""), , drop = FALSE]
-  }
+  jobs <- jobs[project_job_rows(project, jobs), , drop = FALSE]
   hit <- grepl("data_deleted_by_codespringweb:[[:space:]]*true", as.character(jobs$output), ignore.case = TRUE)
   jobs <- jobs[hit, , drop = FALSE]
   if (!NROW(jobs)) return(data.frame())
@@ -11255,15 +11304,17 @@ extract_output_field <- function(x, key) {
 }
 
 job_name_for <- function(project, step, sample = "") {
-  raw <- paste("csl", project$name, step, sample, sep = "_")
-  raw <- gsub("[^A-Za-z0-9_]+", "_", raw)
-  substr(gsub("_+", "_", raw), 1, 80)
+  suffix <- clean_name(paste(step, sample, sep = "_"), "job")
+  substr(paste0(project_job_name_prefix(project), suffix), 1, 80)
 }
 
 project_job_name_prefix <- function(project) {
-  raw <- paste("csl", project$name, sep = "_")
-  raw <- gsub("[^A-Za-z0-9_]+", "_", raw)
-  paste0(gsub("_+", "_", raw), "_")
+  key <- analysis_key(project$analysis_key %||% project$analysis)
+  name <- clean_name(project$name, "project")
+  # The digest and hyphen delimiters distinguish runs even when a long
+  # project name is truncated, or one name is a prefix of another.
+  identity <- digest::digest(list(key, name, project$data_dir), algo = "xxhash64")
+  paste0("csl-", key, "-", substr(name, 1L, 24L), "-", identity, "-")
 }
 
 rna_workdir <- function(project) {
@@ -16400,7 +16451,13 @@ scrna_embedding_candidate_paths <- function(project, view = "integrated") {
   data_dir <- normalizePath(project$data_dir %||% "", winslash = "/", mustWork = FALSE)
   configured_root <- scrna_output_dir(project)
   canonical_root <- file.path(project$results_root %||% DEFAULT_RESULTS_ROOT, project$name %||% project$label, "data", "scrna")
-  default_root <- file.path(DEFAULT_RESULTS_ROOT, project$name %||% project$label, "data", "scrna")
+  # Older configurations sometimes pointed at a stale location. Keep their
+  # fallback without letting a new project display an older namesake's UMAP.
+  results_root <- project$results_root %||% ""
+  scoped_layout <- identical(basename(dirname(results_root)), "by-pipeline") && identical(basename(results_root), "scrna")
+  default_root <- if (!scoped_layout) {
+    file.path(DEFAULT_RESULTS_ROOT, project$name %||% project$label, "data", "scrna")
+  }
   output_roots <- unique(c(
     configured_root,
     canonical_root,
@@ -17977,13 +18034,16 @@ ui <- fluidPage(
   ),
   tags$header(class = "workspace-masthead",
     div(class = "masthead-inner",
-      tags$img(class = "brand-mark", width = 1386, height = 242,
-        src = "cshllogo_standard_RGB_KO.png", alt = "Cold Spring Harbor Laboratory"),
+      tags$a(class = "masthead-institution", href = "https://www.cshl.edu/",
+        target = "_blank", rel = "noopener noreferrer", `aria-label` = "Cold Spring Harbor Laboratory (opens in a new tab)",
+        tags$img(class = "brand-mark", width = 1386, height = 242,
+          src = "cshllogo_standard_RGB_KO.png", alt = "Cold Spring Harbor Laboratory")),
       div(class = "masthead-title",
         div(class = "brand-resource", "Bioinformatics Shared Resource"),
         h1("CodeSpring", span("App")),
         tags$p(class = "masthead-credit", "Developed by James Rouse, Rad Utama, Alex Dobin, and Aarushi Gajri")),
-      if (file.exists(LOGO_PATH)) div(class = "masthead-partner",
+      if (file.exists(LOGO_PATH)) tags$a(class = "masthead-partner", href = "https://www.cshl.edu/research/cancer/bioinformatics/",
+        target = "_blank", rel = "noopener noreferrer", `aria-label` = "Bioinformatics Shared Resource (opens in a new tab)",
         tags$img(class = "bsr-logo", width = 1024, height = 1024,
           src = file.path("codespring_logo", basename(LOGO_PATH)), alt = "Cold Spring Harbor Laboratory Bioinformatics Shared Resource"))
     )
@@ -18006,7 +18066,8 @@ ui <- fluidPage(
             div(class = "project-choice-actions",
               actionButton("choose_existing_project", "Select existing project", class = "btn-default"),
               actionButton("start_new_project", "Create new project", class = "btn-primary")),
-            uiOutput("project_ui"))),
+            div(style = "display:none", selectInput("project_id", "Project", choices = c("", "Start a new project" = "__new__"), selected = "", selectize = FALSE)),
+            uiOutput("project_selected_summary"))),
         conditionalPanel(
           "input.analysis != 'FetchNGS' && input.analysis != 'Sarek WGS'",
           tags$p(class = "muted small-note", "Saved projects are private to the Unix account running this app."),
@@ -18170,7 +18231,7 @@ ui <- fluidPage(
         tabPanel("Sarek Manifest", icon = icon("list-check"), pipeline_welcome_ui("Sarek WGS"), br(), sarek_manifest_ui("sarek_manifest")),
         tabPanel("Samples & Design", icon = icon("table-cells"), br(),
                  conditionalPanel(
-                   "input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new'",
+                   "input.project_id == '__new__' && input.analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new'",
                    h3("Sample metadata"),
                    uiOutput("new_scrna_detected_summary"),
                    div(class = "scrna-metadata-tools",
@@ -18184,7 +18245,7 @@ ui <- fluidPage(
                    actionButton("return_to_scrna_input", "Back to input data", class = "btn-default")
                  ),
                  conditionalPanel(
-                   "!(input.project_id == '__new__' && input.new_project_analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new')",
+                   "!(input.project_id == '__new__' && input.analysis == 'scRNA-seq' && input.new_project_mode == 'new' && input.new_scrna_start_mode == 'new')",
                    uiOutput("design_editor_heading"),
                    uiOutput("design_matrix_help_ui"),
                    div(class = "design-builder-toolbar",
@@ -18394,7 +18455,6 @@ server <- function(input, output, session) {
     target = "", mode = "dir", path = CURRENT_HOME, selected_file = "", message = "",
     input_type = "text", append = FALSE, prior_value = ""
   )
-  project_selection <- reactiveValues(rna = "", scrna = "", cutrun = "", atac = "", chip = "")
   new_fastq_folders <- reactiveVal(character(0))
   scrna_example_mode <- reactiveVal(FALSE)
   example_dataset_feedback <- reactiveVal(NULL)
@@ -18408,7 +18468,8 @@ server <- function(input, output, session) {
   observeEvent(input$analysis, {
     write_last_analysis(input$analysis)
     if (!is_standalone_analysis(input$analysis %||% "RNA-seq")) {
-      updateSelectInput(session, "project_id", selected = "")
+      choices <- project_select_choices(projects(), input$analysis)
+      updateSelectInput(session, "project_id", choices = c("", choices), selected = "")
       updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
     }
   }, ignoreInit = FALSE)
@@ -19730,7 +19791,7 @@ server <- function(input, output, session) {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(list())
     p <- projects()
     analysis <- input$analysis
-    if (!length(analysis) || is.null(analysis) || !nzchar(analysis)) return(p)
+    if (!length(analysis) || !nzchar(analysis)) return(list())
     p[vapply(p, function(x) identical(x$analysis, analysis), logical(1))]
   })
 
@@ -19744,17 +19805,6 @@ server <- function(input, output, session) {
   })
   outputOptions(output, "explorer_context_name", suspendWhenHidden = FALSE)
 
-  output$project_ui <- renderUI({
-    if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
-    p <- filtered_projects()
-    choices <- project_select_choices(p, input$analysis %||% "RNA-seq")
-    choices <- c("", choices)
-    selected <- isolate(input$project_id) %||% ""
-    if (!selected %in% unname(choices)) selected <- ""
-    tagList(
-      div(style = "display:none", selectInput("project_id", "Project", choices = choices, selected = selected, selectize = FALSE)),
-      uiOutput("project_selected_summary"))
-  })
   output$project_selected_summary <- renderUI({
     selected <- input$project_id %||% ""
     project <- filtered_projects()[[selected]]
@@ -19764,8 +19814,6 @@ server <- function(input, output, session) {
       tags$small(if (is_new) "Project setup" else "Selected project"),
       tags$strong(if (is_new) "New project" else project$label))
   })
-  # Deep links still need a selected project while its controls are collapsed.
-  outputOptions(output, "project_ui", suspendWhenHidden = FALSE)
 
   observeEvent(input$start_new_project, {
     updateSelectInput(session, "project_id", selected = "__new__")
@@ -19773,15 +19821,16 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$choose_existing_project, {
-    choices <- project_select_choices(filtered_projects(), input$analysis %||% "RNA-seq")
+    pipeline <- req(input$analysis)
+    choices <- project_select_choices(filtered_projects(), pipeline)
     choices <- choices[unname(choices) != "__new__"]
     if (!length(choices)) {
-      showModal(modalDialog(title = "No saved projects yet",
+      showModal(modalDialog(title = paste("No saved", pipeline, "projects yet"),
         tags$p("Create a new project to get started with this pipeline."),
         footer = modalButton("Close")))
       return()
     }
-    showModal(modalDialog(title = "Your projects", size = "l",
+    showModal(modalDialog(title = paste(pipeline, "projects"), size = "l",
       div(class = "project-gallery-shell", project_gallery_ui(filtered_projects())),
       footer = modalButton("Close"), easyClose = TRUE))
   }, ignoreInit = TRUE)
@@ -19799,14 +19848,15 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$pipeline_welcome <- renderUI({
-    if (is_standalone_analysis(input$analysis %||% "RNA-seq") || nzchar(input$project_id %||% "")) return(NULL)
+    if (is_standalone_analysis(input$analysis %||% "RNA-seq") || identical(input$project_id, "__new__") ||
+        (input$project_id %||% "") %in% names(filtered_projects())) return(NULL)
     pipeline_welcome_ui(input$analysis %||% "RNA-seq")
   })
 
   output$new_project_ui <- renderUI({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(NULL)
     if (!identical(input$project_id, "__new__")) return(NULL)
-    new_analysis_key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    new_analysis_key <- analysis_key(input$analysis %||% "RNA-seq")
     example <- example_dataset_paths(new_analysis_key)
     scrna_example_selected <- identical(new_analysis_key, "scrna") && isTRUE(scrna_example_mode())
     # A normal new project must never inherit shared example inputs. The
@@ -19878,7 +19928,6 @@ server <- function(input, output, session) {
       ) else tagList(
         div(class = "setup-fields",
           textInput("new_project_name", "Project name", value = isolate(input$new_project_name %||% ""), placeholder = "e.g. my_project"),
-          analysis_type_input("new_project_analysis", project_analysis_choices(), selected = analysis_label(new_analysis_key)),
           uiOutput("new_species_ui"), uiOutput("new_genome_version_ui")),
 
         if (identical(new_analysis_key, "cutrun")) tagList(
@@ -19925,7 +19974,7 @@ server <- function(input, output, session) {
         )
       ),
       if (!scrna_example_selected) conditionalPanel(
-        "input.new_project_mode == 'new' && input.new_project_analysis == 'scRNA-seq'",
+        "input.new_project_mode == 'new' && input.analysis == 'scRNA-seq'",
         class = "scrna-setup",
         div(class = "rna-start scrna-start",
           radioButtons("new_scrna_start_mode", "Starting data",
@@ -19981,7 +20030,7 @@ server <- function(input, output, session) {
         tags$p(class = "muted small-note", "H5AD projects use Scanpy. RDS, 10x matrices, and Cell Ranger outputs use Seurat.")
       ),
       conditionalPanel(
-        "input.new_project_mode == 'new' && input.new_project_analysis != 'scRNA-seq'",
+        "input.new_project_mode == 'new' && input.analysis != 'scRNA-seq'",
       radioButtons(
         "new_fastq_location_mode", "Where are the raw FASTQs?",
         choices = c("One folder" = "one", "Multiple folders (treat as one input pool)" = "multiple"),
@@ -20050,7 +20099,7 @@ server <- function(input, output, session) {
          any(new_scrna_inputs()$input_type == "fastq_folder"))
   })
   output$new_species_ui <- renderUI({
-    key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    key <- analysis_key(input$analysis %||% "RNA-seq")
     if (identical(key, "scrna") && !new_scrna_needs_reference()) return(NULL)
     choices <- c("Mouse" = "mouse", "Human" = "human")
     if (identical(key, "rna")) choices <- c(choices, "Maize" = "maize")
@@ -20060,12 +20109,12 @@ server <- function(input, output, session) {
   })
 
   output$new_genome_version_ui <- renderUI({
-    key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    key <- analysis_key(input$analysis %||% "RNA-seq")
     if (identical(key, "scrna") && !new_scrna_needs_reference()) return(NULL)
     species <- tolower(input$new_species %||% "mouse")
     choices <- if (identical(key, "scrna")) {
       if (identical(species, "human")) c("Human GRCh38 — Cell Ranger 2024-A" = "refdata-gex-GRCh38-2024-A") else c("Mouse GRCm39 — Cell Ranger 2024-A" = "refdata-gex-GRCm39-2024-A")
-    } else genome_reference_choices(species, input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    } else genome_reference_choices(species, input$analysis %||% "RNA-seq")
     selected <- isolate(input$new_genome_version)
     if (is.null(selected) || !selected %in% unname(choices)) selected <- unname(choices)[[1]]
     label <- if (identical(species, "maize")) "Maize variety/reference" else "Genome/reference version"
@@ -20073,7 +20122,7 @@ server <- function(input, output, session) {
   })
 
   output$example_dataset_status <- renderUI({
-    key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    key <- analysis_key(input$analysis %||% "RNA-seq")
     example <- example_dataset_paths(key, input$example_cutrun_variant %||% "")
     feedback <- example_dataset_feedback()
     if (is.null(feedback) || !identical(feedback$name, example$name)) return(NULL)
@@ -20092,7 +20141,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$use_example_dataset, {
-    key <- analysis_key(input$new_project_analysis %||% input$analysis %||% "RNA-seq")
+    key <- analysis_key(input$analysis %||% "RNA-seq")
     example <- example_dataset_paths(key, input$example_cutrun_variant %||% "")
     if (is.null(example)) return()
     if (identical(key, "scrna")) {
@@ -20161,14 +20210,11 @@ server <- function(input, output, session) {
   current_project <- reactive({
     req(!is_standalone_analysis(input$analysis %||% "RNA-seq"))
     selected <- input$project_id
-    if (is.null(selected) || !length(selected) || !nzchar(selected) || identical(selected, "__new__")) {
-      return(new_project_from_inputs(new_project_input_values()))
-    }
-    p <- filtered_projects()
-    req(length(p) > 0)
-    idx <- match(selected, names(p))
-    if (!length(idx) || is.na(idx)) return(new_project_from_inputs(new_project_input_values()))
-    p[[idx]]
+    if (identical(selected, "__new__")) return(new_project_from_inputs(new_project_input_values()))
+    if (is.null(selected) || !nzchar(selected)) return(new_project_from_inputs(list(analysis = input$analysis)))
+    project <- filtered_projects()[[selected]]
+    req(!is.null(project))
+    project
   })
 
   import_workflow <- reactive({
@@ -20294,7 +20340,7 @@ server <- function(input, output, session) {
   existing_project_selected <- reactive({
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(FALSE)
     selected <- input$project_id
-    !is.null(selected) && length(selected) && nzchar(selected) && !identical(selected, "__new__")
+    length(selected) == 1L && selected %in% names(filtered_projects())
   })
 
   scrna_manual_project_key <- function(project = current_project()) {
@@ -20410,10 +20456,7 @@ server <- function(input, output, session) {
     if (is_standalone_analysis(input$analysis %||% "RNA-seq")) return(invisible(NULL))
     selected <- input$project_id %||% "__new__"
     if (!nzchar(selected) || identical(selected, "__new__")) updateTabsetPanel(session, "web_main_tabs", selected = "Setup")
-    if (nzchar(selected) && !identical(selected, "__new__")) {
-      project_selection[[analysis_key(input$analysis %||% "RNA-seq")]] <- selected
-      write_last_project_id(selected)
-    }
+    if (isTRUE(existing_project_selected())) write_last_project_id(selected)
     native_registered_id("")
     native_results_loaded_project("")
     # Status tables belong to the previously selected project until the fresh
@@ -20782,7 +20825,11 @@ server <- function(input, output, session) {
       setProgress(value = 1, detail = "Refreshing projects")
       notes
     })
-    projects(discover_projects())
+    refreshed <- discover_projects()
+    projects(refreshed)
+    selected <- input$project_id %||% ""
+    choices <- c("", project_select_choices(refreshed, input$analysis))
+    updateSelectInput(session, "project_id", choices = choices, selected = if (selected %in% choices) selected else "")
     project_delete_result(result)
   }, ignoreInit = TRUE)
 
@@ -20832,10 +20879,10 @@ server <- function(input, output, session) {
 
   pending_project_replacement <- reactiveVal(NULL)
   show_project_name_conflict <- function(p, conflict) {
-    pending_project_replacement(if (isTRUE(conflict$can_replace)) p else NULL)
+    pending_project_replacement(if (isTRUE(conflict$can_replace)) list(project = p, path = conflict$path) else NULL)
     showModal(modalDialog(
       title = "Project already exists",
-      tags$p(tags$strong(p$name), " is already in use. Choose a new name to keep the existing project."),
+      tags$p(tags$strong(p$name), paste0(" is already in use in ", p$analysis, ". Choose a new name to keep the existing project.")),
       textInput("replacement_project_name", "New project name", value = paste0(p$name, "_2")),
       if (isTRUE(conflict$can_replace)) tagList(
         tags$p("Or delete the existing results and create this project again. Active jobs will be cancelled. This cannot be undone."),
@@ -20859,12 +20906,13 @@ server <- function(input, output, session) {
     }
     p <- new_project_from_inputs(new_project_input_values())
     conflict <- project_creation_conflict(p, discover_projects())
-    if (!is.null(conflict) && !(isTRUE(conflict$can_replace) && identical(confirmed_project, p))) {
+    if (!is.null(conflict) && !(isTRUE(conflict$can_replace) &&
+      identical(confirmed_project, list(project = p, path = conflict$path)))) {
       show_project_name_conflict(p, conflict)
       return(invisible(NULL))
     }
     # A confirmation applies only to the exact project shown in the dialog.
-    if (!is.null(confirmed_project) && !identical(confirmed_project, p)) {
+    if (!is.null(confirmed_project) && (is.null(conflict) || !identical(confirmed_project$project, p))) {
       output$create_project_status <- renderText("Project settings changed. Select Create project again to review them.")
       return(invisible(NULL))
     }
@@ -20873,7 +20921,7 @@ server <- function(input, output, session) {
         p$data_dir <- validate_completed_results(p$data_dir, p$analysis_key)
         p$results_root <- dirname(p$data_dir)
         p$design_matrix_path <- file.path(p$data_dir, "manifest", "design_matrix.txt")
-        cfg <- write_project_config(p)
+        cfg <- write_project_config(p, create_only = TRUE)
         refreshed <- discover_projects()
         projects(refreshed)
         write_last_project_id(p$id)
@@ -20889,18 +20937,22 @@ server <- function(input, output, session) {
         count_result <- counts_import()
         if (is.null(count_result)) stop("Choose a count matrix before creating the project.")
         prepare_count_design(count_result)
+      } else if (!is_scrna_project(p)) {
+        fastq_dirs <- project_fastq_dirs(p)
+        if (!length(fastq_dirs)) stop("Choose at least one raw FASTQ folder before creating the project.")
+        missing_fastq_dirs <- fastq_dirs[!dir.exists(fastq_dirs)]
+        if (length(missing_fastq_dirs)) stop("These raw FASTQ folders do not exist: ", paste(missing_fastq_dirs, collapse = ", "))
       }
+      cleanup <- ""
       if (!is.null(conflict)) {
-        if (!identical(confirmed_project, p) || !isTRUE(conflict$can_replace)) stop("Confirm the existing project before replacing it.")
-        cleanup <- cancel_active_project_jobs(p)
+        cleanup <- cancel_active_project_jobs(conflict$existing)
         if (startsWith(cleanup, "ERROR")) stop(cleanup)
-        deleted <- delete_project_results(p)
+        deleted <- delete_project_results(conflict$existing)
         if (!isTRUE(deleted$ok)) stop(deleted$message)
-      } else {
-        cleanup <- cancel_active_project_jobs(p)
-        if (startsWith(cleanup, "ERROR")) stop(cleanup)
-        prune_project_job_history(p)
       }
+      reserve_project_results(p)
+      # An incomplete form with no files must remain retryable.
+      on.exit(discard_empty_project_folder(result_dir), add = TRUE)
       example_design_copied <- ""
       counts_message <- ""
       if (is_scrna_project(p)) {
@@ -20964,11 +21016,6 @@ server <- function(input, output, session) {
           "Standardized count matrix: ", count_result$genes, " genes × ",
           length(count_result$samples), " samples\nDesign matrix: ", p$design_matrix_path
         )
-      } else {
-        fastq_dirs <- project_fastq_dirs(p)
-        if (!length(fastq_dirs)) stop("Choose at least one raw FASTQ folder before creating the project.")
-        missing_fastq_dirs <- fastq_dirs[!dir.exists(fastq_dirs)]
-        if (length(missing_fastq_dirs)) stop("These raw FASTQ folders do not exist: ", paste(missing_fastq_dirs, collapse = ", "))
       }
       if (!is_scrna_project(p) && !isTRUE(p$counts_only) && is_example_design(p$design_matrix_path)) {
         source_design <- p$design_matrix_path
@@ -20980,7 +21027,7 @@ server <- function(input, output, session) {
         p$design_matrix_path <- normalizePath(destination_design, winslash = "/", mustWork = FALSE)
         example_design_copied <- paste("Copied example design matrix:", p$design_matrix_path)
       }
-      cfg <- write_project_config(p)
+      cfg <- write_project_config(p, create_only = !isTRUE(conflict$config_exists))
       refreshed <- discover_projects()
       projects(refreshed)
       new_fastq_folders(character(0))
@@ -22169,7 +22216,7 @@ server <- function(input, output, session) {
     design_state(df)
   }, ignoreInit = FALSE)
 
-  observeEvent(list(input$new_design_matrix_path, input$new_project_analysis), {
+  observeEvent(list(input$new_design_matrix_path, input$analysis), {
     if (!identical(input$project_id, "__new__")) return()
     p <- current_project()
     metadata <- default_metadata_cols(p)
@@ -22249,17 +22296,24 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   save_design_state <- function(p, is_new = FALSE) {
+    if (isTRUE(is_new)) {
+      if (!is.null(project_creation_conflict(p, discover_projects()))) {
+        stop("This project already exists. Select Create project to choose whether to rename or replace it.")
+      }
+      reserved <- reserve_project_results(p)
+      on.exit(discard_empty_project_folder(reserved), add = TRUE)
+    }
     if (is_scrna_project(p)) {
       if (isTRUE(p$external_results)) stop("This completed-results project is read-only. Its original input manifest was not modified.")
       edited_manifest <- apply_design_form_values(scrna_manifest_state(), reactiveValuesToList(input), "scrna_manifest_form")
       manifest <- validate_scrna_manifest(edited_manifest)
-      path <- p$scrna_input_manifest %||% p$design_matrix_path
+      path <- if (isTRUE(is_new)) p$design_matrix_path else p$scrna_input_manifest %||% p$design_matrix_path
       if (!nzchar(path)) path <- file.path(p$data_dir, "manifest", "design_matrix.txt")
       dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
       utils::write.table(manifest, path, sep = "\t", row.names = FALSE, quote = FALSE)
       p$scrna_input_manifest <- path
       p$design_matrix_path <- path
-      cfg <- write_project_config(p)
+      cfg <- write_project_config(p, create_only = is_new)
       refreshed <- discover_projects()
       projects(refreshed)
       write_last_project_id(p$id)
@@ -22277,7 +22331,7 @@ server <- function(input, output, session) {
     original_design_path <- p$design_matrix_path %||% ""
     design_path <- write_design_matrix(p, df, metadata)
     p$design_matrix_path <- design_path
-    cfg <- write_project_config(p)
+    cfg <- write_project_config(p, create_only = is_new)
     refreshed <- discover_projects()
     projects(refreshed)
     write_last_project_id(p$id)
@@ -22559,6 +22613,7 @@ server <- function(input, output, session) {
         )
       ))
     }
+    chart <- unname(FLOWCHART_FILES[p$analysis_key])
     ref <- if (is_cutrun_project(p)) cutrun_reference_resources(p) else if (is_atac_project(p)) atac_reference_resources(p) else if (is_chip_project(p)) chip_reference_resources(p) else genome_resources(p)
     div(class = "resource-strip",
         div(class = "resource-card",
@@ -22567,20 +22622,9 @@ server <- function(input, output, session) {
             tags$p(class = "status-path", if (is_cutrun_project(p) || is_atac_project(p) || is_chip_project(p)) ref$bowtie2_index else ref$gtf),
             if (is_cutrun_project(p) || is_atac_project(p) || is_chip_project(p)) tags$p(class = "status-path", ref$chrom_sizes) else NULL
         ),
-        if (!is_nfcore_cutrun_project(p)) {
-          div(
-            class = "resource-card flowchart-card",
-            if (file.exists(FLOWCHART_PATH)) {
-              tags$img(
-                src = file.path(
-                  "codespring_flowchart",
-                  basename(FLOWCHART_PATH)
-                )
-              )
-            } else {
-              tags$p("Pipeline flowchart")
-            }
-          )
+        if (!is.na(chart) && file.exists(file.path(SCRIPTS_DIR, chart))) {
+          div(class = "resource-card flowchart-card", tags$img(
+            src = file.path("codespring_flowchart", chart), alt = paste(p$analysis, "workflow")))
         } else NULL
     )
   })
@@ -22610,10 +22654,13 @@ server <- function(input, output, session) {
   output$run_step_cards <- renderUI({
     layout <- import_layout()
     run_cards_refresh()
-    isolate({
     if (!isTRUE(existing_project_selected())) return(project_required_ui("Choose a project in Setup to configure and run its pipeline."))
     p <- current_project()
-    status <- isolate(project_status_state())
+    run_page <- function(class, ...) {
+      div(class = class, `data-run-project` = p$id, `data-run-analysis` = p$analysis, ...)
+    }
+    isolate({
+    status <- project_status_state()
     if (!NROW(status)) status <- project_status(p)
     status <- status[order(step_order(status$step)), , drop = FALSE]
     r1_choices <- adapter_choices_r1()
@@ -22623,13 +22670,13 @@ server <- function(input, output, session) {
       has_fastq_inputs <- tryCatch(NROW(scrna_fastq_manifest(p)) > 0L, error = function(e) FALSE)
       processed_source <- scrna_source_is_processed_object(p)
       available <- function(step) is.null(layout) || step %in% layout$steps
-      if (identical(layout$ready, FALSE)) return(div(class = "run-grid scrna-run-grid",
+      if (identical(layout$ready, FALSE)) return(run_page(class = "run-grid scrna-run-grid",
         tool_panel("Input inspection", status, "Inspect the object to discover its counts, metadata, clusters, and saved embeddings.",
           uiOutput("scrna_inspect_settings_ui"), "run_scrna_inspect", "Inspect input & show QC plots", show_sample_progress = FALSE)))
       existing_state <- scrna_detected_input_state(p)
       reuse_existing <- scrna_existing_processed_ready(p)
       show_rebuild <- isTRUE(input$scrna_show_rebuild_steps)
-      return(div(class = "run-grid scrna-run-grid",
+      return(run_page(class = "run-grid scrna-run-grid",
         if (processed_source) scrna_import_badges(p),
         uiOutput("scrna_scanpy_runtime_ui"),
         if (processed_source && existing_state$inspected) div(class = "read-source-note",
@@ -22661,7 +22708,7 @@ server <- function(input, output, session) {
       ))
     }
     if (is_chip_project(p)) {
-      return(div(class = "run-grid",
+      return(run_page(class = "run-grid",
         tool_panel("Cutadapt", status, "Trim adapters and short reads from selected ChIP-seq FASTQs.", tagList(
           uiOutput("chip_cutadapt_samples_ui"),
           selectInput("chip_cutadapt_adapter1", "R1/read adapter", choices = r1_choices, selected = selected_choice(input$chip_cutadapt_adapter1, r1_choices, adapter_defaults[["r1"]]), selectize = FALSE),
@@ -22701,7 +22748,7 @@ server <- function(input, output, session) {
 
       if (is_nfcore_cutrun_project(p)) {
         return(
-          div(
+          run_page(
             class = "cutrun-nfcore-run-page",
 
             tags$style(
@@ -22884,7 +22931,7 @@ server <- function(input, output, session) {
       }
 
       normalization_choice <- isolate(cutrun_normalization_choice())
-      return(div(class = "run-grid",
+      return(run_page(class = "run-grid",
         tool_panel("Cutadapt", status, "Trim adapters and short reads from raw CUT&RUN FASTQs.",
           tagList(
             uiOutput("cutrun_cutadapt_samples_ui"),
@@ -23008,7 +23055,7 @@ server <- function(input, output, session) {
       ))
     }
     if (is_atac_project(p)) {
-      return(div(class = "run-grid",
+      return(run_page(class = "run-grid",
         tool_panel("Cutadapt", status, "Trim ATAC-seq adapters and short reads.", tagList(
           uiOutput("atac_cutadapt_samples_ui"),
           selectInput("atac_cutadapt_adapter1", "R1 adapter", choices = r1_choices, selected = selected_choice(input$atac_cutadapt_adapter1, r1_choices, adapter_defaults[["r1"]]), selectize = FALSE),
@@ -23040,8 +23087,8 @@ server <- function(input, output, session) {
         tagList(uiOutput("gsea_run_controls_ui"), uiOutput("gsea_project_summary_ui")),
         "run_gsea", "Submit GSEA", data.frame())
     )
-    if (isTRUE(p$counts_only)) return(div(class = "run-grid", differential_cards))
-    div(class = "run-grid",
+    if (isTRUE(p$counts_only)) return(run_page(class = "run-grid", differential_cards))
+    run_page(class = "run-grid",
       tool_panel("Cutadapt", status, "Trim adapters and short reads from raw FASTQs.",
         tagList(
           uiOutput("rna_cutadapt_samples_ui"),
@@ -24428,44 +24475,30 @@ server <- function(input, output, session) {
     cutrun_nfcore_message_state()
   })
 
-  cutrun_nfcore_live_status <- reactive({
+  cutrun_nfcore_live_status <- reactiveVal(NULL)
+  observe({
     cutrun_nfcore_status_refresh()
-
-    p <- current_project()
-
-    if (
-      is.null(p) ||
-      !is_nfcore_cutrun_project(p)
-    ) {
-      return(NULL)
+    if (!identical(input$web_main_tabs, "Run Pipeline") || !isTRUE(existing_project_selected())) {
+      cutrun_nfcore_live_status(NULL)
+      return()
     }
-
-    invalidateLater(
-      5000,
-      session
+    p <- current_project()
+    if (!is_nfcore_cutrun_project(p)) {
+      cutrun_nfcore_live_status(NULL)
+      return()
+    }
+    invalidateLater(5000, session)
+    status <- tryCatch(
+      cutrun_nfcore_run_status(p, run_id = "nfcore_cutandrun"),
+      error = function(e) list(
+        state = "STATUS_ERROR", has_submission = FALSE, controller_pid = "",
+        controller_alive = FALSE, active_children = 0L, child_jobs = data.frame(),
+        run_dir = "", output_dir = "", error = conditionMessage(e)
+      )
     )
-
-    tryCatch(
-      cutrun_nfcore_run_status(
-        p,
-        run_id = "nfcore_cutandrun"
-      ),
-      error = function(e) {
-        list(
-          state = "STATUS_ERROR",
-          has_submission = FALSE,
-          controller_pid = "",
-          controller_alive = FALSE,
-          active_children = 0L,
-          child_jobs = data.frame(),
-          run_dir = "",
-          output_dir = "",
-          error = conditionMessage(e)
-        )
-      }
-    )
-  })
-
+    # An unchanged poll must leave the status panel and its Run/Resume button mounted.
+    cutrun_nfcore_live_status(status)
+  }, priority = 10)
 
   output$cutrun_nfcore_status_ui <- renderUI({
     p <- current_project()
@@ -24763,9 +24796,6 @@ server <- function(input, output, session) {
         Sys.time()
       )
 
-      run_cards_refresh(
-        Sys.time()
-      )
     },
     ignoreInit = TRUE
   )
@@ -24816,9 +24846,6 @@ server <- function(input, output, session) {
         Sys.time()
       )
 
-      run_cards_refresh(
-        Sys.time()
-      )
     },
     ignoreInit = TRUE
   )
@@ -28608,19 +28635,17 @@ apply_deep_link <- function(target, input, session) {
   # An explicit deep link selects its project; ordinary startup stays unselected.
   write_last_project_id(project$id)
   updateSelectInput(session, "analysis", selected = analysis_label(project$analysis_key))
-  # The project menu is rebuilt after the analysis changes; select the project once it is listed,
-  # then open the tab. Give up after a few rounds so the person stays in control of the menus.
-  attempts <- 0L
-  opener <- observeEvent(input$project_id, {
-    attempts <<- attempts + 1L
-    if (identical(input$project_id, project$id)) {
-      updateTabsetPanel(session, "web_main_tabs", selected = target$tab)
-      opener$destroy()
-    } else if (attempts > 5L) {
-      opener$destroy()
-    } else {
-      updateSelectInput(session, "project_id", selected = project$id)
-    }
+  # Select the project after its pipeline has populated the browser's menu.
+  # This also works when switching pipelines leaves an already-empty menu empty.
+  choose_project <- observeEvent(input$analysis, {
+    if (!identical(analysis_key(input$analysis), project$analysis_key)) return()
+    updateSelectInput(session, "project_id", selected = project$id)
+    choose_project$destroy()
+  }, ignoreInit = FALSE, priority = -5)
+  open_tab <- observeEvent(input$project_id, {
+    if (!identical(input$project_id, project$id)) return()
+    updateTabsetPanel(session, "web_main_tabs", selected = target$tab)
+    open_tab$destroy()
   }, ignoreInit = FALSE)
   invisible(NULL)
 }
