@@ -121,7 +121,7 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
   font-size: 19px;
 }
 #native_results_ui .main-tabs { padding: 0 !important; }
-#native_results_ui .volcano-figure .shiny-plot-output { max-height: none !important; }
+#native_results_ui .rna-comparison-figure .shiny-plot-output { max-height: none !important; }
 :is(#native_results_ui, .web-main .sarek-section-tabs) .tabbable > .nav-tabs {
   display: flex;
   flex-wrap: wrap;
