@@ -13,6 +13,8 @@ lab_root="${1:-$(cd -- "$repo_root/../CodeSpringLab-fix" && pwd)}"
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_advanced.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scrna_result_refresh.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_scenic_submission.R)
+(cd "$repo_root" && python3 tests/test_scenic_parameters_worker.py)
+(cd "$repo_root" && python3 tests/test_scenic_consensus.py)
 (cd "$repo_root" && Rscript --vanilla tests/test_embedded_rna_styles.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_chromatin_qc_refresh.R)
 (cd "$repo_root" && Rscript --vanilla tests/test_log_navigation.R)

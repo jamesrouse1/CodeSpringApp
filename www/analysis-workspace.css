@@ -534,6 +534,12 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .scrna-figure-tools .small-note { margin-bottom: 0; }
 .scrna-marker-key { display: flex; flex-wrap: wrap; gap: 6px 24px; color: var(--sc-muted); margin: 10px 0; font-size: 13px; }
 .scrna-marker-key b { color: var(--sc-ink); margin-right: 5px; }
+.scrna-de-context { border: 1px solid #d8e3dd; border-left: 4px solid #1f6f5c; background: #f5faf7; border-radius: 8px; padding: 10px 14px 4px; margin: 4px 0 16px; }
+.scrna-de-context-row { display: flex; flex-wrap: wrap; gap: 8px 32px; font-size: 14px; }
+.scrna-de-context-item { display: inline-flex; align-items: baseline; gap: 6px; }
+.scrna-de-context-label { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--sc-muted); }
+.scrna-de-context code { font-size: 13px; color: #1f4f43; background: #e3f0ea; padding: 1px 6px; border-radius: 4px; }
+.scrna-de-context p { margin: 6px 0 4px; }
 .scrna-results-host .scrna-marker-panel-scroll { height: auto; max-height: 74vh; overflow: auto; box-shadow: none; border-color: var(--sc-line); }
 .scrna-results-host .scrna-marker-panel-controls { background: var(--sc-wash); border-color: var(--sc-line); }
 .scrna-results-host .scrna-marker-panel-toggle .radio-inline:has(input:checked) { background: #e4f2ed; color: #104d45; border-color: var(--sc-teal); box-shadow: none; }
@@ -616,3 +622,35 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .csl-loading-track::after { content:""; display:block; width:40%; height:100%; background:#376695; animation:csl-loading-slide 1.2s ease-in-out infinite alternate; }
 @keyframes csl-loading-slide { from { transform:translateX(0); } to { transform:translateX(150%); } }
 @media (prefers-reduced-motion:reduce) { .csl-loading-track::after { animation:none; width:100%; } }
+/* CUT&RUN sample design: one action row, rarely used tools folded away. */
+.design-builder-toolbar > .shiny-html-output:empty { display: none; }
+.design-builder-toolbar > .shiny-html-output:has(> .cutrun-design-more) { flex: 1 1 100%; max-width: none; }
+.cutrun-design-more { margin-top: 10px; }
+.cutrun-design-more > summary { cursor: pointer; color: #1f6f5c; font-weight: 600; font-size: 13px; padding: 4px 0; }
+.cutrun-design-more[open] > summary { margin-bottom: 10px; }
+.cutrun-design-more-body { display: grid; gap: 12px; }
+.cutrun-design-more-body .cutrun-design-panel { margin-bottom: 0; }
+.cutrun-design-table .design-form-table td.design-column-sample { min-width: 230px; }
+.cutrun-design-table .design-form-table td:is(.design-column-mark, .design-column-condition, .design-column-cell_type) { min-width: 110px; }
+.cutrun-design-table .design-form-table td.design-column-replicate { min-width: 64px; width: 64px; }
+.cutrun-design-table .design-form-table td.design-column-control_sample { min-width: 210px; }
+.cutrun-design-table .design-form-table td:is(.design-column-target_class, .design-column-seacr_stringency) { min-width: 130px; }
+
+/* nf-core/cutandrun Run Pipeline: the bulk tool-panel layout with one panel. */
+.cutrun-nfcore-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 18px; align-items: end; }
+.cutrun-nfcore-settings .checkbox { margin-top: 0; margin-bottom: 15px; }
+.cutrun-nfcore-help, .cutrun-nfcore-tasks { margin: 2px 0 10px; }
+.cutrun-nfcore-help > summary, .cutrun-nfcore-tasks > summary { cursor: pointer; color: #1f6f5c; font-size: 13px; font-weight: 600; }
+.cutrun-nfcore-help p { margin: 6px 0; }
+.cutrun-nfcore-status { margin-top: 10px; }
+.cutrun-nfcore-task-line { margin: 2px 0; overflow-wrap: anywhere; }
+.cutrun-nfcore-facts { margin: -6px 0 14px; }
+
+/* CUT&RUN Results Explorer: bulk-style overview, secondary tables folded. */
+.cutrun-metric-grid.cutrun-metric-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1000px) { .cutrun-metric-grid.cutrun-metric-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.cutrun-more-tables, .cutrun-overview-design { margin: 16px 0 4px; border: 1px solid #dfe6ec; border-radius: 10px; padding: 10px 14px; background: #fbfcfd; }
+.cutrun-more-tables > summary, .cutrun-overview-design > summary { cursor: pointer; font-weight: 600; color: #1f6f5c; }
+.cutrun-more-tables[open] > summary, .cutrun-overview-design[open] > summary { margin-bottom: 10px; }
+.pipeline-step .pipeline-step-log { display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.cutrun-nfcore-facts .btn { padding: 1px 8px; margin: 0 2px; vertical-align: baseline; }

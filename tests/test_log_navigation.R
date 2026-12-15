@@ -12,7 +12,7 @@ helpers <- c("%||%", "first_scalar_string", "selected_choice", "pretty_tool_name
   "cutrun_nfcore_task_sample", "split_fastq_path_list", "cutrun_nfcore_sample_aliases", "cutrun_nfcore_normalized_key", "cutrun_nfcore_sample_progress_ui",
   "cutrun_nfcore_stage_state", "cutrun_nfcore_resolve_failed_attempts", "cutrun_nfcore_progress_snapshot",
   "cutrun_nfcore_active_child_tasks", "cutrun_nfcore_progress_stage_order", "cutrun_nfcore_progress_overview_ui",
-  "cutrun_nfcore_workflow_label")
+  "cutrun_nfcore_workflow_label", "cutrun_nfcore_stepper_ui", "cutrun_nfcore_app_status", "cutrun_nfcore_stage_detail")
 definitions <- parse("app.R")
 for (expr in definitions) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) && is.symbol(expr[[2]]) &&
@@ -252,7 +252,7 @@ stage <- snapshot$stages[snapshot$stages$stage == "Preprocessing", ]
 status <- as.character(app$cutrun_nfcore_sample_progress_ui(snapshot))
 stopifnot(snapshot$failed_tasks == 0L, stage$failed == 0L, stage$ignored == 1L,
   identical(snapshot$current_stage, ""),
-  grepl(">Ignored<", as.character(app$cutrun_nfcore_progress_overview_ui(snapshot)), fixed = TRUE),
+  grepl("1 ignored", as.character(app$cutrun_nfcore_progress_overview_ui(snapshot)), fixed = TRUE),
   grepl('data-csl-log-step="nf-core/cutandrun · Alignment"', status, fixed = TRUE),
   grepl('data-csl-log-sample="Sample10"', status, fixed = TRUE))
 # Both nf-core progress views share a single trace/scheduler snapshot; the

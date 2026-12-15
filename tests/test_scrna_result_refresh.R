@@ -8,7 +8,9 @@ helpers <- c("%||%", "safe_read_table", "file_size_for", "scrna_output_dir", "an
   "scrna_de_result_file_choices", "scrna_de_display_label", "scrna_de_comparison_label", "scrna_de_result_label",
   "scrna_completed_de_comparison_catalog", "scrna_pathway_plot_for_result", "scrna_de_result_method_choices",
   "scrna_pathway_result_file_choices", "selected_choice", "render_csl_table",
-  "normalize_csl_table_data", "format_pvalues_for_display", "pvalue_columns")
+  "normalize_csl_table_data", "format_pvalues_for_display", "pvalue_columns",
+  "scrna_de_context", "scrna_de_file_slug", "scrna_de_job_rows", "SCRNA_DE_FIELD_CACHE",
+  "scrna_de_infer_group_columns", "scrna_de_population_label")
 for (x in definitions) {
   if (is.call(x) && identical(x[[1]], quote(`<-`)) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% helpers) eval(x, app)
 }

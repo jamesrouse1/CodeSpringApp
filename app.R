@@ -1665,7 +1665,7 @@ results_explorer_tabs <- function(x) {
     rna = c("Overview", "QC", "Counts", "Differential Expression", "Plots", "GSEA", "Files"),
     scrna = c("Overview", "Source input", "QC", "Preprocessing", "Explore Cells", "Composition", "Markers", "Downloads"),
     atac = c("Overview", "QC", "Signal & Peaks", "Genome Browser", "Differential Accessibility", "Files"),
-    cutrun = c("Overview", "QC", "Signal & Peaks", "Differential Binding", "Files"),
+    cutrun = c("Overview", "QC", "Signal & Peaks", "Genome Browser", "Differential Binding", "Files"),
     chip = c("Overview", "QC", "Signal & Peaks", "Differential Binding", "Files")
   )
 }
@@ -3814,10 +3814,33 @@ cutrun_design_builder_ui <- function(
         }
 
         .cutrun-design-summary {
-          display: grid;
-          grid-template-columns: repeat(6, minmax(110px, 1fr));
-          gap: 10px;
-          margin: 12px 0 18px 0;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px 16px;
+          margin: 4px 0 12px 0;
+          font-size: 14px;
+          color: #334155;
+        }
+
+        .cutrun-design-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 12px;
+          border-radius: 999px;
+          font-weight: 600;
+          font-size: 13px;
+        }
+
+        .cutrun-design-badge.is-ready { background: #e3f3ea; color: #17603f; }
+        .cutrun-design-badge.is-warning { background: #fdf3dc; color: #7a5200; }
+        .cutrun-design-badge.is-error { background: #fbe4e4; color: #9b1c1c; }
+
+        .cutrun-design-issues {
+          min-height: 0;
+          border-color: #f0d2d2;
+          background: #fffafa;
         }
 
         .cutrun-design-metric {
@@ -3847,7 +3870,6 @@ cutrun_design_builder_ui <- function(
           border-radius: 10px;
           padding: 18px;
           background: #fff;
-          min-height: 170px;
           margin-bottom: 16px;
         }
 
@@ -3863,53 +3885,15 @@ cutrun_design_builder_ui <- function(
           color: #8a5a00;
         }
 
-        @media (max-width: 1000px) {
-          .cutrun-design-summary {
-            grid-template-columns:
-              repeat(3, minmax(110px, 1fr));
-          }
-        }
+
       ")
     ),
 
-    uiOutput(
-      "cutrun_design_summary_ui"
-    ),
-
-    uiOutput(
-      "cutrun_name_mapper_ui"
-    ),
-
+    uiOutput("cutrun_design_summary_ui"),
+    uiOutput("cutrun_design_validation_ui"),
     div(
       class = "cutrun-design-table-shell",
-
-      tags$h4("Samples"),
-
-      tags$p(
-        class = "muted small-note",
-        "Filename parsing proposes only conservative missing metadata. Review biological fields before running either CUT&RUN backend."
-      ),
-
-      design_matrix_ui(
-        df,
-        project
-      )
-    ),
-
-    fluidRow(
-      column(
-        6,
-        uiOutput(
-          "cutrun_design_validation_ui"
-        )
-      ),
-
-      column(
-        6,
-        uiOutput(
-          "cutrun_bulk_edit_ui"
-        )
-      )
+      design_matrix_ui(df, project)
     )
   )
 }
@@ -4109,7 +4093,7 @@ design_matrix_ui <- function(df, project = NULL) {
     tags$p(class = "muted small-note", "Edit sample names and metadata below. Use Include to select the samples for analysis."),
     if (!is.null(project) && is_cutrun_project(project)) tags$p(
       class = "muted small-note",
-      "CUT&RUN target_class values: tf_or_other, histone_narrow, histone_broad, or control. seacr_stringency may be auto, stringent, or relaxed. Auto uses the SEACR panel default. Target class documents peak biology but does not silently change SEACR stringency."
+      "Target class: tf_or_other, histone_narrow, histone_broad, or control. SEACR stringency: auto, stringent, or relaxed."
     ),
     if (!is.null(project) && is_chip_project(project)) tags$p(
       class = "muted small-note",
@@ -6187,7 +6171,7 @@ project_status <- function(project, jobs = NULL, progress = NULL, active_states 
       "QC & doublets" = "Filter cells and genes, calculate QC metrics, and detect/remove doublets while preserving raw counts.",
       "PCA preview" = "Creates a provisional PCA elbow plot from post-QC cells before the final PCA settings are chosen.",
       "Normalize, PCA & UMAP" = "Normalizes expression, selects variable genes, calculates PCA, optionally corrects a technical batch, then calculates neighbors, UMAP, and clusters.",
-      "Annotate & markers" = "Adds the chosen annotation field, calculates cluster markers, and writes composition tables.",
+      "Annotate & markers" = "Adds the chosen annotation field, draws marker-panel figures, and writes composition tables.",
       "Signature scoring" = "Scores named gene sets on normalized expression and stores them as cell metadata.",
       "Differential expression" = "Uses sample-level pseudobulk DESeq2 when replicates are available and cell-level Wilcoxon for cell-population comparisons.",
       "Pathway analysis" = "Runs ranked fgsea for any completed differential-expression comparison."
@@ -7553,292 +7537,97 @@ cutrun_nfcore_workflow_label <- function(
 }
 
 
-cutrun_nfcore_progress_overview_ui <- function(
-  snapshot
-) {
+# nf-core stage states, in the status vocabulary the bulk pages use, so the
+# step cards and pills look identical to RNA-seq.
+cutrun_nfcore_app_status <- function(state) {
+  unname(c(Waiting = "Not started", Running = "Active", Complete = "Complete", Failed = "Likely failed", Partial = "Partial")[state]) %||% "Not started"
+}
+
+cutrun_nfcore_stage_detail <- function(row) {
+  parts <- c(
+    if (row$active > 0L) paste(row$active, "running"),
+    if (row$completed > 0L) paste(row$completed, if (row$completed == 1L) "task done" else "tasks done"),
+    if (row$failed > 0L) paste(row$failed, "failed"),
+    # Failures nf-core retried or skipped by its errorStrategy.
+    if (isTRUE(row$ignored > 0L)) paste(row$ignored, "ignored")
+  )
+  paste(parts, collapse = " \u00b7 ")
+}
+
+cutrun_nfcore_stepper_ui <- function(snapshot, project = NULL, open_panel = NULL) {
   stages <- snapshot$stages
-
-  visible_stages <- stages[
-    stages$stage !=
-      "Other workflow tasks" |
-      stages$observed > 0L,
-    ,
-    drop = FALSE
-  ]
-
-  controller_text <- if (
-    isTRUE(snapshot$controller_alive)
-  ) {
-    if (
-      nzchar(
-        snapshot$controller_pid
-      )
-    ) {
-      paste(
-        "Running · PID",
-        snapshot$controller_pid
-      )
-    } else {
-      "Running"
-    }
-  } else {
-    "Not active"
-  }
-
-  current_stage <- if (
-    nzchar(
-      snapshot$current_stage
-    )
-  ) {
-    snapshot$current_stage
-  } else {
-    "—"
-  }
-
-  div(
-    class = "cutrun-nfcore-progress-view",
-
+  stages <- stages[stages$stage != "Other workflow tasks" | stages$observed > 0L, , drop = FALSE]
+  design_ready <- is.null(project) || (nzchar(project$design_matrix_path %||% "") && file.exists(project$design_matrix_path))
+  card <- function(index, title, status, detail = "", log_step = "") {
+    cls <- status_css_key(status)
+    # A reached stage opens its Nextflow task logs, like the bulk status pills.
+    state <- if (nzchar(log_step)) tags$button(type = "button", class = "pipeline-step-log status-log-button",
+      `data-csl-log-step` = log_step, `aria-label` = paste("Open", title, "logs:", status_label(status)),
+      title = paste("Open", title, "logs"), onclick = "event.stopPropagation();", status_label(status)) else tags$span(status_label(status))
+    clickable <- !is.null(open_panel)
     div(
-      class = "well well-sm",
-      fluidRow(
-        column(
-          3,
-          tags$strong("Workflow"),
-          tags$div(
-            if (snapshot$trace_tasks > 0L || isTRUE(snapshot$has_submission)) {
-              view_logs_button("nf-core/cutandrun", label = cutrun_nfcore_workflow_label(snapshot$workflow_state))
-            } else cutrun_nfcore_workflow_label(snapshot$workflow_state)
-          )
-        ),
-        column(
-          3,
-          tags$strong("Current stage"),
-          tags$div(
-            current_stage
-          )
-        ),
-        column(
-          2,
-          tags$strong("Slurm tasks"),
-          tags$div(
-            snapshot$active_children,
-            " active"
-          )
-        ),
-        column(
-          2,
-          tags$strong("Completed"),
-          tags$div(
-            snapshot$completed_tasks,
-            " tasks"
-          )
-        ),
-        column(
-          2,
-          tags$strong("Failed"),
-          tags$div(
-            snapshot$failed_tasks,
-            " tasks"
-          )
-        )
-      ),
-
-      tags$div(
-        class = "muted small-note",
-        paste(
-          "Nextflow controller:",
-          controller_text
-        )
-      ),
-
-      if (
-        nzchar(
-          snapshot$error
-        )
-      ) {
-        tags$div(
-          class = "text-danger",
-          snapshot$error
-        )
-      } else {
-        NULL
-      }
-    ),
-
-    tags$h4(
-      "Workflow stages"
-    ),
-
-    tags$div(
-      class = "table-responsive",
-      tags$table(
-        class = "table table-condensed table-hover",
-        tags$thead(
-          tags$tr(
-            tags$th("Stage"),
-            tags$th("Status"),
-            tags$th("Completed"),
-            tags$th("Active"),
-            tags$th("Failed"),
-            if (any(stages$ignored > 0L)) tags$th("Ignored")
-          )
-        ),
-        tags$tbody(
-          lapply(
-            seq_len(
-              NROW(
-                visible_stages
-              )
-            ),
-            function(i) {
-              row <- visible_stages[
-                i,
-                ,
-                drop = FALSE
-              ]
-
-              tags$tr(
-                tags$td(
-                  row$stage[[1]]
-                ),
-                tags$td(
-                  if (row$observed[[1]] > 0L) {
-                    view_logs_button(paste("nf-core/cutandrun", row$stage[[1]], sep = " · "), label = row$status[[1]], status = row$status[[1]])
-                  } else row$status[[1]]
-                ),
-                tags$td(
-                  row$completed[[1]]
-                ),
-                tags$td(
-                  row$active[[1]]
-                ),
-                tags$td(
-                  row$failed[[1]]
-                ),
-                if (any(stages$ignored > 0L)) tags$td(row$ignored[[1]])
-              )
-            }
-          )
-        )
-      )
+      class = paste("pipeline-step", if (clickable) "pipeline-step-clickable", cls),
+      tabindex = if (clickable) "0", role = if (clickable) "button",
+      onclick = if (clickable) sprintf("window.cslOpenPipelineStep && window.cslOpenPipelineStep(%s);", jsonlite::toJSON(open_panel, auto_unbox = TRUE)),
+      div(class = "step-index", index),
+      div(class = "step-main", tags$strong(title), state, if (nzchar(detail)) tags$em(detail))
     )
+  }
+  div(class = "pipeline-stepper",
+    card(1L, "Sample design", if (design_ready) "Complete" else "Not started"),
+    lapply(seq_len(NROW(stages)), function(i) {
+      row <- stages[i, , drop = FALSE]
+      card(i + 1L, row$stage, cutrun_nfcore_app_status(row$status), cutrun_nfcore_stage_detail(row),
+        if (isTRUE(row$observed > 0L)) paste("nf-core/cutandrun", row$stage, sep = " \u00b7 ") else "")
+    }))
+}
+
+cutrun_nfcore_progress_overview_ui <- function(snapshot, project = NULL) {
+  workflow <- cutrun_nfcore_workflow_label(snapshot$workflow_state)
+  facts <- c(
+    if (nzchar(snapshot$current_stage) && !identical(workflow, "Complete")) paste("Current stage:", snapshot$current_stage),
+    if (snapshot$active_children > 0L) paste(snapshot$active_children, "Slurm tasks running"),
+    if (snapshot$trace_tasks > 0L) paste(snapshot$completed_tasks, "tasks done"),
+    if (snapshot$failed_tasks > 0L) paste(snapshot$failed_tasks, "failed")
+  )
+  workflow_ui <- if (snapshot$trace_tasks > 0L || isTRUE(snapshot$has_submission)) {
+    view_logs_button("nf-core/cutandrun", label = workflow)
+  } else workflow
+  tagList(
+    cutrun_nfcore_stepper_ui(snapshot, project),
+    tags$p(class = "muted small-note cutrun-nfcore-facts", "Nextflow: ", workflow_ui,
+      if (length(facts)) paste0(" \u00b7 ", paste(facts, collapse = " \u00b7 "))),
+    if (nzchar(snapshot$error)) tags$p(class = "text-danger", snapshot$error)
   )
 }
 
-
-cutrun_nfcore_sample_progress_ui <- function(
-  snapshot
-) {
-  samples <- names(
-    snapshot$aliases
-  )
-
-  if (!length(samples)) {
-    return(
-      div(
-        class = "empty-box",
-        "No CUT&RUN samples are available for progress tracking."
-      )
-    )
-  }
-
+cutrun_nfcore_sample_progress_ui <- function(snapshot) {
+  samples <- names(snapshot$aliases)
+  if (!length(samples)) return(div(class = "empty-box", "No CUT&RUN samples are available for progress tracking."))
   tasks <- snapshot$tasks
-
-  sample_stages <- c(
-    "Preprocessing",
-    "Alignment",
-    "Deduplication & QC",
-    "Signal preparation",
-    "Peak calling"
-  )
-
-  short_labels <- c(
-    "Prep",
-    "Align",
-    "Dedup",
-    "Signal",
-    "Peaks"
-  )
-
-  symbol_for <- function(
-    sample,
-    stage
-  ) {
-    rows <- tasks[
-      tasks$sample == sample &
-        tasks$stage == stage,
-      ,
-      drop = FALSE
-    ]
-
-    state <- cutrun_nfcore_stage_state(
-      rows
-    )
-
-    symbol <- switch(
-      state,
-      "Complete" = "\u2713",
-      "Running" = "\u25cf",
-      "Failed" = "!",
-      "Partial" = "\u25d0",
-      "\u2014"
-    )
-    if (!NROW(rows) || identical(state, "Waiting")) return(symbol)
+  sample_stages <- c("Preprocessing", "Alignment", "Deduplication & QC", "Signal preparation", "Peak calling")
+  labels <- c(Waiting = "Not started", Running = "Running", Complete = "Completed", Failed = "Likely failed", Partial = "Running")
+  badge <- function(sample, stage) {
+    rows <- tasks[tasks$sample == sample & tasks$stage == stage, , drop = FALSE]
+    state <- cutrun_nfcore_stage_state(rows)
+    text <- if (identical(state, "Partial")) "In progress" else if (identical(state, "Complete")) "Complete" else unname(labels[state]) %||% "Not started"
+    pill <- tags$span(class = status_class(unname(labels[state]) %||% "Not started"), text)
+    if (!NROW(rows) || identical(state, "Waiting")) return(pill)
+    # Clicking a reached stage opens that sample's task logs.
     label <- paste("Open", stage, "logs for", sample, paste0("(", state, ")"))
     tags$button(type = "button", class = "sample-log-button",
-      `data-csl-log-step` = paste("nf-core/cutandrun", stage, sep = " · "),
-      `data-csl-log-sample` = sample, `data-csl-log-status` = state, `aria-label` = label, title = label, symbol)
+      `data-csl-log-step` = paste("nf-core/cutandrun", stage, sep = " \u00b7 "),
+      `data-csl-log-sample` = sample, `data-csl-log-status` = state, `aria-label` = label, title = label, pill)
   }
-
   div(
-    class = "table-responsive",
+    class = "sample-matrix-wrap",
+    tags$p(class = "muted small-note", "Status per sample from the Nextflow trace. Click a status to open its logs."),
     tags$table(
-      class = "table table-condensed table-hover",
-      tags$thead(
-        tags$tr(
-          tags$th("Sample"),
-          lapply(
-            short_labels,
-            tags$th
-          )
-        )
-      ),
-      tags$tbody(
-        lapply(
-          samples,
-          function(sample) {
-            values <- lapply(
-              sample_stages,
-              function(stage) {
-                symbol_for(
-                  sample,
-                  stage
-                )
-              }
-            )
-
-            tags$tr(
-              tags$td(
-                sample
-              ),
-              lapply(
-                values,
-                function(value) {
-                  tags$td(
-                    style = "text-align:center;",
-                    value
-                  )
-                }
-              )
-            )
-          }
-        )
-      )
-    ),
-
-    tags$p(
-      class = "muted small-note",
-      "\u2713 complete \u00b7 \u25cf running \u00b7 \u25d0 partial \u00b7 ! failed \u00b7 \u2014 not reached"
+      class = "sample-matrix",
+      tags$thead(tags$tr(c(list(tags$th("Sample")), lapply(sample_stages, tags$th)))),
+      tags$tbody(lapply(samples, function(sample) {
+        tags$tr(c(list(tags$td(class = "sample-name", sample)), lapply(sample_stages, function(stage) tags$td(badge(sample, stage)))))
+      }))
     )
   )
 }
@@ -10123,6 +9912,34 @@ cutrun_metric_card <- function(label, value, note = "", tone = "blue") {
   )
 }
 
+# Peaks per target sample straight from nf-core's SEACR/MACS2 files, for the
+# Signal & Peaks summary (the native summary step does not run for nf-core).
+cutrun_nfcore_peak_count_table <- function(project) {
+  design <- project_design_df(project)
+  if (!NROW(design) || !"sample" %in% names(design)) return(data.frame())
+  if ("include" %in% names(design)) design <- design[vapply(design$include, as_design_bool, logical(1)), , drop = FALSE]
+  targets <- design[!vapply(design$mark %||% rep("", NROW(design)), cutrun_control_like, logical(1)), , drop = FALSE]
+  rows <- lapply(seq_len(NROW(targets)), function(i) {
+    sample <- as.character(targets$sample[[i]])
+    stats <- lapply(c(SEACR = "SEACR", MACS2 = "MACS2"), function(tool) {
+      path <- tryCatch(cutrun_nfcore_peak_path(project, sample, tool), error = function(e) "")
+      if (!length(path) || !nzchar(path) || !file.exists(path)) return(c(peaks = NA, width = NA))
+      bed <- tryCatch(scan(path, what = list(NULL, numeric(), numeric()), flush = TRUE, quiet = TRUE, comment.char = "#"), error = function(e) list(NULL, numeric(), numeric()))
+      if (!length(bed[[2]])) return(c(peaks = 0, width = NA))
+      c(peaks = length(bed[[2]]), width = stats::median(bed[[3]] - bed[[2]]))
+    })
+    data.frame(
+      Sample = sample,
+      Mark = as.character(targets$mark[[i]] %||% ""),
+      Condition = as.character(targets$condition[[i]] %||% ""),
+      `SEACR peaks` = format_metric_value(stats$SEACR[["peaks"]]),
+      `SEACR median width (bp)` = format_metric_value(stats$SEACR[["width"]]),
+      `MACS2 peaks` = if (is.na(stats$MACS2[["peaks"]])) "\u2014" else format_metric_value(stats$MACS2[["peaks"]]),
+      check.names = FALSE, stringsAsFactors = FALSE)
+  })
+  do.call(rbind, rows)
+}
+
 cutrun_summary_cards_ui <- function(project) {
   design <- project_design_df(project)
   alignment <- cutrun_alignment_summary_table(project)
@@ -10136,17 +9953,13 @@ cutrun_summary_cards_ui <- function(project) {
   frip_pct <- if (length(frip_values)) ifelse(frip_values <= 1, frip_values * 100, frip_values) else numeric(0)
   modes <- if (NROW(alignment) && "normalization_mode" %in% names(alignment)) unique(toupper(trimws(as.character(alignment$normalization_mode)))) else character(0)
   modes <- modes[nzchar(modes)]
-  nfcore <- is_nfcore_cutrun_project(project)
-  trimmed_dir <- if (nfcore) cutrun_nfcore_results_paths(project)$trimmed_fastqc else file.path(project$data_dir, "fastqc_cutadapt")
-  trimmed_fastqc <- count_files(trimmed_dir, "\\.html$")
   div(
-    class = "cutrun-metric-grid",
-    cutrun_metric_card("Samples", format_metric_value(NROW(design)), "Included in the saved design matrix", "blue"),
+    class = "cutrun-metric-grid cutrun-metric-grid-4",
+    cutrun_metric_card("Samples", format_metric_value(NROW(design)), "In the saved sample design", "blue"),
     cutrun_metric_card("Median mapped reads", if (length(mapped)) format_metric_value(stats::median(mapped)) else "—", paste(length(mapped), "alignment summaries"), "green"),
-    if (!nfcore || "SPIKEIN" %in% modes) cutrun_metric_card("Median E. coli reads", if (length(spikein)) format_metric_value(stats::median(spikein)) else "—", if (length(spikein)) "Spike-in alignment" else "No spike-in summary yet", "gold"),
-    if (!nfcore || length(frip_pct)) cutrun_metric_card("Median FRiP", if (length(frip_pct)) format_metric_value(stats::median(frip_pct), "%") else "—", "SEACR peaks", "purple"),
-    cutrun_metric_card("Normalization", if (length(modes)) paste(modes, collapse = ", ") else "—", "From completed Bowtie2 jobs", "blue"),
-    cutrun_metric_card("Trimmed FastQC", format_metric_value(trimmed_fastqc), "Reports from trimmed reads", "green")
+    cutrun_metric_card("Median FRiP", if (length(frip_pct)) format_metric_value(stats::median(frip_pct), "%") else "—", "Fraction of reads in SEACR peaks", "gold"),
+    cutrun_metric_card("Normalization", if (length(modes)) paste(modes, collapse = ", ") else "—",
+      if (length(spikein)) paste("Median E. coli reads:", format_metric_value(stats::median(spikein))) else "Track scaling used", "purple")
   )
 }
 
@@ -10333,10 +10146,12 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
               actionButton("refresh_cutrun_results", "Refresh results", class = "btn-primary")
             ),
             uiOutput("cutrun_summary_cards"),
-            div(class = "cutrun-section-heading", tags$h4("Pipeline status"), tags$p("Completion state for every CUT&RUN analysis stage.")),
-            table_output("results_overview"),
-            br(),
-            results_design_matrix_ui("Samples, marks, conditions, replicates, and matched controls used by the analysis.")
+            h4("Sample progress"),
+            tags$p(class = "muted small-note", "The same per-sample view shown on the Progress page."),
+            uiOutput("cutrun_overview_sample_progress_ui"),
+            tags$details(class = "cutrun-overview-design",
+              tags$summary("Sample design used for this run"),
+              results_design_matrix_ui("Samples, marks, conditions, replicates, and matched controls used by the analysis."))
           ),
           tabPanel("QC",
             br(),
@@ -10403,17 +10218,16 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
                 br(),
                 uiOutput("cutrun_peak_qc_cards"),
                 div(class = "cutrun-chart-card", plotOutput("cutrun_frip_plot", height = "340px")),
-                div(class = "cutrun-section-heading", tags$h4("SEACR peak summary by method"), tags$p("One row per target sample. Peak-count columns are added or removed automatically as SEACR method folders are created or deleted. Shared-overlap columns are added automatically after overlap jobs complete."), downloadButton("download_cutrun_seacr_peak_summary", "Download TSV"), downloadButton("download_cutrun_seacr_peak_summary_xlsx", "Download Excel summary")),
-                table_output("cutrun_seacr_peak_summary"),
-                br(),
-                div(class = "cutrun-section-heading", tags$h4("Shared peak overlap summary"), tags$p("One row per sample and selected caller/settings pair. These counts are also added to the project-wide peak summary above."), downloadButton("download_cutrun_peak_overlap_summary", "Download overlap summary")),
-                table_output("cutrun_peak_overlap_summary"),
-                br(),
-                div(class = "cutrun-section-heading", tags$h4("SEACR FRiP summary"), downloadButton("download_cutrun_frip", "Download FRiP")),
+                div(class = "cutrun-section-heading", tags$h4("FRiP by sample"), downloadButton("download_cutrun_frip", "Download FRiP")),
                 table_output("cutrun_frip_summary"),
-                br(),
-                div(class = "cutrun-section-heading", tags$h4("Project peak-union QC"), tags$p("Differential binding uses independent replicate-supported consensus sets for each cell type and mark.")),
-                table_output("cutrun_peak_qc_summary")
+                tags$details(class = "cutrun-more-tables",
+                  tags$summary("More peak QC tables"),
+                  div(class = "cutrun-section-heading", tags$h4("SEACR peak summary by method"), downloadButton("download_cutrun_seacr_peak_summary", "Download TSV"), downloadButton("download_cutrun_seacr_peak_summary_xlsx", "Download Excel summary")),
+                  table_output("cutrun_seacr_peak_summary"),
+                  div(class = "cutrun-section-heading", tags$h4("Shared peak overlap summary"), downloadButton("download_cutrun_peak_overlap_summary", "Download overlap summary")),
+                  table_output("cutrun_peak_overlap_summary"),
+                  div(class = "cutrun-section-heading", tags$h4("Project peak-union QC"), tags$p("Differential binding uses replicate-supported consensus sets for each cell type and mark.")),
+                  table_output("cutrun_peak_qc_summary"))
               )
             )
           ),
@@ -10421,6 +10235,18 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
             br(),
             tabsetPanel(
               id = "cutrun_peak_tabs",
+              tabPanel("Summary",
+                br(),
+                div(class = "cutrun-section-heading",
+                  tags$h4("Peaks per sample"),
+                  tags$p("One row per target sample, combining every completed SEACR setting, MACS2 call, and shared-overlap set."),
+                  downloadButton("download_cutrun_peak_calling_explorer_summary", "Download summary")),
+                table_output("cutrun_peak_calling_explorer_summary"),
+                tags$details(class = "cutrun-more-tables",
+                  tags$summary(if (nfcore) "Peak counts reported by MultiQC" else "Project-wide union peak counts (QC)"),
+                  tags$p(class = "muted small-note", if (nfcore) "MultiQC reports primary peak counts per sample and consensus peak counts per group." else "Union counts are for QC. Use Differential Binding for mark-specific comparisons."),
+                  table_output("cutrun_peak_counts"))
+              ),
               tabPanel("SEACR Peaks",
                 br(),
                 sidebarLayout(
@@ -10461,12 +10287,7 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
                 div(class = "cutrun-section-heading", tags$h4("Genome-browser tracks"), tags$p("BigWig and bedGraph signals, including spike-in, CPM, or raw normalization.")),
                 table_output("cutrun_signal_tracks")
               ),
-              tabPanel("Peak Counts",
-                br(),
-                tags$p(class = "muted small-note", if (nfcore) "MultiQC reports primary peak counts per sample and consensus peak counts per group." else "Project-wide union counts are intended for QC. Use Differential Binding for mark-specific statistical comparisons."),
-                table_output("cutrun_peak_counts")
-              ),
-              tabPanel("MACS2 (optional)",
+              tabPanel("MACS2 Peaks", value = "MACS2 (optional)",
                 br(),
                 sidebarLayout(
                   sidebarPanel(
@@ -10481,17 +10302,8 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
               tabPanel("Gene Annotation", peak_annotation_results_ui())
             )
           ),
-          tabPanel("Peak-Calling Summary",
-            br(),
-            div(class = "cutrun-section-heading",
-              tags$h4("Project-wide peak-calling summary"),
-              tags$p("One row per target sample. This table automatically combines all completed SEACR configurations, MACS2 calls, and shared peak-overlap sets."),
-              downloadButton("download_cutrun_peak_calling_explorer_summary", "Download peak-calling summary")
-            ),
-            table_output("cutrun_peak_calling_explorer_summary")
-          ),
           tabPanel("Genome Browser", genome_browser_ui()),
-          tabPanel("Differential Peak Results & Summary",
+          tabPanel("Differential Binding",
             br(),
             sidebarLayout(
               sidebarPanel(
@@ -10506,10 +10318,15 @@ cutrun_results_explorer_ui <- function(nfcore = FALSE, shared_peaks = !nfcore) {
               ),
               mainPanel(
                 width = 9,
+                conditionalPanel("!output.cutrun_comparison_available && !output.cutrun_summary_available",
+                  div(class = "empty-box",
+                    tags$h4("No differential binding results yet"),
+                    tags$p("Differential binding compares conditions within each cell type and mark. Once a comparison has run for this project, its results, volcano, MA and heatmap plots appear here."))),
                 uiOutput("cutrun_diffbind_cards"),
                 conditionalPanel("output.cutrun_summary_available",
-                  div(class = "cutrun-section-heading", tags$h4("Project-wide differential-peak summary"), tags$p("Every completed, skipped, and failed comparison, including peak source, counts, and result-file paths.")),
-                  uiOutput("cutrun_diffbind_summary_download_ui"), table_output("cutrun_diffbind_summary"), tags$hr()),
+                  tags$details(class = "cutrun-more-tables",
+                    tags$summary("All comparisons (completed, skipped and failed)"),
+                    uiOutput("cutrun_diffbind_summary_download_ui"), table_output("cutrun_diffbind_summary"))),
                 conditionalPanel("output.cutrun_comparison_available", tabsetPanel(
                   id = "cutrun_diffbind_tabs",
                   tabPanel("Annotated Results", br(), downloadButton("download_cutrun_diffbind_results", "Download filtered results"), br(), br(), table_output("cutrun_diffbind_results")),
@@ -11740,7 +11557,7 @@ submit_screen_message <- function(step, sample = "", job_id = "", input_mode = "
   paste(lines, collapse = "\n")
 }
 
-submit_sbatch <- function(project, step, script, args, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0), dependency_condition = "afterok", sbatch_options = character(0), quote_argv = FALSE) {
+submit_sbatch <- function(project, step, script, args, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0), dependency_condition = "afterok", sbatch_options = character(0), quote_argv = FALSE, array_logs = FALSE) {
   log_dir <- file.path(dirname(project$data_dir), "log")
   dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
   tool_slug <- clean_name(log_name, clean_name(step, "job"))
@@ -11749,11 +11566,15 @@ submit_sbatch <- function(project, step, script, args, log_name, input_mode = ""
   if (!nzchar(scope) && nzchar(target %||% "")) scope <- basename(target)
   if (!nzchar(scope)) scope <- "project"
   scope_slug <- clean_name(scope, "project")
-  stdout <- file.path(log_dir, paste0("output_", tool_slug, "_", scope_slug, ".txt"))
-  stderr <- file.path(log_dir, paste0("error_", tool_slug, "_", scope_slug, ".txt"))
+  # Array tasks write one log per task (%A job, %a task index).
+  log_suffix <- if (array_logs) "_%A_%a.txt" else ".txt"
+  stdout <- file.path(log_dir, paste0("output_", tool_slug, "_", scope_slug, log_suffix))
+  stderr <- file.path(log_dir, paste0("error_", tool_slug, "_", scope_slug, log_suffix))
   submit_log <- file.path(log_dir, paste0("submit_", tool_slug, "_", scope_slug, ".txt"))
-  cat("", file = stdout)
-  cat("", file = stderr)
+  if (!array_logs) {
+    cat("", file = stdout)
+    cat("", file = stderr)
+  }
   job_name <- job_name_for(project, step, sample)
   dep <- dependency_ids[nzchar(dependency_ids)]
   dependency_condition <- if (identical(dependency_condition, "afterany")) "afterany" else "afterok"
@@ -14113,6 +13934,12 @@ scrna_input_labels <- function(manifest) {
   unname(ifelse(kinds %in% names(labels), labels[kinds], kinds))
 }
 
+# One input sample has no design to edit: its metadata cannot drive a
+# comparison, so the Samples & Design tab is hidden for these projects.
+scrna_single_sample_project <- function(project) {
+  is_scrna_project(project) && !isTRUE(project$external_results) && NROW(scrna_manifest(project)) == 1L
+}
+
 scrna_is_pbmc3k_example <- function(project) {
   manifest <- scrna_manifest(project)
   if (!NROW(manifest) || !"input_path" %in% names(manifest)) return(FALSE)
@@ -15951,7 +15778,7 @@ run_step_meta <- function(project = NULL) {
       "QC & doublets" = "Filter cells and genes, calculate QC metrics, and detect/remove doublets while preserving raw counts.",
       "PCA preview" = "Calculate a provisional PCA elbow plot from post-QC cells before choosing the final number of principal components.",
       "Normalize, PCA & UMAP" = "Normalize, select highly variable genes, calculate PCA, optionally correct a technical batch, then calculate neighbors, UMAP, and clusters.",
-      "Annotate & markers" = "Add a named annotation metadata field, calculate cluster markers, and write exact composition tables.",
+      "Annotate & markers" = "Add a named annotation metadata field, draw marker-panel figures, and write exact composition tables.",
       "Signature scoring" = "Score named gene signatures on normalized expression and retain the scores in the processed object.",
       "Differential expression" = "Run sample-level pseudobulk DESeq2 and optional cell-level Wilcoxon testing.",
       "Pathway analysis" = "Run ranked fgseaMultilevel for a selected completed differential-expression comparison and pathway database."
@@ -16466,8 +16293,92 @@ scrna_de_result_file_choices <- function(project, method = c("pseudobulk", "cell
   files <- if (dir.exists(root)) list.files(root, pattern = pattern, recursive = TRUE, full.names = TRUE) else character(0)
   files <- sort(files[file.exists(files) & vapply(files, file_size_for, numeric(1)) > 0])
   if (!length(files)) return(character(0))
-  labels <- vapply(files, scrna_de_result_label, character(1), USE.NAMES = FALSE)
-  stats::setNames(files, labels)
+  labels <- vapply(files, function(path) scrna_de_context(project, path)$label, character(1))
+  stats::setNames(files, make.unique(labels, sep = " #"))
+}
+
+scrna_de_file_slug <- function(path) {
+  sub("\\.tsv$", "", sub("^(pseudobulk_DESeq2|cell_level_Wilcoxon)__", "", basename(path)))
+}
+
+# Rows of the DE job manifest, keyed by file_slug. Newer runs record the
+# compared metadata column as group_column; older runs only record values.
+scrna_de_job_rows <- function(project) {
+  tables <- file.path(scrna_output_dir(project), "tables")
+  rows <- lapply(file.path(tables, c("differential_results_manifest.tsv", "differential_jobs.tsv")), function(path) {
+    x <- safe_read_table(path, 10000, col_classes = "character")
+    if (NROW(x) && "file_slug" %in% names(x)) x else NULL
+  })
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows)) return(data.frame())
+  rows[[1]]
+}
+
+# For results written before the compared column was recorded: find the
+# categorical cell-metadata columns that contain both compared values.
+SCRNA_DE_FIELD_CACHE <- new.env(parent = emptyenv())
+scrna_de_infer_group_columns <- function(project, values) {
+  values <- unique(trimws(unlist(strsplit(as.character(values), ", ", fixed = TRUE))))
+  values <- values[nzchar(values)]
+  path <- file.path(scrna_output_dir(project), "tables", "cell_metadata.tsv")
+  if (!length(values) || !file.exists(path)) return(character(0))
+  key <- paste(normalizePath(path, mustWork = FALSE), as.numeric(file.info(path)$mtime), sep = "|")
+  levels <- if (exists(key, envir = SCRNA_DE_FIELD_CACHE, inherits = FALSE)) get(key, envir = SCRNA_DE_FIELD_CACHE) else {
+    meta <- safe_read_table(path, col_classes = "character")
+    skip <- grepl("^(cell|barcode|source_barcode|input_path)$|^(signature__|annotation_source|nCount|nFeature|percent|doublet_score|n_genes|total_counts|pct_counts)", names(meta))
+    out <- lapply(meta[!skip], function(column) { u <- unique(column); if (length(u) <= 500L) u else NULL })
+    out <- Filter(Negate(is.null), out)
+    rm(list = ls(SCRNA_DE_FIELD_CACHE), envir = SCRNA_DE_FIELD_CACHE)
+    assign(key, out, envir = SCRNA_DE_FIELD_CACHE)
+    out
+  }
+  hits <- names(levels)[vapply(levels, function(u) all(values %in% u), logical(1))]
+  # Prefer the user-facing name over Seurat's resolution-specific duplicates.
+  hits[order(grepl("_snn_res|^leiden|^louvain", hits), grepl("^seurat_clusters$", hits))]
+}
+
+scrna_de_population_label <- function(value, column = "") {
+  value <- trimws(as.character(value %||% ""))
+  if (!nzchar(value) || tolower(value) %in% c("all", "all cells", "global")) return("all cells")
+  if (nzchar(column %||% "")) paste0(column, " = ", value) else value
+}
+
+scrna_de_context <- function(project, path) {
+  slug <- scrna_de_file_slug(path)
+  jobs <- scrna_de_job_rows(project)
+  job <- if (NROW(jobs)) jobs[jobs$file_slug == slug, , drop = FALSE] else data.frame()
+  first <- if (NROW(job)) NULL else safe_read_table(path, 1, col_classes = "character")
+  field <- function(name, fallback = "") {
+    value <- if (NROW(job) && name %in% names(job)) job[[name]][[1]] else if (NROW(first) && name %in% names(first)) first[[name]][[1]] else fallback
+    value <- trimws(as.character(value %||% fallback)); if (is.na(value)) fallback else value
+  }
+  comparison <- field("comparison"); reference <- field("reference")
+  if (!nzchar(comparison) || !nzchar(reference)) {
+    pair <- strsplit(field("comparison", sub("__.*$", "", slug)), "_vs_", fixed = TRUE)[[1]]
+    comparison <- gsub("_", " ", pair[[1]] %||% "", fixed = TRUE); reference <- gsub("_", " ", pair[2] %||% "", fixed = TRUE)
+  }
+  group_column <- field("group_column"); if (!nzchar(group_column)) group_column <- field("comparison_field")
+  inferred <- FALSE
+  if (!nzchar(group_column)) {
+    candidates <- scrna_de_infer_group_columns(project, c(comparison, reference))
+    if (length(candidates)) { group_column <- candidates[[1]]; inferred <- TRUE }
+  }
+  population <- scrna_de_population_label(field("annotation_value", field("population", "all")), field("annotation_column"))
+  contrast <- paste0(comparison, " vs ", reference)
+  label <- paste0(if (nzchar(group_column)) paste0(group_column, ": ") else "", contrast, " \u00b7 ", population)
+  list(label = label, group_column = group_column, inferred = inferred, comparison = comparison, reference = reference, population = population, contrast = contrast)
+}
+
+scrna_de_context_ui <- function(context) {
+  column <- if (nzchar(context$group_column)) tags$code(context$group_column) else tags$em("not recorded")
+  div(class = "scrna-de-context",
+    div(class = "scrna-de-context-row",
+      span(class = "scrna-de-context-item", tags$span(class = "scrna-de-context-label", "Metadata column"), column,
+        if (isTRUE(context$inferred)) span(class = "muted small-note", " (inferred from cell metadata)")),
+      span(class = "scrna-de-context-item", tags$span(class = "scrna-de-context-label", "Comparison"), tags$b(context$comparison), " vs ", tags$b(context$reference), span(class = "muted", " (reference)")),
+      span(class = "scrna-de-context-item", tags$span(class = "scrna-de-context-label", "Cells tested"), context$population)),
+    tags$p(class = "muted small-note", paste0("Positive log2 fold change = higher in ", context$comparison, "; negative = higher in ", context$reference, "."))
+  )
 }
 
 scrna_de_result_method_choices <- function(project) {
@@ -16549,7 +16460,8 @@ scrna_completed_de_comparison_catalog <- function(project) {
   paths <- normalizePath(files, winslash = "/", mustWork = FALSE)
   relative <- substring(paths, nchar(root_norm) + 2L)
   method <- ifelse(grepl("cell_level_Wilcoxon|cell_level_differential_expression", basename(paths)), "Cell-level Wilcoxon", "Pseudobulk DESeq2")
-  comparison <- vapply(paths, scrna_de_result_label, character(1), USE.NAMES = FALSE)
+  legacy_global <- basename(paths) %in% c("cell_level_differential_expression.tsv", "pseudobulk_differential_expression.tsv")
+  comparison <- ifelse(legacy_global, "Global comparison", vapply(paths, function(path) scrna_de_context(project, path)$label, character(1), USE.NAMES = FALSE))
   data.frame(label = paste0(comparison, " (", method, ")"), path = paths, method = method, relative = relative, stringsAsFactors = FALSE)
 }
 
@@ -17213,11 +17125,8 @@ scrna_results_explorer_ui <- function(project = NULL, workflow = NULL, selected_
           div(class = "scrna-figure-tools", uiOutput("scrna_violin_controls_ui"), uiOutput("scrna_violin_status_ui")),
           div(class = "scrna-figure-sheet", plotOutput("scrna_expression_violin", height = "64vh"))),
         tabPanel("Marker panels",
-          figure_heading("Marker panels", "Compare the supplied marker programs across clusters or cell-type annotations."),
+          figure_heading("Marker panels", "Expression of the supplied marker genes in each annotated cell type."),
           uiOutput("scrna_marker_panel_ui")),
-        tabPanel("Cluster markers",
-          figure_heading("Cluster marker heatmap", "Up to ten positive markers per cluster, ordered by effect size."),
-          uiOutput("scrna_cluster_marker_heatmap_ui")),
         tabPanel("Differential expression",
           figure_heading("Differential expression", "Explore gene-level results for a completed comparison."),
           uiOutput("scrna_de_result_controls_ui"), uiOutput("scrna_de_result_plots_ui"), table_output("scrna_de_result_table"),
@@ -20687,6 +20596,10 @@ server <- function(input, output, session) {
     } else {
       lapply(non_viewer_tabs, function(tab) showTab("web_main_tabs", tab, session = session))
       showTab("web_main_tabs", "Results Explorer", session = session)
+      if (scrna_single_sample_project(current_project())) {
+        hideTab("web_main_tabs", "Samples & Design", session = session)
+        if (identical(current_tab, "Samples & Design")) updateTabsetPanel(session, "web_main_tabs", selected = "Run Pipeline")
+      }
       if (waiting_inspection) {
         hideTab("web_main_tabs", "Results Explorer", session = session)
         hideTab("web_main_tabs", "Methods", session = session)
@@ -20845,7 +20758,7 @@ server <- function(input, output, session) {
       div(class = "button-row setup-next-actions",
         if (isTRUE(p$external_results)) workspace_tab_button("Results Explorer", "Open results", "btn-primary")
         else tagList(
-          workspace_tab_button("Samples & Design", "Review samples"),
+          if (!scrna_single_sample_project(p)) workspace_tab_button("Samples & Design", "Review samples"),
           workspace_tab_button("Run Pipeline", "Open pipeline", "btn-primary")
         )),
       tags$dl(class = "setup-facts",
@@ -20870,19 +20783,7 @@ server <- function(input, output, session) {
 
   output$design_matrix_help_ui <- renderUI({
     if (is_cutrun_project(current_project())) {
-      return(
-        div(
-          class = "read-source-note",
-          tags$strong("CUT&RUN experimental design"),
-          tags$p(
-            "Each included row is one biological sample. FASTQ filenames may be detected automatically, but cell type, target/mark, condition, replicate, target class, and matched control remain explicit experimental metadata."
-          ),
-          tags$p(
-            class = "muted small-note",
-            "Use inference as a starting point, bulk-edit large groups of samples, then review validation before running native or nf-core CUT&RUN."
-          )
-        )
-      )
+      return(tags$p(class = "muted", "One row per library. Each target (e.g. H3K27me3) needs a matched IgG or input control from the same condition and replicate. Save the design before running the pipeline."))
     }
     if (is_scrna_project(current_project())) {
       return(tags$p(class = "muted", "Each row is one input sample. Save its metadata before running the pipeline."))
@@ -20904,7 +20805,7 @@ server <- function(input, output, session) {
     if (is_scrna_project(current_project())) {
       h3("Sample metadata")
     } else if (is_cutrun_project(current_project())) {
-      h3("CUT&RUN Sample Design")
+      h3("Sample design")
     } else {
       h3("Design Matrix Builder")
     }
@@ -20913,23 +20814,7 @@ server <- function(input, output, session) {
   output$metadata_columns_control_ui <- renderUI({
     p <- current_project()
 
-    if (is_cutrun_project(p)) {
-      return(
-        tagList(
-          tags$p(
-            class = "muted small-note",
-            tags$strong("Core CUT&RUN fields are fixed: "),
-            "cell_type, mark, target_class, seacr_stringency, condition, replicate, control_sample."
-          ),
-          textInput(
-            "metadata_cols",
-            "Optional extra metadata columns",
-            value = isolate(input$metadata_cols) %||% "",
-            placeholder = "e.g. donor, genotype, batch"
-          )
-        )
-      )
-    }
+    if (is_cutrun_project(p)) return(NULL)
     is_single_scrna_input <- is_scrna_project(p) && NROW(scrna_manifest(p)) <= 1L
     label <- "Add metadata columns"
     placeholder <- "e.g. donor, technical_batch"
@@ -20937,69 +20822,43 @@ server <- function(input, output, session) {
     textInput("metadata_cols", label, value = isolate(input$metadata_cols) %||% fallback, placeholder = placeholder)
   })
 
+  # The toolbar hides an empty slot with CSS; keep both slots rendering while
+  # empty, otherwise Shiny suspends a hidden output and it never fills.
+  session$onFlushed(function() {
+    outputOptions(output, "metadata_columns_control_ui", suspendWhenHidden = FALSE)
+    outputOptions(output, "design_matrix_actions_ui", suspendWhenHidden = FALSE)
+  }, once = TRUE)
   output$design_matrix_actions_ui <- renderUI({
     p <- current_project()
 
     if (is_cutrun_project(p)) {
-      return(
-        tagList(
-          div(
-            class = "button-row",
-            actionButton(
-              "scan_fastqs",
-              "Scan FASTQs",
-              class = "btn-primary"
-            ),
-            actionButton(
-              "cutrun_infer_metadata",
-              "Infer missing fields",
-              class = "btn-default"
-            ),
-            actionButton(
-              "cutrun_auto_match_controls",
-              "Auto-match controls",
-              class = "btn-default"
-            ),
-            actionButton(
-              "cutrun_validate_design",
-              "Validate",
-              class = "btn-default"
-            )
-          ),
-
-          div(
-            style = "margin-top:10px;",
-            fileInput(
-              "cutrun_import_design",
-              "Import design CSV / TSV",
-              accept = c(
-                ".csv",
-                ".tsv",
-                ".txt"
-              ),
-              width = "100%"
-            )
-          ),
-
-          div(
-            class = "button-row",
-            actionButton(
-              "add_metadata_col",
-              "Update extra metadata",
-              class = "btn-default"
-            ),
-            actionButton(
-              "add_design_rows",
-              "Add blank row",
-              class = "btn-default"
-            ),
-            downloadButton(
-              "download_cutrun_design",
-              "Export current TSV"
+      return(tagList(
+        div(
+          class = "button-row",
+          actionButton("scan_fastqs", "Find FASTQs & detect samples", class = "btn-primary"),
+          actionButton("cutrun_infer_metadata", "Fill fields from sample names", class = "btn-default"),
+          actionButton("cutrun_auto_match_controls", "Match controls", class = "btn-default")
+        ),
+        tags$details(
+          class = "cutrun-design-more",
+          tags$summary("More tools: parse names, bulk edit, import/export"),
+          div(class = "cutrun-design-more-body",
+            uiOutput("cutrun_name_mapper_ui"),
+            uiOutput("cutrun_bulk_edit_ui"),
+            div(class = "cutrun-design-panel",
+              tags$h4("Import, export and extra columns"),
+              fileInput("cutrun_import_design", "Import design CSV / TSV", accept = c(".csv", ".tsv", ".txt"), width = "100%"),
+              textInput("metadata_cols", "Extra metadata columns", value = isolate(input$metadata_cols) %||% "", placeholder = "e.g. donor, genotype, batch"),
+              tags$p(class = "muted small-note", "Core fields are fixed: cell_type, mark, target_class, seacr_stringency, condition, replicate, control_sample."),
+              div(class = "button-row",
+                actionButton("add_metadata_col", "Update extra columns", class = "btn-default"),
+                actionButton("add_design_rows", "Add blank row", class = "btn-default"),
+                downloadButton("download_cutrun_design", "Export TSV")
+              )
             )
           )
         )
-      )
+      ))
     }
     if (is_scrna_project(current_project())) {
       return(div(
@@ -21790,54 +21649,20 @@ server <- function(input, output, session) {
 
   output$cutrun_design_summary_ui <- renderUI({
     check <- cutrun_design_check()
-
-    if (is.null(check)) {
-      return(NULL)
-    }
-
+    if (is.null(check)) return(NULL)
     summary <- check$summary
-
-    metric <- function(
-      value,
-      label
-    ) {
-      div(
-        class = "cutrun-design-metric",
-        tags$strong(value),
-        tags$span(
-          class = "muted small-note",
-          label
-        )
-      )
+    status <- if (summary$errors > 0L) {
+      span(class = "cutrun-design-badge is-error", icon("circle-exclamation"), paste(summary$errors, if (summary$errors == 1L) "problem to fix" else "problems to fix"))
+    } else if (summary$warnings > 0L) {
+      span(class = "cutrun-design-badge is-warning", icon("triangle-exclamation"), paste("Ready \u00b7", summary$warnings, if (summary$warnings == 1L) "warning" else "warnings"))
+    } else {
+      span(class = "cutrun-design-badge is-ready", icon("check"), "Ready to run")
     }
-
-    div(
-      class = "cutrun-design-summary",
-      metric(
-        summary$total,
-        "Detected rows"
-      ),
-      metric(
-        summary$included,
-        "Included"
-      ),
-      metric(
-        summary$targets,
-        "Targets"
-      ),
-      metric(
-        summary$controls,
-        "Controls"
-      ),
-      metric(
-        summary$errors,
-        "Errors"
-      ),
-      metric(
-        summary$warnings,
-        "Warnings"
-      )
-    )
+    div(class = "cutrun-design-summary",
+      status,
+      span(class = "cutrun-design-counts",
+        tags$b(summary$included), " of ", summary$total, " samples included \u00b7 ",
+        tags$b(summary$targets), " targets \u00b7 ", tags$b(summary$controls), " controls"))
   })
 
 
@@ -21850,18 +21675,7 @@ server <- function(input, output, session) {
 
     issues <- check$issues
 
-    if (!NROW(issues)) {
-      return(
-        div(
-          class = "cutrun-design-panel",
-          tags$h4("Validation"),
-          tags$p(
-            tags$strong("Ready"),
-            " — no CUT&RUN design problems were detected."
-          )
-        )
-      )
-    }
+    if (!NROW(issues)) return(NULL)
 
     errors <- issues[
       issues$severity == "error",
@@ -21937,8 +21751,7 @@ server <- function(input, output, session) {
     }
 
     div(
-      class = "cutrun-design-panel",
-      tags$h4("Validation"),
+      class = "cutrun-design-panel cutrun-design-issues",
 
       if (NROW(errors)) {
         tagList(
@@ -22558,7 +22371,15 @@ server <- function(input, output, session) {
   })
 
   output$design_editor_table <- renderUI({
-    design_form_table_ui(design_state())
+    df <- design_state()
+    if (is_cutrun_project(current_project()) && NROW(df)) {
+      # Lead with the fields that define pairing; keep reads and status last.
+      columns <- design_matrix_columns(df)
+      lead <- c("sample", "mark", "condition", "replicate", "control_sample", "cell_type", "target_class", "seacr_stringency")
+      columns <- c(intersect(lead, columns), setdiff(columns, c(lead, "filename", "status", "include")), intersect(c("filename", "status", "include"), columns))
+      return(div(class = "cutrun-design-table", design_form_table_ui(df, columns = columns)))
+    }
+    design_form_table_ui(df)
   })
   output$scrna_manifest_editor_ui <- renderUI({
     if (!is_scrna_project(current_project())) return(NULL)
@@ -22817,7 +22638,7 @@ server <- function(input, output, session) {
       downstream <- progress_status()
       downstream <- downstream[downstream$step != "nf-core/cutandrun", , drop = FALSE]
       return(tagList(
-        cutrun_nfcore_progress_overview_ui(cutrun_progress_snapshot()),
+        cutrun_nfcore_progress_overview_ui(cutrun_progress_snapshot(), p),
         if (NROW(downstream)) tagList(tags$h4("Downstream analysis"),
           div(class = "status-grid", lapply(seq_len(NROW(downstream)), function(i) {
             div(class = "status-card", div(class = "status-card-top", tags$strong(downstream$step[i]),
@@ -22862,13 +22683,21 @@ server <- function(input, output, session) {
     sample_progress_matrix_ui(sample_progress_state(), "rna_overview_sample_progress_detail")
   })
 
+  output$cutrun_overview_sample_progress_ui <- renderUI({
+    if (!isTRUE(existing_project_selected()) || !is_cutrun_project(current_project())) return(NULL)
+    progress_refresh()
+    p <- current_project()
+    if (is_nfcore_cutrun_project(p)) return(cutrun_nfcore_sample_progress_ui(cutrun_progress_snapshot()))
+    sample_progress_matrix_ui(sample_progress_state(), "cutrun_overview_sample_progress_detail")
+  })
+
   output$atac_overview_sample_progress_ui <- renderUI({
     if (!isTRUE(existing_project_selected()) || !is_atac_project(current_project())) return(NULL)
     progress_refresh()
     sample_progress_matrix_ui(sample_progress_state(), "atac_overview_sample_progress_detail")
   })
 
-  for (id in c("sample_progress_detail_table", "rna_overview_sample_progress_detail", "atac_overview_sample_progress_detail")) {
+  for (id in c("sample_progress_detail_table", "rna_overview_sample_progress_detail", "atac_overview_sample_progress_detail", "cutrun_overview_sample_progress_detail")) {
     output[[id]] <- render_csl_table({
       sample_progress_detail_table(sample_progress_state())
     }, page_length = 20, scroll_y = "520px", escape = -c(3L, 4L), selection = "none")
@@ -22921,12 +22750,8 @@ server <- function(input, output, session) {
     # ONLY nf-core CUT&RUN suppresses the native Run Pipeline step strip.
     # Native CUT&RUN and every other analysis continue using the
     # existing run_pipeline_stepper unchanged.
-    if (
-      !is.null(p) &&
-      is_cutrun_project(p) &&
-      is_nfcore_cutrun_project(p)
-    ) {
-      return(NULL)
+    if (!is.null(p) && is_cutrun_project(p) && is_nfcore_cutrun_project(p)) {
+      return(uiOutput("cutrun_nfcore_run_stepper"))
     }
 
     uiOutput("run_pipeline_stepper")
@@ -23074,179 +22899,47 @@ server <- function(input, output, session) {
       )
 
       if (is_nfcore_cutrun_project(p)) {
-        return(
-          run_page(
-            class = "cutrun-nfcore-run-page",
-
-            tags$style(
-              HTML("
-                .cutrun-nfcore-run-page {
-                  padding: 16px 18px 30px 18px;
-                }
-
-                .cutrun-nfcore-run-page .tool-panel {
-                  padding: 20px 22px !important;
-                  margin-bottom: 18px;
-                  border-radius: 10px;
-                }
-
-                .cutrun-nfcore-run-page .read-source-note {
-                  padding: 18px 20px !important;
-                  margin-bottom: 18px;
-                  border-radius: 10px;
-                }
-
-                .cutrun-nfcore-run-page .row {
-                  margin-left: -10px;
-                  margin-right: -10px;
-                }
-
-                .cutrun-nfcore-run-page [class*='col-'] {
-                  padding-left: 10px;
-                  padding-right: 10px;
-                }
-
-                .cutrun-nfcore-run-page h3,
-                .cutrun-nfcore-run-page h4 {
-                  margin-top: 0;
-                }
-
-                .cutrun-nfcore-run-page p {
-                  line-height: 1.45;
-                }
-
-                .cutrun-nfcore-run-page .cutrun-nfcore-task-line {
-                  overflow-wrap: anywhere;
-                  word-break: break-word;
-                  padding: 5px 0;
-                  margin: 0;
-                  border-bottom: 1px solid #edf1f5;
-                }
-
-                .cutrun-nfcore-log-card {
-                  margin: 14px 16px 24px 16px;
-                  padding: 20px 22px;
-                  border: 1px solid #d9e1ea;
-                  border-radius: 10px;
-                  background: #fff;
-                }
-
-                .cutrun-nfcore-log-card pre {
-                  max-height: 65vh;
-                  overflow: auto;
-                  white-space: pre-wrap;
-                  overflow-wrap: anywhere;
-                  padding: 14px 16px;
-                  border-radius: 8px;
-                }
-              ")
-            ),
-
-            div(
-              class = "read-source-note",
-              tags$h3("nf-core/cutandrun"),
-              tags$p(
-                "Complete CUT&RUN processing through the validated nf-core workflow."
-              ),
-              tags$p(
-                class = "muted small-note",
-                paste0(
-                  "nf-core/cutandrun ",
-                  CUTRUN_NFCORE_VERSION,
-                  " · Nextflow ",
-                  CUTRUN_NFCORE_NEXTFLOW_VERSION,
-                  " · ",
-                  cutrun_reference_resources(p)$label
-                )
+        # One Nextflow run covers every stage, so the page is the bulk layout
+        # with a single tool panel: settings, run button, live status, logs.
+        return(run_page(class = "run-grid cutrun-nfcore-run",
+          tags$details(
+            id = "tool_panel_nf_core_cutandrun",
+            class = "tool-panel",
+            open = NA,
+            tags$summary(
+              div(class = "tool-summary",
+                div(tags$strong("nf-core/cutandrun"),
+                  tags$span(paste0("Trim, align, deduplicate, call peaks and build tracks in one Nextflow run (v",
+                    CUTRUN_NFCORE_VERSION, ", ", cutrun_reference_resources(p)$label, ")."))),
+                div(class = "tool-right", uiOutput("cutrun_nfcore_panel_pill", inline = TRUE))
               )
             ),
-
-            br(),
-
-            fluidRow(
-              column(
-                width = 5,
-
-                div(
-                  class = "tool-panel",
-
-                  tags$h4("Run settings"),
-
-                  selectInput(
-                    "cutrun_nfcore_seacr_stringency",
-                    "SEACR stringency",
-                    choices = c(
-                      "Stringent — recommended" = "stringent",
-                      "Relaxed" = "relaxed"
-                    ),
-                    selected = selected_choice(
-                      input$cutrun_nfcore_seacr_stringency,
-                      c("stringent", "relaxed"),
-                      "stringent"
-                    ),
-                    selectize = FALSE
-                  ),
-
-                  checkboxInput(
-                    "cutrun_nfcore_include_macs2",
-                    "Also run MACS2",
-                    value = isTRUE(
-                      input$cutrun_nfcore_include_macs2
-                    )
-                  ),
-
-                  tags$p(
-                    class = "muted small-note",
-                    "SEACR is the primary peak caller. MACS2 is optional."
-                  ),
-
-                  selectInput(
-                    "cutrun_nfcore_normalisation",
-                    "Track normalisation",
-                    choices = CUTRUN_NFCORE_NORMALISATION_CHOICES,
-                    selected = selected_choice(
-                      input$cutrun_nfcore_normalisation,
-                      unname(CUTRUN_NFCORE_NORMALISATION_CHOICES),
-                      "CPM"
-                    ),
-                    selectize = FALSE
-                  ),
-
-                  tags$p(
-                    class = "muted small-note",
-                    "Spike-in aligns every sample to E. coli K-12 and scales it by 10,000 / E. coli-aligned reads. Use it only when the libraries contain E. coli carry-over or added spike-in DNA: a sample with no E. coli reads is left unscaled. The scale factors are in the MultiQC report and the run's results folder."
-                  )
-                )
+            div(class = "tool-body",
+              div(class = "cutrun-nfcore-settings",
+                selectInput("cutrun_nfcore_seacr_stringency", "SEACR stringency",
+                  choices = c("Stringent (recommended)" = "stringent", "Relaxed" = "relaxed"),
+                  selected = selected_choice(input$cutrun_nfcore_seacr_stringency, c("stringent", "relaxed"), "stringent"),
+                  selectize = FALSE),
+                selectInput("cutrun_nfcore_normalisation", "Track normalisation",
+                  choices = CUTRUN_NFCORE_NORMALISATION_CHOICES,
+                  selected = selected_choice(input$cutrun_nfcore_normalisation, unname(CUTRUN_NFCORE_NORMALISATION_CHOICES), "CPM"),
+                  selectize = FALSE),
+                div(class = "cutrun-nfcore-macs2",
+                  checkboxInput("cutrun_nfcore_include_macs2", "Also call peaks with MACS2", value = isTRUE(input$cutrun_nfcore_include_macs2)))
               ),
-
-              column(
-                width = 7,
-
-                div(
-                  class = "tool-panel",
-
-                  tags$h4("Pipeline status"),
-
-                  uiOutput(
-                    "cutrun_nfcore_status_ui"
-                  ),
-
-                  div(class = "tool-run-actions", uiOutput("cutrun_nfcore_action_buttons_ui"),
-                    view_logs_button("nf-core/cutandrun")),
-
-                  textOutput(
-                    "cutrun_nfcore_message"
-                  )
-                )
-              )
-            ),
-
-            br(),
-
-            tags$h4("Downstream analysis"),
-            downstream_panels
-          )
-        )
+              tags$details(class = "cutrun-nfcore-help",
+                tags$summary("About these settings"),
+                tags$p(class = "muted small-note", "SEACR is the primary peak caller; MACS2 adds a second, optional peak set."),
+                tags$p(class = "muted small-note", "Spike-in normalisation aligns every sample to E. coli K-12 and scales it by 10,000 / E. coli-aligned reads. Use it only when the libraries contain E. coli carry-over or added spike-in DNA; a sample with no E. coli reads is left unscaled. Scale factors are in the MultiQC report."),
+                tags$p(class = "muted small-note", "Differential binding runs afterwards as a CodeSpring step on the nf-core BAMs and peaks.")
+              ),
+              div(class = "tool-run-actions", uiOutput("cutrun_nfcore_action_buttons_ui", inline = TRUE), view_logs_button("nf-core/cutandrun")),
+              textOutput("cutrun_nfcore_message"),
+              uiOutput("cutrun_nfcore_status_ui")
+            )
+          ),
+          downstream_panels
+        ))
       }
 
       normalization_choice <- isolate(cutrun_normalization_choice())
@@ -23857,7 +23550,6 @@ server <- function(input, output, session) {
         conditionalPanel("input.scrna_celltype_source == 'upload'", fileInput("scrna_celltype_upload", "Cell-to-cell-type mapping from laptop", accept = c(".tsv", ".txt")))
       ),
       conditionalPanel("input.scrna_annotation_method != 'reference'",
-        checkboxInput("scrna_find_cluster_markers", "Also calculate marker genes for every cluster", value = ui_state$find_cluster_markers %||% pbmc_example),
         tags$p(class = "muted small-note", "Optional and potentially slow for large datasets.")
       )
     )
@@ -24650,7 +24342,7 @@ server <- function(input, output, session) {
         celltype_source = if (identical(annotation_method, "mapping")) input$scrna_celltype_source %||% "server" else "server",
         reference_source = if (use_retained_reference) "server" else if (identical(annotation_method, "reference")) reference_source else "server",
         reference_label_column = if (identical(annotation_method, "reference")) input$scrna_reference_label_column %||% "" else "",
-        find_cluster_markers = isTRUE(input$scrna_find_cluster_markers),
+        find_cluster_markers = FALSE,
         marker_manual = isolate(scrna_manual_entries(scrna_manual_annotation_sets, p)),
         marker_species = "auto",
         marker_ortholog_file = input$scrna_marker_ortholog_file %||% "",
@@ -24777,168 +24469,53 @@ server <- function(input, output, session) {
     cutrun_nfcore_live_status(status)
   }, priority = 10)
 
+  cutrun_nfcore_state_status <- function(state) {
+    state <- toupper(state %||% "NOT_STARTED")
+    if (state %in% c("SUBMITTED", "PENDING", "CONFIGURING", "RUNNING", "COMPLETING")) return("Active")
+    if (identical(state, "COMPLETED")) return("Complete")
+    if (identical(state, "CANCELLED")) return("Cancelled")
+    if (state %in% c("FAILED", "INCOMPLETE", "TIMEOUT", "OUT_OF_MEMORY")) return("Likely failed")
+    "Not started"
+  }
+
+  output$cutrun_nfcore_panel_pill <- renderUI({
+    p <- current_project()
+    if (is.null(p) || !is_nfcore_cutrun_project(p)) return(NULL)
+    status <- cutrun_nfcore_live_status()
+    status_pill(cutrun_nfcore_state_status(status$state), "nf-core/cutandrun")
+  })
+
+  output$cutrun_nfcore_run_stepper <- renderUI({
+    p <- current_project()
+    if (is.null(p) || !is_nfcore_cutrun_project(p)) return(NULL)
+    progress_refresh()
+    cutrun_nfcore_stepper_ui(cutrun_nfcore_progress_snapshot(p), p, open_panel = "tool_panel_nf_core_cutandrun")
+  })
+
   output$cutrun_nfcore_status_ui <- renderUI({
     p <- current_project()
-
-    if (
-      is.null(p) ||
-      !is_nfcore_cutrun_project(p)
-    ) {
-      return(NULL)
-    }
-
+    if (is.null(p) || !is_nfcore_cutrun_project(p)) return(NULL)
     status <- cutrun_nfcore_live_status()
-
-    if (is.null(status)) {
-      return(NULL)
-    }
-
-    state <- toupper(
-      status$state %||% "NOT_STARTED"
-    )
-
-    state_label <- switch(
-      state,
-      "NOT_STARTED" = "No runs yet",
-      "SUBMITTED" = "Starting",
-      "PENDING" = "Queued",
-      "CONFIGURING" = "Starting",
-      "RUNNING" = "Running",
-      "COMPLETING" = "Finishing",
-      "COMPLETED" = "Completed",
-      "FAILED" = "Failed",
-      "INCOMPLETE" = "Incomplete",
-      "CANCELLED" = "Cancelled",
-      "TIMEOUT" = "Timed out",
-      "OUT_OF_MEMORY" = "Out of memory",
-      "STATUS_ERROR" = "Status unavailable",
-      state
-    )
-
+    if (is.null(status)) return(NULL)
+    state <- toupper(status$state %||% "NOT_STARTED")
     child_jobs <- status$child_jobs
-
-    active_tasks_ui <- NULL
-
-    if (
-      is.data.frame(child_jobs) &&
-      NROW(child_jobs)
-    ) {
-      shown <- utils::head(
-        child_jobs,
-        8L
-      )
-
-      active_tasks_ui <- tagList(
-        tags$hr(),
-        tags$strong("Current Slurm tasks"),
-        lapply(
-          seq_len(NROW(shown)),
-          function(i) {
-            job_name <- if (
-              "job_name" %in% names(shown)
-            ) {
-              as.character(
-                shown$job_name[[i]]
-              )
-            } else {
-              "nf-core task"
-            }
-
-            job_state <- if (
-              "state" %in% names(shown)
-            ) {
-              as.character(
-                shown$state[[i]]
-              )
-            } else {
-              ""
-            }
-
-            elapsed <- if (
-              "elapsed" %in% names(shown)
-            ) {
-              as.character(
-                shown$elapsed[[i]]
-              )
-            } else {
-              ""
-            }
-
-            tags$p(
-              class = "muted small-note cutrun-nfcore-task-line",
-              paste(
-                c(
-                  job_name,
-                  job_state,
-                  elapsed
-                )[
-                  nzchar(
-                    c(
-                      job_name,
-                      job_state,
-                      elapsed
-                    )
-                  )
-                ],
-                collapse = " · "
-              )
-            )
-          }
-        )
-      )
+    tasks <- if (is.data.frame(child_jobs) && NROW(child_jobs)) {
+      shown <- utils::head(child_jobs, 8L)
+      col <- function(name, i, fallback = "") if (name %in% names(shown)) as.character(shown[[name]][[i]]) else fallback
+      tags$details(class = "cutrun-nfcore-tasks",
+        tags$summary(paste(NROW(child_jobs), "Slurm tasks running")),
+        lapply(seq_len(NROW(shown)), function(i) {
+          parts <- c(col("job_name", i, "nf-core task"), col("state", i), col("elapsed", i))
+          tags$p(class = "muted small-note cutrun-nfcore-task-line", paste(parts[nzchar(parts)], collapse = " \u00b7 "))
+        }))
     }
-
-    div(
-      tags$h3(state_label),
-      if (isTRUE(status$has_submission)) view_logs_button("nf-core/cutandrun", label = "Workflow logs"),
-
-      if (identical(state, "NOT_STARTED")) {
-        tags$p(
-          class = "muted small-note",
-          "No nf-core/cutandrun run has been submitted for this project."
-        )
-      } else {
-        tagList(
-          tags$p(
-            class = "muted small-note",
-            paste0(
-              "Controller PID: ",
-              status$controller_pid %||%
-                "not available"
-            )
-          ),
-
-          tags$p(
-            class = "muted small-note",
-            paste0(
-              "Active Slurm tasks: ",
-              status$active_children %||% 0L
-            )
-          )
-        )
-      },
-
-      active_tasks_ui,
-
-      if (nzchar(status$run_dir %||% "")) {
-        tagList(
-          tags$hr(),
-          tags$p(
-            class = "muted small-note status-path",
-            paste(
-              "Run directory:",
-              status$run_dir
-            )
-          )
-        )
-      },
-
-      if (nzchar(status$error %||% "")) {
-        tags$p(
-          class = "text-danger",
-          status$error
-        )
-      }
+    div(class = "cutrun-nfcore-status",
+      if (!identical(state, "NOT_STARTED")) tags$p(class = "muted small-note",
+        paste0("Nextflow controller ", if (nzchar(status$controller_pid %||% "")) paste0("PID ", status$controller_pid) else "not running",
+          " \u00b7 ", status$active_children %||% 0L, " active Slurm tasks. Live per-stage progress is on the Progress tab.")),
+      tasks,
+      if (nzchar(status$run_dir %||% "")) tags$p(class = "muted small-note status-path", paste("Run folder:", status$run_dir)),
+      if (nzchar(status$error %||% "")) tags$p(class = "text-danger", status$error)
     )
   })
 
@@ -25653,9 +25230,9 @@ server <- function(input, output, session) {
     tagList(
       fluidRow(
         column(4, radioButtons("scrna_de_result_method", "Analysis level", choices = method_choices, selected = method, inline = TRUE)),
-        column(8, selectInput("scrna_de_result_file", "Comparison and population", choices = choices, selected = selected, selectize = FALSE))
+        column(8, selectInput("scrna_de_result_file", "Comparison", choices = choices, selected = selected, selectize = FALSE))
       ),
-      tags$p(class = "muted small-note", basename(selected))
+      scrna_de_context_ui(scrna_de_context(p, selected))
     )
   })
   output$scrna_de_result_table <- render_csl_table({
@@ -25902,7 +25479,7 @@ server <- function(input, output, session) {
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     files <- scrna_result_file_choices(p, "^07_marker_annotation_(dotplot|heatmap)_by_(cluster|cell_type)(_panel_[0-9]+)?\\.png$")
     if (!length(files)) return(div(class = "empty-box", "Marker-list dot plots and heatmaps are created when annotation is run with a marker list. Existing annotations made before this update can be regenerated by running marker-list annotation again."))
-    groups <- c("Cluster number" = "cluster", "Cell-type annotation" = "cell_type")
+    groups <- c("Cell type" = "cell_type", "Cluster" = "cluster")
     available_groups <- groups[vapply(unname(groups), function(group) any(grepl(paste0("_by_", group, "(_panel_[0-9]+)?\\.png$"), basename(unname(files)))), logical(1))]
     group_selected <- selected_choice(input$scrna_marker_panel_group, available_groups, unname(available_groups)[[1]])
     files <- files[grepl(paste0("_by_", group_selected, "(_panel_[0-9]+)?\\.png$"), basename(unname(files)))]
@@ -25911,7 +25488,7 @@ server <- function(input, output, session) {
     tagList(
       div(class = "scrna-marker-panel-controls",
         if (length(available_groups) > 1L) div(class = "scrna-marker-panel-control scrna-marker-panel-toggle",
-          tags$span(class = "scrna-marker-panel-control-label", "Group figures by"),
+          tags$span(class = "scrna-marker-panel-control-label", "Group cells by"),
           radioButtons("scrna_marker_panel_group", NULL, choices = available_groups, selected = group_selected, inline = TRUE)
         ) else NULL,
         div(class = "scrna-marker-panel-control scrna-marker-panel-toggle",
@@ -25925,13 +25502,6 @@ server <- function(input, output, session) {
         span(tags$b("Color"), "Relative mean expression within each marker")),
       div(class = "scrna-marker-panel-scroll", image_or_file_ui(selected, "900px"))
     )
-  })
-  output$scrna_cluster_marker_heatmap_ui <- renderUI({
-    progress_refresh()
-    p <- current_project(); if (!is_scrna_project(p)) return(NULL)
-    files <- scrna_result_file_choices(p, "^08_cluster_marker_heatmap\\.png$")
-    if (!length(files)) return(div(class = "empty-box", "Select ‘Also calculate marker genes for every cluster’ and rerun annotation to generate these heatmaps."))
-    image_or_file_ui(unname(files)[[1]], "900px")
   })
   output$scrna_processed_object_download_ui <- renderUI({
     progress_refresh()
@@ -27788,6 +27358,7 @@ server <- function(input, output, session) {
     panel <- switch(input$cutrun_results_tabs %||% "",
       QC = input$cutrun_qc_tabs,
       `Signal & Peaks` = input$cutrun_peak_tabs)
+    if (identical(panel, "Summary")) panel <- "Peak Counts"
     req(length(panel) == 1L, panel %in% c("Alignment", "Signal QC", "Signal Tracks", "Peak QC", "Fragment Size", "Peak Counts", "MACS2 (optional)"))
     invalidateLater(PROGRESS_REFRESH_MS, session)
     progress_refresh()
@@ -27937,7 +27508,15 @@ server <- function(input, output, session) {
     df
   }, page_length = 25, scroll_y = "420px")
   output$cutrun_peak_calling_explorer_summary <- render_csl_table({
+    p <- current_project()
     df <- cutrun_peak_calling_summary_result()
+    if (!NROW(df) && is_nfcore_cutrun_project(p)) {
+      cutrun_nfcore_visible_files[["Peak Counts"]]
+      # Count the published SEACR/MACS2 BEDs directly; fall back to the MultiQC
+      # peak-count report when the BEDs are not available.
+      df <- cutrun_nfcore_peak_count_table(p)
+      if (!NROW(df)) df <- cutrun_nfcore_peak_counts(p)
+    }
     validate(need(NROW(df), "Run Peak-Calling Summary to generate this table."))
     df
   }, page_length = 50, scroll_y = "620px")
@@ -28476,14 +28055,14 @@ server <- function(input, output, session) {
   )
   cutrun_comparison_dirs <- reactivePoll(PROGRESS_REFRESH_MS, session, checkFunc = function() {
     if (!identical(input$web_main_tabs, "Results Explorer") ||
-        !identical(input$cutrun_results_tabs, "Differential Peak Results & Summary") ||
+        !identical(input$cutrun_results_tabs, "Differential Binding") ||
         !is_cutrun_project(current_project())) return(character())
     cutrun_diffbind_result_dirs(current_project())
   }, valueFunc = function() cutrun_diffbind_result_dirs(current_project()))
   output$cutrun_comparison_available <- reactive(length(cutrun_comparison_dirs()) > 0L)
   outputOptions(output, "cutrun_comparison_available", suspendWhenHidden = FALSE)
   output$cutrun_summary_available <- reactive({
-    req(identical(input$cutrun_results_tabs, "Differential Peak Results & Summary"), is_cutrun_project(current_project()))
+    req(identical(input$cutrun_results_tabs, "Differential Binding"), is_cutrun_project(current_project()))
     NROW(cutrun_differential_summary_result()) > 0L
   })
   outputOptions(output, "cutrun_summary_available", suspendWhenHidden = FALSE)

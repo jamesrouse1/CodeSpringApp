@@ -108,5 +108,68 @@ testServer(function(input, output, session) scenic_server(input, output, session
     length(list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive=FALSE)) == n)
 })
 
+writeLines(c("#!/bin/sh",
+  'for arg do',
+  '  case "$arg" in',
+  '    consensus-baseline) echo "Submitted batch job 4301"; exit 0 ;;',
+  '    consensus-seed) echo "Submitted batch job 4302"; exit 0 ;;',
+  '    consensus-aggregate)',
+  '      if [ "$CSL_SCENIC_AGGREGATE_FAIL" = "1" ]; then echo "sbatch: submit limit reached" >&2; exit 1; fi',
+  '      echo "Submitted batch job 4303"; exit 0 ;;',
+  '    coverage) echo "Submitted batch job 4304"; exit 0 ;;',
+  '  esac',
+  'done',
+  'exit 1'), sbatch)
+state <- "RUNNING"
+slurm_scheduler_state <- function(id) state
+newest_run <- function(mode) {
+  dirs <- sort(list.dirs(file.path(scrna_output_dir(p), "scenic"), recursive = FALSE), decreasing = TRUE)
+  dirs[vapply(file.path(dirs, "mode"), scenic_read_status, character(1)) == mode][[1]]
+}
+testServer(function(input, output, session) scenic_server(input, output, session, function() p), {
+  session$flushReact()
+  session$setInputs(scenic_profile = "mouse", scenic_mode = "coverage", submit_scenic = 1L)
+  stopifnot(grepl("Job ID: 4304", output$scenic_receipt, fixed = TRUE))
+  run <- newest_run("coverage")
+  writeLines("Coverage complete", file.path(run, "stage"))
+  writeLines(c("database\tinput_genes\tmapped_genes\tgene_fraction",
+    "promoter.feather\t1000\t850\t0.85"), file.path(run, "coverage.tsv"))
+  card <- function() as.character(scenic_progress_card(p, run))
+  stopifnot(grepl("85.0% (850 of 1000)", card(), fixed = TRUE),
+    grepl("Reference coverage is available below", card(), fixed = TRUE),
+    !grepl("Infer network", card(), fixed = TRUE))
+
+  session$setInputs(scenic_mode = "consensus", scenic_seed_count = 10L, scenic_recurrence = 80,
+    scenic_focus_tf = "Grhl2", submit_scenic = 2L)
+  stopifnot(grepl("baseline 4301 · seed array 4302 · aggregation 4303", output$scenic_receipt, fixed = TRUE))
+  run <- newest_run("consensus")
+  recorded <- tail(read.delim(manifest)$command, 3)
+  stopifnot(grepl("consensus-baseline 10 0.8 Grhl2", recorded[[1]], fixed = TRUE),
+    grepl("--array=1-9%2", recorded[[2]], fixed = TRUE),
+    grepl("--dependency=afterok:4301", recorded[[2]], fixed = TRUE),
+    grepl("_%A_%a.txt", recorded[[2]], fixed = TRUE),
+    grepl("--dependency=afterok:4302", recorded[[3]], fixed = TRUE),
+    all(grepl("--kill-on-invalid-dep=yes", recorded[-1], fixed = TRUE)),
+    file.exists(file.path(run, "worker", "run-scrna-scenic")))
+  for (seed in 777:779) {
+    dir.create(file.path(run, "seeds", as.character(seed)), recursive = TRUE)
+    writeLines("Complete", file.path(run, "seeds", as.character(seed), "stage"))
+  }
+  writeLines("Consensus seeds", file.path(run, "stage"))
+  stopifnot(grepl("3 of 10 seeds complete", card(), fixed = TRUE),
+    !grepl("Regulon scores are available", card(), fixed = TRUE))
+  writeLines("No stable regulons", file.path(run, "stage"))
+  stopifnot(grepl("No regulons met the configured recurrence cutoff", card(), fixed = TRUE),
+    !grepl("Score consensus", card(), fixed = TRUE))
+
+  Sys.setenv(CSL_SCENIC_AGGREGATE_FAIL = "1")
+  session$setInputs(submit_scenic = 3L)
+  stopifnot(grepl("aggregation job did not submit", output$scenic_receipt, fixed = TRUE),
+    grepl("Accepted jobs: 4301, 4302", output$scenic_receipt, fixed = TRUE))
+  Sys.unsetenv("CSL_SCENIC_AGGREGATE_FAIL")
+  session$setInputs(scenic_seed_count = 15L, submit_scenic = 4L)
+  stopifnot(grepl("between 2 and 14", output$scenic_receipt, fixed = TRUE))
+})
+
 unlink(root, recursive = TRUE)
 cat("SCENIC submission, recovery, and progress checks passed.\n")

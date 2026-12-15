@@ -2654,11 +2654,11 @@ assert(
   "reference annotation submits the bundled ortholog table and explains automatic mouse-human conversion"
 )
 assert(
-  grepl('checkboxInput("scrna_find_cluster_markers"', app_text, fixed = TRUE) &&
-    grepl('find_cluster_markers = isTRUE(input$scrna_find_cluster_markers)', app_text, fixed = TRUE) &&
-    grepl('"find_cluster_markers"', app_text, fixed = TRUE) &&
+  !grepl('checkboxInput("scrna_find_cluster_markers"', app_text, fixed = TRUE) &&
+    grepl('find_cluster_markers = FALSE,', app_text, fixed = TRUE) &&
+    !grepl('tabPanel("Cluster markers"', app_text, fixed = TRUE) &&
     grepl("This metadata-only step adds the transferred label", app_text, fixed = TRUE),
-  "cluster-marker discovery is an explicit optional annotation setting rather than an automatic large-cell calculation"
+  "the explorer keeps marker panels only; the UI no longer requests the slow all-cluster marker search"
 )
 assert(
   grepl('button_ui = uiOutput("scrna_annotation_run_button_ui")', app_text, fixed = TRUE) &&

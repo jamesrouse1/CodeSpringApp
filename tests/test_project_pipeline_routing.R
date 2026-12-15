@@ -40,7 +40,7 @@ shiny::testServer(app$MAIN_SERVER, {
   cut <- current_project()
   stopifnot(app$is_nfcore_cutrun_project(cut), cut$data_dir != rna$data_dir,
     grepl('data-run-project="cutrun/example_dataset"', output$run_step_cards$html, fixed = TRUE),
-    grepl("cutrun-nfcore-run-page", output$run_step_cards$html, fixed = TRUE),
+    grepl("tool_panel_nf_core_cutandrun", output$run_step_cards$html, fixed = TRUE),
     !grepl('id="run_star"', output$run_step_cards$html, fixed = TRUE))
   initial <- cutrun_nfcore_live_status()
   status_changes <- 0L
