@@ -46,8 +46,9 @@ scrna_numeric_fields <- function(project, view) {
   candidates <- setdiff(scrna_all_metadata_columns(project, view), c("cell", "UMAP_1", "UMAP_2", "source_barcode"))
   values <- scrna_embedding_table(project, columns = candidates, max_points = 75000L, view = view)
   fields <- intersect(candidates, names(values)[vapply(values, is.numeric, logical(1))])
+  signatures <- grep("^signature__", fields, value = TRUE)
   preferred <- grep("signature|score|aucell|regulon", fields, ignore.case = TRUE, value = TRUE)
-  unique(c(preferred, fields))
+  unique(c(signatures, preferred, fields))
 }
 
 scenic_group_plot <- function(activities, metadata, field) {

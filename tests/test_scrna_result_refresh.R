@@ -4,7 +4,7 @@ library(shiny)
 # Use the production Shiny table fallback so this also works without DT.
 definitions <- parse("app.R")
 app <- new.env(parent = globalenv())
-helpers <- c("%||%", "safe_read_table", "file_size_for", "scrna_output_dir", "analysis_key", "is_scrna_project",
+helpers <- c("%||%", "scrna_embedding_field_label", "safe_read_table", "file_size_for", "scrna_output_dir", "analysis_key", "is_scrna_project",
   "scrna_de_result_file_choices", "scrna_de_display_label", "scrna_de_comparison_label", "scrna_de_result_label",
   "scrna_completed_de_comparison_catalog", "scrna_pathway_plot_for_result", "scrna_de_result_method_choices",
   "scrna_pathway_result_file_choices", "selected_choice", "render_csl_table",

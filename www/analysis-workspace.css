@@ -516,6 +516,7 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .scrna-color-switch label:has(input:checked) { background: #fff; border-color: #a5c7be; color: #124f46; font-weight: 650; }
 .scrna-color-switch label:focus-within, .scrna-start label:focus-within { outline: 2px solid var(--sc-teal); outline-offset: 2px; }
 .scrna-cell-filter #scrna_embedding_filter_values { margin-bottom: 6px; }
+.scrna-control-subhead { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--sc-line); color: var(--sc-ink); font-size: 13px; font-weight: 650; }
 .scrna-cell-filter .shiny-options-group { max-height: 190px; overflow-y: auto; padding: 4px 8px; border: 1px solid var(--sc-line); border-radius: 7px; }
 .scrna-cell-filter .checkbox { margin: 0; }
 .scrna-cell-filter .checkbox label { display: block; padding-block: 4px; overflow-wrap: anywhere; color: var(--sc-ink); font-size: 13px; }

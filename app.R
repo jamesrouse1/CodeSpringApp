@@ -16718,6 +16718,10 @@ scrna_embedding_filter_fields <- function(project, view = "integrated") {
   unique(c(preferred, sort(setdiff(eligible, preferred))))
 }
 
+scrna_embedding_field_label <- function(color_mode = "metadata") {
+  if (identical(color_mode %||% "metadata", "metadata")) "Color by column" else "Filter cells by"
+}
+
 scrna_embedding_filter_value_choices <- function(project, field, view = "integrated") {
   field <- trimws(as.character(field %||% ""))
   if (!nzchar(field)) return(character(0))
@@ -25853,9 +25857,15 @@ server <- function(input, output, session) {
     field <- selected_choice(isolate(input$scrna_embedding_filter_field), field_choices, fields[[1]])
     div(class = "scrna-cell-filter",
       selectizeInput("scrna_embedding_filter_field", width = "100%",
-      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"), label = "Group cells by", choices = field_choices, selected = field),
+      options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"),
+      label = scrna_embedding_field_label(isolate(input$scrna_embedding_color_mode)), choices = field_choices, selected = field),
       uiOutput("scrna_embedding_filter_values_ui"))
   })
+  # The same metadata column colours the map in Metadata mode and only
+  # filters it in the other modes; say which in the picker's label.
+  observeEvent(input$scrna_embedding_color_mode, {
+    updateSelectizeInput(session, "scrna_embedding_filter_field", label = scrna_embedding_field_label(input$scrna_embedding_color_mode))
+  }, ignoreInit = TRUE)
   scrna_filter_choices <- reactive({
     scrna_embedding_stamp()
     p <- current_project(); req(is_scrna_project(p))
@@ -25880,6 +25890,7 @@ server <- function(input, output, session) {
     }
     scrna_filter_context(context)
     tagList(
+      conditionalPanel("input.scrna_embedding_color_mode == 'metadata'", tags$div(class = "scrna-control-subhead", "Filter cells")),
       checkboxGroupInput("scrna_embedding_filter_values", "Visible groups", choices = choices, selected = selected),
       div(class = "button-row",
           actionButton("scrna_embedding_filter_select_all", "Select all", class = "btn-default btn-sm"),
@@ -26047,7 +26058,7 @@ server <- function(input, output, session) {
     if (!length(fields)) return(tags$p("No numeric cell metadata are available."))
     selectizeInput("scrna_map_score", width = "100%",
       options = list(dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"),
-      label = "Signature score or numeric metadata", choices = stats::setNames(fields, scrna_score_labels(fields)),
+      label = "Color by score", choices = stats::setNames(fields, scrna_score_labels(fields)),
       selected = selected_choice(isolate(input$scrna_map_score), fields, fields[[1]]))
   })
   map_field <- reactive({
@@ -26150,7 +26161,7 @@ server <- function(input, output, session) {
     if (!force_discrete && (is.numeric(value) || is.integer(value))) {
       x$.codespring_color <- value
       color_title <- switch(color_mode, marker = marker_gene, score = scrna_score_labels(color_column), color_column)
-      plot <- plotly::plot_ly(x, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", mode = "markers", source = "scrna_embedding", key = ~cell, text = hover, hoverinfo = "text", marker = list(color = x$.codespring_color, colorscale = scrna_expression_colorscale(), showscale = isTRUE(input$scrna_embedding_legend %||% TRUE), colorbar = list(title = list(text = color_title, side = "right"), thickness = 12, len = 0.72, outlinewidth = 0), size = point_size, opacity = opacity))
+      plot <- plotly::plot_ly(x, x = ~UMAP_1, y = ~UMAP_2, type = "scattergl", mode = "markers", source = "scrna_embedding", key = ~cell, text = hover, hoverinfo = "text", showlegend = FALSE, marker = list(color = x$.codespring_color, colorscale = scrna_expression_colorscale(), showscale = isTRUE(input$scrna_embedding_legend %||% TRUE), colorbar = list(title = list(text = color_title, side = "right"), thickness = 12, len = 0.72, outlinewidth = 0), size = point_size, opacity = opacity))
     } else {
       values <- as.character(value); values[is.na(values) | !nzchar(values)] <- "Unassigned"
       validate(need(length(unique(values)) <= 80L, paste0("‘", color_column, "’ has ", length(unique(values)), " distinct values and is not suitable for categorical coloring. Choose a sample, condition, cluster, or cell-type field instead.")))
