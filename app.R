@@ -16517,6 +16517,110 @@ scrna_pathway_nes_plot <- function(path, top_n = 20L) {
       axis.text.y = ggplot2::element_text(colour = "#223E4C"))
 }
 
+# Results record cluster paths; read them from this copy of the results when
+# the app sees the output folder under a different mount.
+scrna_local_result_path <- function(project, path) {
+  path <- trimws(as.character(path %||% ""))
+  if (!nzchar(path) || file.exists(path)) return(path)
+  relative <- sub("^.*/scrna/", "", path)
+  if (identical(relative, path)) return(path)
+  file.path(scrna_output_dir(project), relative)
+}
+
+# Everything needed to redraw one pathway's running enrichment score, taken
+# from the pathway_source table written beside each fgsea result.
+scrna_pathway_source_info <- function(project, ranked_path) {
+  source <- file.path(dirname(ranked_path), sub("^pathway_fgsea_ranked", "pathway_source", basename(ranked_path)))
+  if (!file.exists(source)) return(NULL)
+  info <- tryCatch(utils::read.delim(source, check.names = FALSE, stringsAsFactors = FALSE, quote = ""), error = function(e) NULL)
+  if (!NROW(info)) return(NULL)
+  value <- function(column) if (column %in% names(info)) as.character(info[[column]][[1]]) else ""
+  de <- scrna_local_result_path(project, value("differential_expression_file"))
+  gmt <- scrna_local_result_path(project, value("cached_gmt"))
+  if (!file.exists(gmt)) gmt <- file.path(scrna_output_dir(project), "pathway_libraries", paste0(value("pathway_library"), ".gmt"))
+  if (!file.exists(de) || !file.exists(gmt)) return(NULL)
+  list(de = de, gmt = gmt, species = tolower(value("species")), rank_method = value("rank_method"))
+}
+
+# The same gene ranking scrna_pathway_fgsea.R gives fgsea.
+scrna_pathway_ranks <- function(de_path, species = "human") {
+  de <- tryCatch(utils::read.delim(de_path, check.names = FALSE, stringsAsFactors = FALSE, quote = ""), error = function(e) NULL)
+  if (!NROW(de)) return(NULL)
+  gene_col <- intersect(c("gene", "names", "Gene", "GeneName"), names(de))[1]
+  if (is.na(gene_col)) return(NULL)
+  if ("stat" %in% names(de)) values <- suppressWarnings(as.numeric(de$stat))
+  else if ("scores" %in% names(de)) values <- suppressWarnings(as.numeric(de$scores))
+  else {
+    lfc_col <- intersect(c("avg_log2FC", "avg_logFC", "logfoldchanges", "log2FoldChange"), names(de))[1]
+    p_col <- intersect(c("p_val", "pvals", "pvalue", "p_value"), names(de))[1]
+    if (is.na(lfc_col) || is.na(p_col)) return(NULL)
+    values <- sign(suppressWarnings(as.numeric(de[[lfc_col]]))) * -log10(pmax(suppressWarnings(as.numeric(de[[p_col]])), 1e-300))
+  }
+  genes <- trimws(as.character(de[[gene_col]]))
+  # Mouse results were ranked on mapped human orthologs; upper-case symbols
+  # match those for nearly all genes.
+  if (identical(species, "mouse")) genes <- toupper(genes)
+  keep <- is.finite(values) & nzchar(genes)
+  ranks <- data.frame(gene = genes[keep], rank = values[keep], stringsAsFactors = FALSE)
+  ranks <- ranks[order(abs(ranks$rank), decreasing = TRUE), , drop = FALSE]
+  ranks <- ranks[!duplicated(ranks$gene), , drop = FALSE]
+  sort(stats::setNames(ranks$rank, ranks$gene), decreasing = TRUE)
+}
+
+scrna_read_gmt_pathway <- function(gmt, pathway) {
+  lines <- readLines(gmt, warn = FALSE)
+  names <- sub("\t.*$", "", lines)
+  hit <- match(pathway, names)
+  if (is.na(hit)) hit <- match(gsub("_", " ", pathway, fixed = TRUE), gsub("_", " ", names, fixed = TRUE))
+  if (is.na(hit)) return(character(0))
+  fields <- strsplit(lines[[hit]], "\t")[[1]]
+  genes <- trimws(fields[-c(1L, 2L)])
+  unique(genes[nzchar(genes)])
+}
+
+# A classic GSEA enrichment plot drawn as a single ggplot: the running
+# enrichment score, a tick for each pathway gene, and the ranked list as a
+# red-to-blue strip.
+scrna_pathway_enrichment_plot <- function(ranks, genes, pathway, nes = NA_real_, p_value = NA_real_, groups = NULL) {
+  hits <- names(ranks) %in% genes
+  if (sum(hits) < 2L) return(NULL)
+  n <- length(ranks)
+  weight <- abs(ranks) * hits
+  step <- ifelse(hits, weight / sum(weight), -1 / (n - sum(hits)))
+  es <- cumsum(step)
+  peak <- which.max(abs(es))
+  top <- max(es, 0); bottom <- min(es, 0); span <- max(top - bottom, 0.1)
+  tick_top <- bottom - 0.06 * span; tick_bottom <- bottom - 0.22 * span
+  strip_top <- bottom - 0.27 * span; strip_bottom <- bottom - 0.37 * span
+  curve <- data.frame(rank = seq_len(n), es = es)
+  ticks <- data.frame(rank = which(hits))
+  bins <- unique(round(seq(1, n, length.out = min(n, 400L))))
+  strip <- data.frame(start = c(1, utils::head(bins, -1L) + 0.5), end = bins + 0.5, value = ranks[bins])
+  limit <- stats::quantile(abs(ranks), 0.98, names = FALSE)
+  if (!is.finite(limit) || limit <= 0) limit <- max(abs(ranks), 1)
+  strip$value <- pmax(pmin(strip$value, limit), -limit)
+  labels <- if (is.null(groups)) c("Positive rank", "Negative rank") else paste("Higher in", groups)
+  stats_text <- paste(c(if (is.finite(nes)) sprintf("NES %.2f", nes), if (is.finite(p_value)) paste("adj. p", formatC(p_value, format = "g", digits = 2)),
+    paste(sum(hits), "genes in ranked list")), collapse = "   ·   ")
+  ggplot2::ggplot() +
+    ggplot2::geom_rect(data = strip, ggplot2::aes(xmin = start, xmax = end, ymin = strip_bottom, ymax = strip_top, fill = value)) +
+    ggplot2::scale_fill_gradient2(low = "#2c6fbb", mid = "#f4f4f4", high = "#c0392b", midpoint = 0, guide = "none") +
+    ggplot2::geom_segment(data = ticks, ggplot2::aes(x = rank, xend = rank, y = tick_bottom, yend = tick_top), linewidth = 0.25, colour = "#1f2d33") +
+    ggplot2::geom_hline(yintercept = 0, colour = "#8a9a97", linewidth = 0.35) +
+    ggplot2::geom_vline(xintercept = peak, colour = "#8a9a97", linewidth = 0.35, linetype = "dashed") +
+    ggplot2::geom_line(data = curve, ggplot2::aes(rank, es), colour = "#1f9e6e", linewidth = 0.9) +
+    ggplot2::annotate("text", x = 1, y = strip_bottom - 0.05 * span, label = labels[[1]], hjust = 0, vjust = 1, size = 3.4, colour = "#c0392b") +
+    ggplot2::annotate("text", x = n, y = strip_bottom - 0.05 * span, label = labels[[2]], hjust = 1, vjust = 1, size = 3.4, colour = "#2c6fbb") +
+    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0.01)) +
+    ggplot2::scale_y_continuous(breaks = function(l) { b <- pretty(c(bottom, top), 5); b[b >= bottom - 1e-9 & b <= top + 1e-9] },
+      expand = ggplot2::expansion(mult = c(0.08, 0.05))) +
+    ggplot2::labs(title = gsub("_", " ", pathway, fixed = TRUE), subtitle = stats_text, x = "Gene rank", y = "Running enrichment score") +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(panel.grid.minor = ggplot2::element_blank(), panel.grid.major.x = ggplot2::element_blank(),
+      plot.title = ggplot2::element_text(face = "bold", colour = "#223E4C"),
+      plot.subtitle = ggplot2::element_text(colour = "#5f716d", size = 10))
+}
+
 scrna_pathway_plot_for_result <- function(project, path) {
   if (!length(path) || is.na(path[[1]]) || !nzchar(path[[1]]) || !file.exists(path[[1]])) return("")
   figure <- sub("^pathway_fgsea_ranked", "pathway_fgsea_top20", tools::file_path_sans_ext(basename(path[[1]])))
@@ -17215,7 +17319,8 @@ scrna_results_explorer_ui <- function(project = NULL, workflow = NULL, selected_
           tags$details(class = "scrna-resource-row", tags$summary("Completed comparison manifest"), table_output("scrna_de_manifest"))),
         tabPanel("Pathway analysis",
           figure_heading("Pathway enrichment", "Explore ranked fgsea results for a differential-expression comparison."),
-          uiOutput("scrna_pathway_result_controls_ui"), uiOutput("scrna_pathway_result_plot_ui"), table_output("scrna_pathway_result_table")),
+          uiOutput("scrna_pathway_result_controls_ui"), uiOutput("scrna_pathway_result_plot_ui"),
+          uiOutput("scrna_pathway_detail_ui"), table_output("scrna_pathway_result_table")),
         tabPanel("QC",
           figure_heading("Quality control", "Review filtering by sample and doublet calls by capture."),
           uiOutput("scrna_qc_plot_ui"), h4("QC summary by sample"), table_output("scrna_qc_summary"),
@@ -25384,6 +25489,75 @@ server <- function(input, output, session) {
     req(scrna_pathway_nes_plot(path))
   })
   output$scrna_pathway_nes_plot <- renderPlot(scrna_selected_pathway_plot(), res = 110)
+  # Single-pathway enrichment plots, redrawn from the ranked genes behind the
+  # selected fgsea result.
+  scrna_selected_pathway_result <- reactive({
+    scrna_de_results_stamp()
+    p <- current_project(); req(is_scrna_project(p))
+    choices <- scrna_pathway_result_file_choices(p)
+    path <- selected_choice(input$scrna_pathway_result_file, choices, if (length(choices)) unname(choices)[[1]] else "")
+    req(length(path), nzchar(path[[1]]), file.exists(path[[1]]))
+    table <- safe_read_table(path[[1]], 100000)
+    req(NROW(table), all(c("pathway", "NES") %in% names(table)))
+    p_column <- if ("padj" %in% names(table)) "padj" else "pval"
+    table <- table[order(suppressWarnings(as.numeric(table[[p_column]]))), , drop = FALSE]
+    list(project = p, path = path[[1]], table = table, p_column = p_column)
+  })
+  scrna_pathway_ranks_for_result <- reactive({
+    result <- scrna_selected_pathway_result()
+    info <- scrna_pathway_source_info(result$project, result$path)
+    if (is.null(info)) return(NULL)
+    list(info = info, ranks = scrna_pathway_ranks(info$de, info$species))
+  })
+  output$scrna_pathway_detail_ui <- renderUI({
+    result <- tryCatch(scrna_selected_pathway_result(), error = function(e) NULL)
+    if (is.null(result)) return(NULL)
+    pathways <- as.character(result$table$pathway)
+    labels <- stats::setNames(pathways, gsub("_", " ", pathways, fixed = TRUE))
+    selected <- selected_choice(isolate(input$scrna_pathway_detail), pathways, pathways[[1]])
+    div(class = "scrna-pathway-detail",
+      div(class = "scrna-figure-heading",
+        div(h3("Single pathway"), tags$p("Running enrichment score along the ranked genes, as in bulk RNA-seq GSEA.")),
+        uiOutput("scrna_pathway_detail_download_ui", inline = TRUE)),
+      div(class = "scrna-figure-tools",
+        selectizeInput("scrna_pathway_detail", "Pathway", choices = labels, selected = selected, width = "100%",
+          options = list(dropdownParent = "body"))),
+      div(class = "scrna-figure-sheet", plotOutput("scrna_pathway_detail_plot", height = "460px")),
+      uiOutput("scrna_pathway_leading_edge_ui"))
+  })
+  scrna_pathway_detail_plot_object <- reactive({
+    result <- scrna_selected_pathway_result()
+    pathway <- input$scrna_pathway_detail %||% ""
+    req(nzchar(pathway), pathway %in% result$table$pathway)
+    ranked <- scrna_pathway_ranks_for_result()
+    validate(need(!is.null(ranked) && length(ranked$ranks), "The ranked genes behind this result are not available, so its single-pathway plots cannot be drawn."))
+    genes <- scrna_read_gmt_pathway(ranked$info$gmt, pathway)
+    row <- result$table[match(pathway, result$table$pathway), , drop = FALSE]
+    plot <- scrna_pathway_enrichment_plot(ranked$ranks, genes, pathway, suppressWarnings(as.numeric(row$NES)),
+      suppressWarnings(as.numeric(row[[result$p_column]])), scrna_pathway_comparison_groups(result$path))
+    validate(need(!is.null(plot), "Too few genes from this pathway are in the ranked list to plot."))
+    plot
+  })
+  output$scrna_pathway_detail_plot <- renderPlot(scrna_pathway_detail_plot_object(), res = 110)
+  output$scrna_pathway_leading_edge_ui <- renderUI({
+    result <- tryCatch(scrna_selected_pathway_result(), error = function(e) NULL)
+    pathway <- input$scrna_pathway_detail %||% ""
+    if (is.null(result) || !"leadingEdge" %in% names(result$table) || !pathway %in% result$table$pathway) return(NULL)
+    genes <- strsplit(as.character(result$table$leadingEdge[match(pathway, result$table$pathway)]), "[;, ]+")[[1]]
+    genes <- genes[nzchar(genes)]
+    if (!length(genes)) return(NULL)
+    tags$details(class = "scrna-resource-row", open = NA,
+      tags$summary(sprintf("Leading-edge genes (%d)", length(genes))),
+      tags$p(class = "scrna-leading-edge", paste(genes, collapse = ", ")))
+  })
+  output$scrna_pathway_detail_download_ui <- renderUI({
+    req(tryCatch(!is.null(scrna_pathway_detail_plot_object()), error = function(e) FALSE))
+    downloadButton("scrna_pathway_detail_download", "Download PNG", class = "btn-default btn-sm")
+  })
+  output$scrna_pathway_detail_download <- downloadHandler(
+    filename = function() paste0("pathway_enrichment__", clean_name(input$scrna_pathway_detail %||% "pathway", "pathway"), ".png"),
+    content = function(file) ggplot2::ggsave(file, scrna_pathway_detail_plot_object(), width = 9, height = 5.5, dpi = 220, bg = "white")
+  )
   output$scrna_pathway_plot_download <- downloadHandler(
     filename = function() {
       path <- input$scrna_pathway_result_file %||% "pathway"

@@ -661,3 +661,6 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .cutrun-more-tables[open] > summary, .cutrun-overview-design[open] > summary { margin-bottom: 10px; }
 .pipeline-step .pipeline-step-log { display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .cutrun-nfcore-facts .btn { padding: 1px 8px; margin: 0 2px; vertical-align: baseline; }
+
+.scrna-pathway-detail { margin-top: 22px; }
+.scrna-leading-edge { margin: 8px 0 0; color: var(--sc-ink); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
