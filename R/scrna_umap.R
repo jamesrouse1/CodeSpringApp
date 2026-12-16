@@ -1,3 +1,5 @@
+if (!exists("%||%", mode = "function")) `%||%` <- function(x, y) if (is.null(x)) y else x
+
 # Shared by the Shiny explorer and its Slurm figure worker.
 
 scrna_embedding_auto_point_size <- function(n_cells) {
@@ -33,7 +35,7 @@ scrna_figure_theme <- function() {
     )
 }
 
-scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, point_size, opacity = 0.72, show_legend = TRUE, ranges = list(x = NULL, y = NULL)) {
+scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, point_size, opacity = 0.72, show_legend = TRUE, ranges = list(x = NULL, y = NULL), palette = "default") {
   x$.color_value <- suppressWarnings(as.numeric(values))
   x <- x[is.finite(x$.color_value), , drop = FALSE]
   if (!NROW(x)) return(NULL)
@@ -42,16 +44,31 @@ scrna_continuous_embedding_ggplot <- function(x, values, title, legend_title, po
   x <- x[order(x$.color_value), , drop = FALSE]
   ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2, color = .data$.color_value)) +
     ggplot2::geom_point(size = point_size, alpha = opacity, stroke = 0) +
-    ggplot2::scale_colour_gradientn(name = legend_title, colours = scrna_expression_palette()) +
+    ggplot2::scale_colour_gradientn(name = legend_title, colours = scrna_expression_palette(palette)) +
     ggplot2::coord_fixed(xlim = ranges$x, ylim = ranges$y) +
     ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +
     scrna_figure_theme() +
     ggplot2::theme(legend.position = if (isTRUE(show_legend)) "right" else "none")
 }
 
-scrna_discrete_palette <- function(n) {
+# Figure colour choices. Category palettes never imply an order; score
+# palettes run from low to high.
+SCRNA_DISCRETE_PALETTES <- c("CodeSpring" = "default", "Okabe-Ito (colorblind safe)" = "Okabe-Ito",
+  "Tableau" = "Tableau 10", "Bold" = "Dark 2", "Bright" = "Set 1", "Soft" = "Set 2", "Pastel" = "Pastel 1")
+SCRNA_CONTINUOUS_PALETTES <- c("Blue to red" = "default", "Viridis" = "Viridis", "Magma" = "Inferno",
+  "Mako" = "Mako", "Grey to red" = "grey-red", "Grey to blue" = "grey-blue")
+
+scrna_discrete_palette <- function(n, palette = "default") {
   n <- suppressWarnings(as.integer(n))
   if (is.na(n) || n < 1L) return(character(0))
+  palette <- palette %||% "default"
+  if (!identical(palette, "default") && palette %in% grDevices::palette.pals()) {
+    colors <- unname(grDevices::palette.colors(palette = palette))
+    # Okabe-Ito starts with black; keep it for last so groups read as colours.
+    if (identical(palette, "Okabe-Ito")) colors <- c(colors[-1L], colors[[1L]])
+    if (n > length(colors)) colors <- c(colors, grDevices::hcl.colors(n - length(colors), palette = "Dynamic"))
+    return(colors[seq_len(n)])
+  }
   # Categorical metadata must not imply an ordering. This deliberately
   # shuffled qualitative palette keeps adjacent factor levels visually
   # distinct, while the jpplot gradient is reserved for numeric values.
@@ -68,12 +85,16 @@ scrna_discrete_palette <- function(n) {
   colors[seq_len(n)]
 }
 
-scrna_group_colors <- function(displayed, choices) {
+scrna_group_colors <- function(displayed, choices, palette = "default") {
   groups <- sort(unique(c(as.character(displayed), unname(choices))))
-  stats::setNames(scrna_discrete_palette(length(groups)), groups)
+  stats::setNames(scrna_discrete_palette(length(groups), palette), groups)
 }
 
-scrna_expression_palette <- function() {
+scrna_expression_palette <- function(palette = "default") {
+  palette <- palette %||% "default"
+  if (identical(palette, "grey-red")) return(c("#E3E3E3", "#FCC5A8", "#F4845F", "#D7301F", "#8C0000"))
+  if (identical(palette, "grey-blue")) return(c("#E3E3E3", "#B5D3EA", "#6BAED6", "#2171B5", "#08306B"))
+  if (palette %in% grDevices::hcl.pals()) return(grDevices::hcl.colors(9, palette = palette, rev = palette %in% c("Inferno", "Mako")))
   # Exact fixed anchors from jpplot.cmapjp(): the upper 75% of RdYlBu_r,
   # beginning at light blue and ending at deep red. Explicit hex values keep
   # the R/Plotly dashboard consistent with the Scanpy jpplot colormap.
@@ -168,7 +189,10 @@ scrna_export_plot <- function(x, settings, expression = NULL) {
   plot <- scrna_export_base(x, settings, expression)
   if (length(settings$legend_position) && settings$legend_position %in% c("right", "bottom", "none"))
     plot <- plot + ggplot2::theme(legend.position = settings$legend_position)
-  if (length(settings$title) && nzchar(settings$title)) plot <- plot + ggplot2::labs(title = settings$title)
+  title_mode <- settings$title_mode %||% if (length(settings$title) && nzchar(settings$title)) "custom" else "auto"
+  if (identical(title_mode, "custom") && length(settings$title) && nzchar(settings$title)) plot <- plot + ggplot2::labs(title = settings$title)
+  if (identical(title_mode, "none")) plot <- plot + ggplot2::labs(title = NULL)
+  if (isFALSE(settings$show_count)) plot <- plot + ggplot2::labs(subtitle = NULL)
   if (identical(settings$style, "plain")) plot <- plot + ggplot2::theme(axis.text = ggplot2::element_blank(),
     axis.ticks = ggplot2::element_blank(), axis.title = ggplot2::element_blank())
   if (length(settings$style) && settings$style %in% c("plain", "axes")) plot <- plot + ggplot2::theme(panel.grid = ggplot2::element_blank(), panel.grid.major = ggplot2::element_blank())
@@ -190,17 +214,17 @@ scrna_export_base <- function(x, settings, expression = NULL) {
     index <- match(x$cell, expression$cell)
     if (anyNA(index) || is.null(expression)) stop("Marker-expression values are missing for cells in this embedding.")
     return(scrna_continuous_embedding_ggplot(x, expression$expression[index], title, settings$gene,
-      point_size, opacity, settings$legend, global_ranges) + caption)
+      point_size, opacity, settings$legend, global_ranges, settings$continuous_palette) + caption)
   }
   value <- if (nzchar(settings$field)) x[[settings$field]] else rep("All cells", NROW(x))
   if (is.null(value)) stop("The selected metadata column is missing from the embedding.")
   if (!settings$discrete && is.numeric(value)) {
-    return(scrna_continuous_embedding_ggplot(x, value, title, field_label, point_size, opacity, settings$legend, global_ranges) + caption)
+    return(scrna_continuous_embedding_ggplot(x, value, title, field_label, point_size, opacity, settings$legend, global_ranges, settings$continuous_palette) + caption)
   }
   labels <- as.character(value)
   labels[is.na(labels) | !nzchar(labels)] <- "Unassigned"
   x$.color_value <- labels
-  palette <- scrna_group_colors(labels, settings$groups)
+  palette <- scrna_group_colors(labels, settings$groups, settings$discrete_palette)
   base <- ggplot2::ggplot(x, ggplot2::aes(x = .data$UMAP_1, y = .data$UMAP_2)) +
     ggplot2::coord_fixed(xlim = global_ranges$x, ylim = global_ranges$y, ratio = 1) +
     ggplot2::labs(title = title, x = "UMAP 1", y = "UMAP 2") +

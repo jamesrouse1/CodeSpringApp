@@ -2,7 +2,7 @@ scrna_available_tabs <- function(p, root = scrna_output_dir(p)) {
   figs <- list.files(file.path(root, "figures"))
   coords <- file.exists(file.path(root, "tables", c("input_umap_coordinates.tsv", "umap_coordinates.tsv", "initial_umap_coordinates.tsv", "preintegration_umap_coordinates.tsv")))
   has_map <- any(coords) || any(grepl("umap.*[.]png$", figs, ignore.case = TRUE))
-  c(if (has_map) "Interactive UMAP", if (any(coords)) "Save UMAP",
+  c(if (has_map) "Interactive UMAP",
     if (length(Sys.glob(file.path(root, "scenic", "*", c("activities.tsv.gz", "coverage.tsv", "regulon_recurrence.tsv"))))) "SCENIC",
     if (any(coords) && !is.null(scrna_processed_object_info(p))) "Violins",
     if (any(grepl("^07_marker_annotation_(dotplot|heatmap)", figs))) "Marker panels",

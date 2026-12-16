@@ -488,6 +488,12 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
   display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
 }
 .scrna-canvas-heading { padding: 16px 20px; border-bottom: 1px solid var(--sc-line); }
+.scrna-canvas-heading .scrna-save-figure-button { margin-left: auto; }
+.modal-dialog:has(.scrna-save-figure) { width: min(1240px, 94vw); max-width: none; }
+.scrna-plot-workspace.scrna-save-figure { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.scrna-save-figure .scrna-figure-sheet { min-width: 0; }
+.scrna-save-figure .scrna-figure-sheet img { width: 100%; height: auto; }
+@media (max-width: 900px) { .scrna-plot-workspace.scrna-save-figure { grid-template-columns: 1fr; } }
 #native_results_ui .scrna-canvas-heading h3, #native_results_ui .scrna-plot-controls h3 {
   margin: 0; color: var(--sc-ink); font-size: 17px; line-height: 1.4;
 }

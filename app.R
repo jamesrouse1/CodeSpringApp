@@ -17191,7 +17191,8 @@ scrna_results_explorer_ui <- function(project = NULL, workflow = NULL, selected_
         tabPanel("Interactive UMAP",
           div(class = "scrna-plot-workspace",
             tags$section(class = "scrna-plot-canvas",
-              div(class = "scrna-canvas-heading", h3("Cell map"), textOutput("scrna_map_context", inline = TRUE)),
+              div(class = "scrna-canvas-heading", h3("Cell map"), textOutput("scrna_map_context", inline = TRUE),
+                actionButton("scrna_open_save_figure", "Save figure", icon = icon("download"), class = "btn-default btn-sm scrna-save-figure-button")),
               uiOutput("scrna_embedding_widget_ui"),
               uiOutput("scrna_map_footer")),
             tags$aside(class = "scrna-plot-controls",
@@ -17199,17 +17200,6 @@ scrna_results_explorer_ui <- function(project = NULL, workflow = NULL, selected_
           uiOutput("scrna_selected_cells_ui"),
           tags$details(class = "scrna-resource-row", tags$summary("Saved UMAP figures"), uiOutput("scrna_umap_plot_ui")),
           tags$details(class = "scrna-resource-row", tags$summary("Processed object"), uiOutput("scrna_processed_object_download_ui"))),
-        tabPanel("Save UMAP",
-          div(class = "scrna-plot-workspace",
-            div(class = "scrna-figure-sheet", imageOutput("scrna_save_preview", height = "auto")),
-            div(class = "scrna-plot-controls", h3("Figure settings"),
-              textInput("scrna_save_title", "Figure title", placeholder = "Use the plot title"),
-              selectInput("scrna_save_style", "Axes and grid", c("Axes with grid" = "grid", "Axes only" = "axes", "Hide axes and grid" = "plain")),
-              sliderInput("scrna_save_point_scale", "Point size multiplier", min = 0.25, max = 3, value = 1, step = 0.25),
-              selectInput("scrna_save_legend", "Legend", c("Match viewer" = "match", "Right" = "right", "Below" = "bottom", "Hidden" = "none")),
-              selectInput("scrna_save_size", "Figure size (inches)", c("Landscape · 8.5 × 7" = "landscape", "Square · 7 × 7" = "square", "Wide · 12 × 7" = "wide")),
-              radioButtons("scrna_export_scope", "Cells to export", choices = c("Current view" = "view", "All matching cells" = "full"), inline = TRUE),
-              uiOutput("scrna_export_actions"), uiOutput("scrna_export_history")))),
         tabPanel("SCENIC", h3("Regulon activity by group"), uiOutput("explorer_scenic_results"), plotOutput("explorer_scenic_heatmap")),
         tabPanel("Violins",
           figure_heading("Expression distributions", "Compare a gene or signature across cell populations.",
@@ -25815,7 +25805,7 @@ server <- function(input, output, session) {
         column(4, selectInput("scrna_violin_group", "Separate violins by", choices = group_choices, selected = selected_choice(isolate(input$scrna_violin_group), group_choices, default_group), selectize = FALSE))
       ),
       tags$p(class = "muted small-note", paste(if (length(signatures)) "Signature violins use the saved per-cell scores." else "Run Signature scoring to add per-cell signature scores.",
-        "Gene violins use normalized expression. The upper axis limit is the 98th percentile of the group with the highest mean."))
+        "Gene violins use normalized expression; their upper axis limit is the 98th percentile of the group with the highest mean."))
     )
   })
   output$scrna_violin_status_ui <- renderUI({
@@ -25872,7 +25862,11 @@ server <- function(input, output, session) {
       ggplot2::labs(title = info$label, x = tools::toTitleCase(gsub("_", " ", info$group_label, fixed = TRUE)), y = info$y_label) +
       scrna_figure_theme() +
       ggplot2::theme(panel.grid.major.x = ggplot2::element_blank(), axis.text.x = ggplot2::element_text(angle = if (length(levels) > 6L) 45 else 0, hjust = if (length(levels) > 6L) 1 else 0.5))
-    if (is.finite(y_upper) && y_upper > min(x$value, na.rm = TRUE)) plot <- plot + ggplot2::coord_cartesian(ylim = c(NA_real_, y_upper), expand = FALSE)
+    # Signature scores are dense and can be negative, so show their whole
+    # range. Gene expression keeps the cap, which stops a few very high cells
+    # from flattening every other violin.
+    signature <- identical(input$scrna_violin_value_mode %||% "gene", "signature")
+    if (!signature && is.finite(y_upper) && y_upper > min(x$value, na.rm = TRUE)) plot <- plot + ggplot2::coord_cartesian(ylim = c(NA_real_, y_upper), expand = FALSE)
     plot
   })
   output$scrna_expression_violin <- renderPlot({ scrna_violin_plot_object() }, res = 120)
@@ -26288,6 +26282,42 @@ server <- function(input, output, session) {
       data = list(cells = isolate(scrna_embedding_manual_selection()), context = scrna_zoom_context(),
         zoom = isolate(scrna_current_zoom())))
   })
+  # Figure settings open from the Interactive UMAP in a window, so they stay
+  # out of the way until a map is ready to save. Reopening keeps the choices.
+  observeEvent(input$scrna_open_save_figure, {
+    keep <- function(id, default) isolate(input[[id]]) %||% default
+    showModal(modalDialog(
+      title = "Save UMAP figure", size = "xl", easyClose = TRUE, footer = modalButton("Close"),
+      div(class = "scrna-plot-workspace scrna-save-figure",
+        div(class = "scrna-figure-sheet", imageOutput("scrna_save_preview", height = "auto")),
+        div(class = "scrna-plot-controls", h3("Figure settings"),
+          radioButtons("scrna_save_title_mode", "Title", c("Automatic" = "auto", "Custom" = "custom", "None" = "none"),
+            selected = keep("scrna_save_title_mode", "auto"), inline = TRUE),
+          conditionalPanel("input.scrna_save_title_mode == 'custom'",
+            textInput("scrna_save_title", NULL, value = keep("scrna_save_title", ""), placeholder = "Type a figure title")),
+          checkboxInput("scrna_save_show_count", "Show number of cells", value = keep("scrna_save_show_count", TRUE)),
+          uiOutput("scrna_save_palette_ui"),
+          selectInput("scrna_save_legend", "Legend", c("Match viewer" = "match", "Right" = "right", "Below" = "bottom", "Hidden" = "none"),
+            selected = keep("scrna_save_legend", "match")),
+          selectInput("scrna_save_style", "Axes and grid", c("Axes with grid" = "grid", "Axes only" = "axes", "Hide axes and grid" = "plain"),
+            selected = keep("scrna_save_style", "grid")),
+          sliderInput("scrna_save_point_scale", "Point size multiplier", min = 0.25, max = 3, value = keep("scrna_save_point_scale", 1), step = 0.25),
+          selectInput("scrna_save_size", "Figure size (inches)", c("Landscape · 8.5 × 7" = "landscape", "Square · 7 × 7" = "square", "Wide · 12 × 7" = "wide"),
+            selected = keep("scrna_save_size", "landscape")),
+          radioButtons("scrna_export_scope", "Cells to export", choices = c("Current view" = "view", "All matching cells" = "full"),
+            selected = keep("scrna_export_scope", "view"), inline = TRUE),
+          uiOutput("scrna_export_actions"), uiOutput("scrna_export_history")))))
+  }, ignoreInit = TRUE)
+  output$scrna_save_palette_ui <- renderUI({
+    discrete <- identical(input$scrna_embedding_color_mode %||% "metadata", "metadata")
+    if (discrete) {
+      selectInput("scrna_save_discrete_palette", "Colors", SCRNA_DISCRETE_PALETTES,
+        selected = selected_choice(isolate(input$scrna_save_discrete_palette), SCRNA_DISCRETE_PALETTES, "default"))
+    } else {
+      selectInput("scrna_save_continuous_palette", "Color scale", SCRNA_CONTINUOUS_PALETTES,
+        selected = selected_choice(isolate(input$scrna_save_continuous_palette), SCRNA_CONTINUOUS_PALETTES, "default"))
+    }
+  })
   scrna_export_zoom <- reactive({
     if (identical(input$scrna_export_scope, "full")) return(NULL)
     scrna_current_zoom()
@@ -26304,7 +26334,10 @@ server <- function(input, output, session) {
     field <- if (marker) "" else map_field()
     list(view = view, field = field, gene = gene, filters = scrna_active_embedding_filters(),
       point_scale = input$scrna_save_point_scale %||% 1, legend_position = input$scrna_save_legend %||% "match",
-      title = trimws(input$scrna_save_title %||% ""), style = input$scrna_save_style %||% "grid", size = input$scrna_save_size %||% "landscape",
+      title = trimws(input$scrna_save_title %||% ""), title_mode = input$scrna_save_title_mode %||% "auto",
+      show_count = !isFALSE(input$scrna_save_show_count),
+      discrete_palette = input$scrna_save_discrete_palette %||% "default", continuous_palette = input$scrna_save_continuous_palette %||% "default",
+      style = input$scrna_save_style %||% "grid", size = input$scrna_save_size %||% "landscape",
       discrete = identical(input$scrna_embedding_color_mode %||% "metadata", "metadata"), groups = unname(scrna_filter_choices()),
       point_size = input$scrna_embedding_point_size %||% 2, opacity = input$scrna_embedding_opacity %||% 0.72,
       legend = isTRUE(input$scrna_embedding_legend %||% TRUE),
