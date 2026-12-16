@@ -16466,6 +16466,57 @@ scrna_pathway_result_file_choices <- function(project) {
   stats::setNames(files[keep], labels[keep])
 }
 
+# "pathway_fgsea_ranked__CD8_T_vs_B_cells__global__Library.tsv" -> the two
+# groups, so the bar colours can say which group each pathway is enriched in.
+scrna_pathway_comparison_groups <- function(path) {
+  stem <- tools::file_path_sans_ext(basename(path %||% ""))
+  parts <- strsplit(stem, "__", fixed = TRUE)[[1]]
+  comparison <- if (length(parts) >= 2L) parts[[2]] else ""
+  groups <- strsplit(comparison, "_vs_", fixed = TRUE)[[1]]
+  if (length(groups) != 2L || !all(nzchar(groups))) return(NULL)
+  gsub("_", " ", groups, fixed = TRUE)
+}
+
+scrna_pathway_nes_plot <- function(path, top_n = 20L) {
+  x <- safe_read_table(path, 100000)
+  if (!NROW(x) || !all(c("pathway", "NES") %in% names(x))) return(NULL)
+  p_column <- if ("padj" %in% names(x)) "padj" else if ("pval" %in% names(x)) "pval" else ""
+  if (!nzchar(p_column)) return(NULL)
+  x <- data.frame(pathway = as.character(x$pathway), NES = suppressWarnings(as.numeric(x$NES)),
+    p = suppressWarnings(as.numeric(x[[p_column]])), stringsAsFactors = FALSE)
+  x <- x[is.finite(x$NES) & is.finite(x$p), , drop = FALSE]
+  if (!NROW(x)) return(NULL)
+  x <- head(x[order(x$p, -abs(x$NES)), , drop = FALSE], top_n)
+  x$pathway <- gsub("_", " ", x$pathway, fixed = TRUE)
+  x$pathway <- factor(x$pathway, levels = unique(x$pathway[order(x$NES)]))
+  x$significance <- -log10(pmax(x$p, 1e-300))
+  groups <- scrna_pathway_comparison_groups(path)
+  labels <- if (is.null(groups)) c("Positive NES", "Negative NES") else paste("Enriched in", groups)
+  x$direction <- factor(ifelse(x$NES >= 0, labels[[1]], labels[[2]]), levels = labels)
+  p_label <- if (identical(p_column, "padj")) "Adjusted p-value" else "p-value"
+  limits <- range(c(0, x$significance))
+  if (diff(limits) == 0) limits <- c(0, max(1, limits[[2]]))
+  breaks <- -log10(c(0.5, 0.1, 0.05, 0.01, 0.001, 1e-4, 1e-6, 1e-10, 1e-20))
+  breaks <- breaks[breaks >= limits[[1]] & breaks <= limits[[2]]]
+  if (length(breaks) > 5L) breaks <- breaks[unique(round(seq(1, length(breaks), length.out = 5)))]
+  ggplot2::ggplot(x, ggplot2::aes(NES, pathway)) +
+    # A white base keeps gridlines from showing through the paler bars.
+    ggplot2::geom_col(width = 0.72, fill = "white") +
+    ggplot2::geom_col(ggplot2::aes(fill = direction, alpha = significance), width = 0.72) +
+    ggplot2::geom_vline(xintercept = 0, colour = "#5f716d", linewidth = 0.4) +
+    ggplot2::scale_fill_manual(values = stats::setNames(c("#c0392b", "#2c6fbb"), labels), drop = FALSE, name = NULL,
+      guide = ggplot2::guide_legend(order = 1)) +
+    ggplot2::scale_alpha_continuous(range = c(0.3, 1), limits = limits, name = p_label, breaks = breaks,
+      labels = function(b) formatC(10^-b, format = "g", digits = 2),
+      guide = ggplot2::guide_legend(order = 2, override.aes = list(fill = "#4a4a4a"))) +
+    ggplot2::labs(x = "Normalized enrichment score (NES)", y = NULL,
+      subtitle = sprintf("Top %d pathways by %s; darker bars are more significant", NROW(x), tolower(p_label))) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(panel.grid.major.y = ggplot2::element_blank(), panel.grid.minor = ggplot2::element_blank(),
+      legend.position = "right", plot.subtitle = ggplot2::element_text(colour = "#5f716d", size = 10),
+      axis.text.y = ggplot2::element_text(colour = "#223E4C"))
+}
+
 scrna_pathway_plot_for_result <- function(project, path) {
   if (!length(path) || is.na(path[[1]]) || !nzchar(path[[1]]) || !file.exists(path[[1]])) return("")
   figure <- sub("^pathway_fgsea_ranked", "pathway_fgsea_top20", tools::file_path_sans_ext(basename(path[[1]])))
@@ -16792,15 +16843,13 @@ scrna_gene_select_input <- function(project, input_id, label, selected = "") {
       tags$p(class = "muted small-note", "Enter the gene symbol used in this object, then select Show expression.")
     ))
   }
+  # One searchable picker: the gene catalog is sent from the server as the
+  # user types (see scrna_fill_gene_picker), so long catalogs stay quick.
   div(class = "scrna-marker-gene-control",
-    textInput(
-      paste0(input_id, "_query"),
-    label,
-      value = "",
-      placeholder = "Type a gene symbol, for example CD8A"
-    ),
-    uiOutput(paste0(input_id, "_matches")),
-    if (nzchar(selected)) tags$p(class = "muted small-note", paste("Selected gene:", selected)) else tags$p(class = "muted small-note", "Type to see and choose a suggestion below.")
+    selectizeInput(input_id, label, choices = if (nzchar(selected)) selected else character(0),
+      selected = if (nzchar(selected)) selected else character(0), width = "100%",
+      options = list(placeholder = "Search genes, for example CD8A", maxOptions = 50,
+        dropdownParent = "body", dropdownClass = "selectize-dropdown scrna-map-menu"))
   )
 }
 
@@ -16824,6 +16873,13 @@ scrna_gene_match_input <- function(project, input_id, query) {
   div(class = "scrna-gene-suggestions",
     radioButtons(input_id, NULL, choices = stats::setNames(matches, matches), selected = character(0), inline = TRUE)
   )
+}
+
+scrna_default_gene <- function(project, preferred = c("CD8A")) {
+  genes <- scrna_dashboard_gene_choices(project)
+  hit <- match(tolower(preferred), tolower(genes))
+  hit <- hit[!is.na(hit)]
+  if (length(hit)) genes[[hit[[1]]]] else ""
 }
 
 scrna_violin_gene_input <- function(project, selected = "") {
@@ -25323,10 +25379,28 @@ server <- function(input, output, session) {
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
     choices <- scrna_pathway_result_file_choices(p)
     path <- selected_choice(input$scrna_pathway_result_file, choices, if (length(choices)) unname(choices)[[1]] else "")
-    plot_path <- scrna_pathway_plot_for_result(p, path)
-    if (!nzchar(plot_path)) return(if (length(choices)) div(class = "empty-box", "No enrichment plot is available for this comparison and pathway database."))
-    image_or_file_ui(plot_path, "720px")
+    if (!length(path) || !nzchar(path[[1]])) return(NULL)
+    if (is.null(scrna_pathway_nes_plot(path))) return(div(class = "empty-box", "No enrichment plot is available for this comparison and pathway database."))
+    tagList(
+      div(class = "button-row", downloadButton("scrna_pathway_plot_download", "Download PNG", class = "btn-default btn-sm")),
+      div(class = "scrna-figure-sheet", plotOutput("scrna_pathway_nes_plot", height = "620px")))
   })
+  scrna_selected_pathway_plot <- reactive({
+    scrna_de_results_stamp()
+    p <- current_project(); req(is_scrna_project(p))
+    choices <- scrna_pathway_result_file_choices(p)
+    path <- selected_choice(input$scrna_pathway_result_file, choices, if (length(choices)) unname(choices)[[1]] else "")
+    req(length(path), nzchar(path[[1]]))
+    req(scrna_pathway_nes_plot(path))
+  })
+  output$scrna_pathway_nes_plot <- renderPlot(scrna_selected_pathway_plot(), res = 110)
+  output$scrna_pathway_plot_download <- downloadHandler(
+    filename = function() {
+      path <- input$scrna_pathway_result_file %||% "pathway"
+      paste0(sub("^pathway_fgsea_ranked", "pathway_nes", tools::file_path_sans_ext(basename(path))), ".png")
+    },
+    content = function(file) ggplot2::ggsave(file, scrna_selected_pathway_plot(), width = 10, height = 7, dpi = 220, bg = "white")
+  )
   output$scrna_pathway_result_table <- render_csl_table({
     scrna_de_results_stamp()
     p <- current_project(); if (!is_scrna_project(p)) return(data.frame())
@@ -25661,17 +25735,18 @@ server <- function(input, output, session) {
     if (!is.na(match_index)) target(genes[[match_index]])
     invisible(NULL)
   }
-  output$scrna_violin_gene_matches <- renderUI({
-    p <- current_project()
-    if (!is_scrna_project(p)) return(NULL)
-    scrna_gene_match_input(p, "scrna_violin_gene", input$scrna_violin_gene_query %||% "")
-  })
-  output$scrna_embedding_gene_matches <- renderUI({
-    if (!identical(input$scrna_embedding_color_mode %||% "metadata", "marker")) return(NULL)
-    p <- current_project()
-    if (!is_scrna_project(p)) return(NULL)
-    scrna_gene_match_input(p, "scrna_embedding_gene", input$scrna_embedding_gene_query %||% "")
-  })
+  # Gene pickers render empty; once they are on the page, hand selectize the
+  # project's gene catalog to search on the server.
+  scrna_fill_gene_picker <- function(p, input_id, selected = "") {
+    genes <- scrna_dashboard_gene_choices(p)
+    if (!length(genes)) return(invisible(NULL))
+    selected <- if (nzchar(selected %||% "") && selected %in% genes) selected else character(0)
+    session$onFlushed(function() {
+      updateSelectizeInput(session, input_id, choices = genes, selected = selected, server = TRUE,
+        options = list(placeholder = "Search genes, for example CD8A", maxOptions = 50))
+    }, once = TRUE)
+    invisible(NULL)
+  }
   observeEvent(input$scrna_violin_gene, {
     p <- isolate(current_project())
     if (is_scrna_project(p)) scrna_commit_dashboard_gene(p, input$scrna_violin_gene, scrna_violin_selected_gene)
@@ -25724,7 +25799,14 @@ server <- function(input, output, session) {
     mode_choices <- c("Individual gene" = "gene")
     if (length(signatures)) mode_choices <- c(mode_choices, "Stored signature score" = "signature")
     mode <- selected_choice(isolate(input$scrna_violin_value_mode), mode_choices, "gene")
-    requested_gene <- scrna_violin_selected_gene()
+    # The picker keeps its own value; reading the selection here without
+    # isolate() would rebuild every control each time a gene is chosen.
+    requested_gene <- isolate(scrna_violin_selected_gene())
+    if (!nzchar(requested_gene)) {
+      requested_gene <- scrna_default_gene(p)
+      if (nzchar(requested_gene)) scrna_violin_selected_gene(requested_gene)
+    }
+    scrna_fill_gene_picker(p, "scrna_violin_gene", requested_gene)
     default_group <- if ("cell_type" %in% group_choices) "cell_type" else if ("cluster" %in% group_choices) "cluster" else group_choices[[1]]
     tagList(
       fluidRow(
@@ -25915,7 +25997,13 @@ server <- function(input, output, session) {
     # never while the default metadata UMAP is loading.
     if (!identical(input$scrna_embedding_color_mode %||% "metadata", "marker")) return(NULL)
     p <- current_project(); if (!is_scrna_project(p)) return(NULL)
-    tagList(scrna_gene_select_input(p, "scrna_embedding_gene", "Marker gene", scrna_embedding_selected_gene()),
+    selected <- isolate(scrna_embedding_selected_gene())
+    if (!nzchar(selected)) {
+      selected <- scrna_default_gene(p)
+      if (nzchar(selected)) scrna_embedding_selected_gene(selected)
+    }
+    scrna_fill_gene_picker(p, "scrna_embedding_gene", selected)
+    tagList(scrna_gene_select_input(p, "scrna_embedding_gene", "Marker gene", selected),
       uiOutput("scrna_embedding_marker_status"))
   })
   output$scrna_embedding_widget_ui <- renderUI({

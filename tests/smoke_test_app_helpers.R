@@ -466,8 +466,8 @@ signature_umap <- app_env$scrna_continuous_embedding_ggplot(
 )
 violin_input <- xml2::read_html(as.character(app_env$scrna_violin_gene_input(pbmc_project)))
 assert(
-  identical(xml2::xml_attr(xml2::xml_find_first(violin_input, "//input[@type='text']"), "value"), ""),
-  "the violin gene search starts empty until the user selects a marker"
+  length(xml2::xml_find_all(violin_input, "//select[@id='scrna_violin_gene']/option")) == 0L,
+  "the violin gene picker starts empty when no gene is requested"
 )
 assert(
   "cell_type" %in% app_env$scrna_all_metadata_columns(pbmc_project) &&
