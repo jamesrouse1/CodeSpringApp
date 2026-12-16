@@ -1850,6 +1850,8 @@ legacy_project_from_config <- function(path) {
     counts_only = tolower(vals$counts_only %||% "false") %in% c("true", "t", "yes", "y", "1"),
     source_config = normalizePath(path, winslash = "/", mustWork = FALSE),
     created_at = vals$created_at %||% "",
+    # "hub": started from CodeSpringHub (csp). An ordinary project otherwise; only labelled.
+    origin = tolower(trimws(vals$origin %||% "")),
     saved_at = format(file.info(path)$mtime, "%Y-%m-%dT%H:%M:%S%z"),
     source = "CodeSpringLab config"
   )
@@ -2342,7 +2344,8 @@ write_project_config <- function(project, create_only = FALSE) {
     sprintf("scrna_input_manifest = %s", deparse(project$scrna_input_manifest %||% "")),
     sprintf("scrna_engine = %s", deparse(project$scrna_engine %||% "auto")),
     sprintf("scrna_input_mode = %s", deparse(project$scrna_input_mode %||% "auto")),
-    sprintf("created_at = %s", deparse(project_created_stamp(project)))
+    sprintf("created_at = %s", deparse(project_created_stamp(project))),
+    if (is_hub_project(project)) sprintf("origin = %s", deparse("hub")) else NULL
   )
   if (is_atac_project(project)) {
     ref <- atac_reference_resources(project)
@@ -18097,6 +18100,8 @@ pipeline_welcome_ui <- function(analysis) {
         tags$a(href = paste0("mailto:", contacts[[name]]), contacts[[name]]))))))
 }
 
+is_hub_project <- function(project) identical(project$origin %||% "", "hub")
+
 project_gallery_ui <- function(projects) {
   tagList(
     div(class = "project-gallery-header", tags$p("Your work, ready to continue."),
@@ -18109,7 +18114,7 @@ project_gallery_ui <- function(projects) {
         `data-project-search` = tolower(paste(p$label, id)),
         span(class = "gallery-card-top", span(class = "gallery-project-icon", icon("folder-open")), span(p$analysis)),
         tags$strong(p$label),
-        span(class = "gallery-project-kind", if (isTRUE(p$external_results)) "Imported results" else "Analysis project"),
+        span(class = "gallery-project-kind", if (is_hub_project(p)) "Hub project" else if (isTRUE(p$external_results)) "Imported results" else "Analysis project"),
         if (nzchar(when <- project_time_label(p))) span(class = "gallery-project-date", icon("clock"), when),
         span(class = "gallery-open", "Open project", span(`aria-hidden` = "true", "↗")))
     })),
@@ -20942,7 +20947,8 @@ server <- function(input, output, session) {
       scrna_input_labels(manifest)
     } else if (isTRUE(p$paired_end)) "Paired-end reads" else "Single-end reads"
     tagList(
-      h2(class = "setup-project-name", title = p$label, p$label),
+      h2(class = "setup-project-name", title = p$label, p$label,
+        if (is_hub_project(p)) span(class = "project-origin-badge", title = "Started from CodeSpringHub", "Hub project")),
       div(class = "button-row setup-next-actions",
         if (isTRUE(p$external_results)) workspace_tab_button("Results Explorer", "Open results", "btn-primary")
         else tagList(
@@ -20950,7 +20956,7 @@ server <- function(input, output, session) {
           workspace_tab_button("Run Pipeline", "Open pipeline", "btn-primary")
         )),
       tags$dl(class = "setup-facts",
-        fact("Analysis", p$analysis), fact("Species", genome_species(p)),
+        fact("Analysis", p$analysis), if (is_hub_project(p)) fact("Started from", "CodeSpringHub"), fact("Species", genome_species(p)),
         fact("Input", input_label), fact("Genome", genome_name)),
       tags$section(class = "setup-detail-section",
         h3("Project locations"),
