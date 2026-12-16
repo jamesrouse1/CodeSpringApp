@@ -4,22 +4,27 @@ CodeSpringApp is a Shiny-based control center for fetching public sequencing dat
 
 It is designed for shared HPC environments where analyses should continue running after the browser or app is closed.
 
-## Required Companion Repository
+## Getting Started
 
-CodeSpringApp runs the web interface and uses CodeSpringLab for analysis scripts, reference settings, and the RNA-seq Results Explorer. Install both repositories in your home directory on the server:
+Start CodeSpring from your laptop with CodeSpringLauncher. Connect to the CSHL network or VPN, open **Terminal** on macOS or **Git Bash** on Windows ([Git for Windows](https://gitforwindows.org/)), and paste:
 
 ```bash
-cd ~
-git clone https://github.com/jamesrouse1/CodeSpringLab.git
-git clone https://github.com/jamesrouse1/CodeSpringApp.git
+git clone https://github.com/jamesrouse1/CodeSpringLauncher.git ~/CodeSpringLauncher && bash ~/CodeSpringLauncher/bin/codespring
 ```
 
-CodeSpringLab is mandatory for CodeSpringApp. The launcher expects to find it at `~/CodeSpringLab` unless you set `CSL_CODESPRINGLAB_ROOT` manually.
-CodeSpringApp does not fall back to a developer's or another user's home directory. If the companion repository cannot be found for the current user, startup stops with an explicit path error.
+Enter your CSHL username when asked and complete your usual SSH sign-in. The launcher signs in to a cluster node with your account, installs the current CodeSpringApp and CodeSpringLab there, starts the app, and opens it in your browser through an SSH tunnel.
 
-The launcher derives the account and home directory from the operating system rather than inherited `USER` or `HOME` variables. It refuses to start if the CodeSpringApp checkout, CodeSpringLab checkout, or private app-state directory resolves outside that Unix user's home. Run the explicit `--check-config` diagnostic when those verified paths need to be inspected.
+After the first launch, open a new terminal and run:
 
-Each launch binds only to the server loopback interface and generates a private 64-character access token. Open the complete URL printed by the launcher, including its `?token=...` value. Tunneling to another user's port without that launch's token shows an access-denied page and does not load their projects.
+```bash
+codespring
+```
+
+Each launch updates the launcher, CodeSpringApp and CodeSpringLab to their published `main` branches, so there is nothing to `git pull`. See the [CodeSpringLauncher README](https://github.com/jamesrouse1/CodeSpringLauncher) for details.
+
+### Privacy and shutdown
+
+Each launch binds only to the server loopback interface and generates a private 64-character access token, which the launcher includes in the URL it opens. Tunneling to another user's port without that launch's token shows an access-denied page and does not load their projects.
 
 After the last authorized browser session disconnects, the app process stops automatically after five minutes. Pipeline jobs already submitted to SLURM continue running. Set `CSL_WEB_IDLE_SHUTDOWN_SECONDS` before launching to change the grace period; use `0` to disable automatic shutdown.
 
@@ -44,13 +49,21 @@ For publication and checksum verification, see the shared example data section i
 The server folder browser starts from the current user's home directory and hides dotfiles by default. Folders are selectable for navigation, while visible files are listed separately for confirmation. Typed paths are validated before navigation, and empty, hidden-only, missing, and unreadable folders receive distinct messages.
 
 
-## Run On The Server
+## Running Directly On The Server (Developers)
 
-Use the launcher script. It checks required packages, finds an open server port, starts Shiny, and prints the exact SSH tunnel command to run from your laptop.
+Lab members should use the launcher above. To run a checkout of your own on the server instead, install both repositories in your home directory:
 
-By default, each Unix account receives its own predictable private block of 100 ports, derived from its Unix user ID. This means two people launching CodeSpringApp at the same time do not contend for port `8601`. The launcher selects the first free port in that user's block and prints the exact tunnel command and URL. To deliberately start from a particular port, pass it as an argument (for example, `./run_codespringweb.sh 8601`).
+```bash
+cd ~
+git clone https://github.com/jamesrouse1/CodeSpringLab.git
+git clone https://github.com/jamesrouse1/CodeSpringApp.git
+```
 
-On the server:
+CodeSpringLab is mandatory for CodeSpringApp. The server script expects to find it at `~/CodeSpringLab` unless you set `CSL_CODESPRINGLAB_ROOT` manually. CodeSpringApp does not fall back to a developer's or another user's home directory. If the companion repository cannot be found for the current user, startup stops with an explicit path error.
+
+The script derives the account and home directory from the operating system rather than inherited `USER` or `HOME` variables. It refuses to start if the CodeSpringApp checkout, CodeSpringLab checkout, or private app-state directory resolves outside that Unix user's home.
+
+Each Unix account receives its own predictable private block of 100 ports, derived from its Unix user ID, so two people launching at the same time do not contend for port `8601`. The script selects the first free port in that block. To start from a particular port, pass it as an argument (for example, `./run_codespringweb.sh 8601`).
 
 ```bash
 cd ~/CodeSpringApp
@@ -60,24 +73,17 @@ cd ~/CodeSpringApp
 
 The optional first command prints the verified Unix user and all identity-sensitive paths without starting the app. Every printed path should belong to the logged-in user.
 
-From your laptop, copy the SSH command printed by the launcher. It will use the port that was actually started:
+From your laptop, run the SSH command the script prints, then open the complete private URL it prints, including `?token=...`:
 
 ```bash
 ssh -N -L <PORT>:localhost:<PORT> $USER@<DEV_NODE>
 ```
 
-Then open the complete private URL printed by the launcher:
-
 ```text
 http://localhost:<PORT>/?token=<PRIVATE_TOKEN>
 ```
 
-`<DEV_NODE>` is the node where you ran `./run_codespringweb.sh` (for example,
-`bamdev2`). The launcher detects and prints it automatically. If your cluster
-uses a different SSH alias or gateway, set `CSL_WEB_SSH_HOST` before launching
-to print that address instead.
-
-Example launcher output. The port in your terminal may differ if the default port is already busy:
+`<DEV_NODE>` is the node where you ran `./run_codespringweb.sh` (for example, `bamdev2`). If your cluster uses a different SSH alias or gateway, set `CSL_WEB_SSH_HOST` before launching to print that address instead.
 
 ![CodeSpringApp launcher output](docs/assets/launcher_output.png)
 
