@@ -1,7 +1,7 @@
 library(shiny)
 app <- new.env(parent = globalenv())
 defs <- parse('app.R')
-for (x in defs) if (is.call(x) && identical(x[[1]], as.name('<-')) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% c('%||%', 'selected_choice', 'project_select_choices', 'project_gallery_ui')) eval(x, app)
+for (x in defs) if (is.call(x) && identical(x[[1]], as.name('<-')) && is.symbol(x[[2]]) && as.character(x[[2]]) %in% c('%||%', 'selected_choice', 'project_select_choices', 'project_gallery_ui', 'project_time', 'project_time_label')) eval(x, app)
 srv <- Filter(function(x) is.call(x) && identical(x[[1]], as.name('<-')) && identical(x[[2]], as.name('server')), defs)[[1]][[3]]
 stmts <- as.list(srv[[3]])[-1]
 observers <- Filter(function(x) is.call(x) && identical(x[[1]], as.name('observeEvent')) && paste(deparse(x[[2]]), collapse='') %in% c('input$start_new_project','input$choose_existing_project','input$open_existing_project'), stmts)

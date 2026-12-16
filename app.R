@@ -1849,8 +1849,38 @@ legacy_project_from_config <- function(path) {
     external_results = tolower(vals$external_results %||% "false") %in% c("true", "t", "yes", "y", "1"),
     counts_only = tolower(vals$counts_only %||% "false") %in% c("true", "t", "yes", "y", "1"),
     source_config = normalizePath(path, winslash = "/", mustWork = FALSE),
+    created_at = vals$created_at %||% "",
+    saved_at = format(file.info(path)$mtime, "%Y-%m-%dT%H:%M:%S%z"),
     source = "CodeSpringLab config"
   )
+}
+
+# Projects saved before created_at was recorded fall back to the config
+# file's modification time, which is labelled "Saved" rather than "Created".
+project_created_stamp <- function(project) {
+  stamp <- trimws(project$created_at %||% "")
+  if (nzchar(stamp)) return(stamp)
+  # A project already on disk without a recorded time keeps none: its real
+  # creation time is unknown, and stamping it now would be wrong.
+  if (nzchar(project$source_config %||% "")) return("")
+  format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+}
+
+project_time <- function(project) {
+  parse <- function(x) {
+    x <- trimws(x %||% "")
+    if (!nzchar(x)) return(as.POSIXct(NA))
+    as.POSIXct(x, format = "%Y-%m-%dT%H:%M:%S%z")
+  }
+  created <- parse(project$created_at)
+  if (!is.na(created)) return(list(time = created, label = "Created"))
+  list(time = parse(project$saved_at), label = "Saved")
+}
+
+project_time_label <- function(project) {
+  info <- project_time(project)
+  if (is.na(info$time)) return("")
+  paste(info$label, gsub("\\s+", " ", trimws(format(info$time, "%b %e, %Y, %l:%M %p"))))
 }
 
 legacy_project_config_files <- function() {
@@ -1998,7 +2028,8 @@ discover_projects <- function() {
   projects <- Filter(Negate(is.null), lapply(files, legacy_project_from_config))
   if (!length(projects)) return(list())
   names(projects) <- vapply(projects, `[[`, character(1), "id")
-  projects
+  times <- vapply(projects, function(p) as.numeric(project_time(p)$time), numeric(1))
+  projects[order(-ifelse(is.na(times), -Inf, times), tolower(vapply(projects, `[[`, character(1), "label")))]
 }
 
 new_project_from_inputs <- function(input) {
@@ -2310,7 +2341,8 @@ write_project_config <- function(project, create_only = FALSE) {
     sprintf("counts_only = %s", deparse(isTRUE(project$counts_only))),
     sprintf("scrna_input_manifest = %s", deparse(project$scrna_input_manifest %||% "")),
     sprintf("scrna_engine = %s", deparse(project$scrna_engine %||% "auto")),
-    sprintf("scrna_input_mode = %s", deparse(project$scrna_input_mode %||% "auto"))
+    sprintf("scrna_input_mode = %s", deparse(project$scrna_input_mode %||% "auto")),
+    sprintf("created_at = %s", deparse(project_created_stamp(project)))
   )
   if (is_atac_project(project)) {
     ref <- atac_reference_resources(project)
@@ -17923,6 +17955,7 @@ project_gallery_ui <- function(projects) {
         span(class = "gallery-card-top", span(class = "gallery-project-icon", icon("folder-open")), span(p$analysis)),
         tags$strong(p$label),
         span(class = "gallery-project-kind", if (isTRUE(p$external_results)) "Imported results" else "Analysis project"),
+        if (nzchar(when <- project_time_label(p))) span(class = "gallery-project-date", icon("clock"), when),
         span(class = "gallery-open", "Open project", span(`aria-hidden` = "true", "↗")))
     })),
     tags$p(id = "project_gallery_empty", hidden = NA, role = "status", "No projects match your search."))
