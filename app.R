@@ -11757,7 +11757,7 @@ submit_screen_message <- function(step, sample = "", job_id = "", input_mode = "
   paste(lines, collapse = "\n")
 }
 
-submit_sbatch <- function(project, step, script, args, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0), dependency_condition = "afterok", sbatch_options = character(0), quote_argv = FALSE, array_logs = FALSE) {
+submit_sbatch <- function(project, step, script, args, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0), dependency_condition = "afterok", sbatch_options = character(0), quote_argv = FALSE, array_logs = FALSE, automatic_time = FALSE) {
   log_dir <- file.path(dirname(project$data_dir), "log")
   dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
   tool_slug <- clean_name(log_name, clean_name(step, "job"))
@@ -11816,12 +11816,28 @@ submit_sbatch <- function(project, step, script, args, log_name, input_mode = ""
   }
   out_text <- run_command(cmd)
   job_id <- parse_sbatch_job_id(out_text)
-  # Several legacy wrappers request 48 hours. Retry only an explicit QoS wall-time
-  # rejection, and preserve time limits supplied by the caller.
-  if (!nzchar(job_id) && grepl("QOSMaxWallDurationPerJobLimit", out_text, fixed = TRUE) &&
-      !any(grepl("^(--time($|=)|-t)", sbatch_options)) && file.exists(script) &&
-      any(grepl("^#SBATCH[[:space:]]+--time=2-00:00:00[[:space:]]*$", readLines(script, n = 25L, warn = FALSE)))) {
-    for (limit in c("24:00:00", "12:00:00")) {
+  retry_time <- ""
+  # Retry only a definite rejection. Never shorten a user-specified time or
+  # resubmit an accepted job. Replace the scheduler flag, keeping script arguments intact.
+  if (!nzchar(job_id) && grepl("QOSMaxWallDurationPerJobLimit", out_text, fixed = TRUE)) {
+    limits <- character()
+    times <- grep("^(--time($|=)|-t)", sbatch_options, value = TRUE)
+    if (automatic_time && length(times) == 1L && startsWith(times, "--time=")) {
+      requested <- elapsed_to_seconds(sub("^--time=", "", times))
+      # Avoid submitting a production-scale job with only minutes to finish.
+      candidates <- if (requested >= 8 * 3600) {
+        c("1-00:00:00", "12:00:00", "08:00:00", "04:00:00")
+      } else {
+        c("02:00:00", "01:00:00", "00:30:00")
+      }
+      limits <- candidates[vapply(candidates, elapsed_to_seconds, integer(1)) < requested]
+      scheduler_command <- scheduler_command[scheduler_command != times]
+    } else if (!length(times) && file.exists(script) &&
+               any(grepl("^#SBATCH[[:space:]]+--time=2-00:00:00[[:space:]]*$", readLines(script, n = 25L, warn = FALSE)))) {
+      limits <- c("24:00:00", "12:00:00")
+    }
+    for (limit in limits) {
+      retry_time <- limit
       write(c("", "Rejected sbatch attempt:", out_text), file = submit_log, append = TRUE)
       cmd <- c(scheduler_command, paste0("--time=", limit), script, args)
       write(paste("Retry command:", paste(shQuote(cmd), collapse = " ")), file = submit_log, append = TRUE)
@@ -11834,9 +11850,15 @@ submit_sbatch <- function(project, step, script, args, log_name, input_mode = ""
   manifest <- append_run_manifest(project, step, sample, cmd, target, input_mode, reference, job_id)
   save_job(project, step, cmd, paste(c(out_text, if (nzchar(job_id)) paste("job_id:", job_id), if (nzchar(sample)) paste("sample:", sample), if (nzchar(target)) paste("target:", target), if (nzchar(input_mode)) paste("input_mode:", input_mode), paste("stdout:", stdout), paste("stderr:", stderr), paste("submit_log:", submit_log), paste("manifest:", manifest)), collapse = "\n"))
   if (!nzchar(job_id)) {
+    if (automatic_time && nzchar(retry_time) && grepl("QOSMaxWallDurationPerJobLimit", out_text, fixed = TRUE)) {
+      return(paste0("ERROR: Slurm rejected every time limit for ", step, ", including ", retry_time,
+        ". No job was queued. Check the maximum job duration for your account.\nSubmit log: ", submit_log))
+    }
     return(paste("ERROR: sbatch did not return a job ID for", step, "\nSubmit log:", submit_log, "\nsbatch response:\n", out_text))
   }
-  submit_screen_message(step, sample, job_id, input_mode, dep)
+  receipt <- submit_screen_message(step, sample, job_id, input_mode, dep)
+  if (automatic_time && nzchar(retry_time)) receipt <- paste0(receipt, "\nAdjusted time limit: ", retry_time)
+  receipt
 }
 
 submit_sbatch_wrap <- function(project, step, shell_command, log_name, input_mode = "", sample = "", target = "", reference = "", dependency_ids = character(0)) {
@@ -14563,10 +14585,13 @@ scrna_stage_input_bytes <- function(stage, engine, manifest, out_dir, reference_
   paths <- switch(stage,
     inspect = unique(as.character(manifest$input_path %||% character(0))),
     qc = checkpoint("01_input"),
-    preprocess = checkpoint("02_qc"),
+    pca_preview = , preprocess = checkpoint("02_qc"),
     cluster = checkpoint("03_preprocessed"),
     annotate = c(processed, checkpoint("04_clustered"), reference_file),
-    score = processed,
+    score = {
+      clustered <- checkpoint("04_clustered")
+      if (file.exists(clustered) && (!file.exists(processed) || file.mtime(clustered) > file.mtime(processed))) clustered else processed
+    },
     differential = processed,
     pathway = file.path(out_dir, "tables", "pseudobulk_differential_expression.tsv"),
     unique(as.character(manifest$input_path %||% character(0)))
@@ -14597,7 +14622,7 @@ scrna_stage_resource_options <- function(stage, input_bytes = 0, engine = "auto"
   # on shared SLURM systems while retaining a safe memory margin for PBMC3K.
   preview_scale <- input_bytes < 250 * 1024^2
   profile <- if (heavy && preview_scale) {
-    if (identical(engine, "scanpy")) c(cpus = 4L, memory_gb = 32L) else c(cpus = 4L, memory_gb = 32L)
+    c(cpus = 4L, memory_gb = 32L)
   } else if (heavy && identical(engine, "scanpy")) switch(tier,
     small = c(cpus = 16L, memory_gb = 128L), medium = c(cpus = 20L, memory_gb = 160L),
     large = c(cpus = 24L, memory_gb = 192L), xlarge = c(cpus = 32L, memory_gb = 256L)
@@ -14611,7 +14636,13 @@ scrna_stage_resource_options <- function(stage, input_bytes = 0, engine = "auto"
     small = c(cpus = 10L, memory_gb = 80L), medium = c(cpus = 14L, memory_gb = 112L),
     large = c(cpus = 18L, memory_gb = 144L), xlarge = c(cpus = 24L, memory_gb = 192L)
   )
-  run_time <- if (stage %in% c("preprocess", "cluster", "annotate", "differential")) {
+  run_time <- if (stage == "inspect") {
+    switch(tier, small = "01:00:00", medium = "04:00:00", large = "08:00:00", xlarge = "12:00:00")
+  } else if (preview_scale) {
+    "04:00:00"
+  } else if (tier == "small") {
+    "12:00:00"
+  } else if (stage %in% c("preprocess", "cluster", "annotate", "differential")) {
     if (tier %in% c("large", "xlarge")) "3-00:00:00" else "2-00:00:00"
   } else if (identical(tier, "xlarge")) "2-00:00:00" else "1-00:00:00"
   c(
@@ -14718,7 +14749,7 @@ submit_scrna_object_query_job <- function(project, engine, task, object_path, ou
     c(engine, task, object_path, output_path, value, container_path, object_version),
     "scrna_object_query", paste(task, engine), sample = scope,
     target = output_path, reference = object_path,
-    sbatch_options = scrna_object_query_resource_options(object_path, engine), quote_argv = TRUE
+    sbatch_options = scrna_object_query_resource_options(object_path, engine), quote_argv = TRUE, automatic_time = TRUE
   )
 }
 
@@ -14772,7 +14803,8 @@ submit_scrna_cellranger_jobs <- function(project, transcriptome, expected_cells 
       # name scrna_cellranger_output_dir() looks for (IDs with "-" or "." were never found).
       c(clean_name(sample, "sample"), row$input_path[[1]], fastq_sample, transcriptome, file.path(project$data_dir, "cellranger"), expected_cells, stage_parent, runner),
       "cellranger_count", paste0("CellRanger/9.0.1; expected_cells=", expected_cells, "; BAM disabled; max_parallel=", max_parallel), sample = sample,
-      target = target, reference = transcriptome, dependency_ids = dependency_ids, dependency_condition = "afterany", sbatch_options = resource_options, quote_argv = TRUE
+      target = target, reference = transcriptome, dependency_ids = dependency_ids, dependency_condition = "afterany",
+      sbatch_options = resource_options, quote_argv = TRUE, automatic_time = TRUE
     )
   }
   # Keep a small fixed number of Cell Ranger jobs active. Each lane is a SLURM
@@ -15035,7 +15067,8 @@ submit_scrna_reference_inspection <- function(project, reference_file) {
     project, "Inspect reference labels", qsub, c(reference_file, output_path, runner),
     "scrna_reference_labels", paste("Seurat reference", basename(reference_file)),
     target = output_path, reference = reference_file,
-    sbatch_options = scrna_stage_resource_options("inspect", file_size_for(reference_file), "seurat")
+    sbatch_options = scrna_stage_resource_options("inspect", file_size_for(reference_file), "seurat"),
+    quote_argv = TRUE, automatic_time = TRUE
   )
   list(message = message, output_path = output_path, reference_file = reference_file, job_id = parse_sbatch_job_id(message))
 }
@@ -15302,7 +15335,10 @@ submit_scrna_pipeline_job <- function(project, stage = "inspect", engine = "auto
   scanpy_container_path <- if (identical(resolved_engine, "scanpy")) scanpy_container_check()$path else ""
   input_bytes <- scrna_stage_input_bytes(stage, resolved_engine, manifest, out_dir, reference_file)
   sbatch_options <- scrna_stage_resource_options(stage, input_bytes, resolved_engine)
-  submit_sbatch(project, step_label, qsub, c(runner, resolved_engine, manifest_path, out_dir, params_path, stage, scanpy_container_path), "scrna_pipeline", paste(stage, resolved_engine, normalization, integration), target = file.path(out_dir, paste0("_STAGE_", toupper(stage), "_COMPLETE")), reference = resolved_engine, sbatch_options = sbatch_options, quote_argv = TRUE)
+  submit_sbatch(project, step_label, qsub, c(runner, resolved_engine, manifest_path, out_dir, params_path, stage, scanpy_container_path),
+    "scrna_pipeline", paste(stage, resolved_engine, normalization, integration),
+    target = file.path(out_dir, paste0("_STAGE_", toupper(stage), "_COMPLETE")), reference = resolved_engine,
+    sbatch_options = sbatch_options, quote_argv = TRUE, automatic_time = TRUE)
 }
 
 submit_star_jobs <- function(project, trimmed = FALSE, samples = NULL) {
@@ -26635,7 +26671,8 @@ server <- function(input, output, session) {
       if (isTRUE(p$external_results)) p$data_dir <- file.path(root, "work", "data")
       receipt <- tryCatch(submit_sbatch(p, "UMAP figure export", file.path(APP_ROOT, "bin", "export-scrna-umap"),
         c(file.path(R.home("bin"), "Rscript"), file.path(APP_ROOT, "R", "scrna_umap.R"), directory),
-        "umap_export", sample = id, target = file.path(directory, "figures", "umap.png"), quote_argv = TRUE),
+        "umap_export", sample = id, target = file.path(directory, "figures", "umap.png"),
+        sbatch_options = "--time=02:00:00", quote_argv = TRUE, automatic_time = TRUE),
         error = function(e) paste("ERROR:", conditionMessage(e)))
       job <- parse_sbatch_job_id(receipt)
       if (!nzchar(job)) {

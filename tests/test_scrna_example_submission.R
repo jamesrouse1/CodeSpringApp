@@ -18,7 +18,9 @@ app$LAST_PROJECT_PATH <- file.path(root, "last_project.txt")
 app$LAST_ANALYSIS_PATH <- file.path(root, "last_analysis.txt")
 app$PROJECT_CONFIG_ROOT <- file.path(root, "projects")
 submission_args <- list()
-app$submit_sbatch <- function(project, step, script, args, ...) {
+app$submit_sbatch <- function(project, step, script, args, ..., sbatch_options, automatic_time) {
+  expected <- if (args[[6L]] == "inspect") "--time=01:00:00" else "--time=04:00:00"
+  stopifnot(isTRUE(automatic_time), identical(grep("^--time=", sbatch_options, value = TRUE), expected))
   submission_args[[length(submission_args) + 1L]] <<- args
   paste("Submitted batch job", length(submission_args))
 }
