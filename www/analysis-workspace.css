@@ -650,12 +650,6 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .cutrun-nfcore-launchbar .run-message-alert strong { margin: 0; }
 .cutrun-nfcore-run .tool-panel:has(> summary #cutrun_nfcore_panel_pill .status-pill.active) { border-color: #f0c36d; }
 .cutrun-nfcore-run .tool-panel:has(> summary #cutrun_nfcore_panel_pill .status-pill.active) > summary { background: #fff8e6; }
-.rna-nextflow-panel { padding: 18px; border-left: 4px solid var(--cs-accent, #287c70); }
-.rna-nextflow-heading h3 { margin: 0 0 6px; font-size: 17px; font-weight: 650; }
-.rna-nextflow-heading p { margin: 0 0 14px; }
-.rna-nextflow-panel:has(.rna-nextflow-receipt .status-pill.active) { border-left-color: #d99a15; }
-.rna-nextflow-panel .rna-nextflow-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0 0; padding: 10px 12px; }
-.rna-nextflow-receipt strong { margin: 0; }
 .cutrun-nfcore-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 18px; align-items: end; }
 .cutrun-nfcore-settings .checkbox { margin-top: 0; margin-bottom: 15px; }
 .cutrun-nfcore-help, .cutrun-nfcore-tasks { margin: 2px 0 10px; }

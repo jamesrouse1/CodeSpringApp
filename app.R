@@ -573,7 +573,6 @@ if (!file.exists(SAREK_MANIFEST_SHINY)) stop("Sarek Shiny module is missing: ", 
 if (!file.exists(CUTRUN_NFCORE_HELPERS)) stop("CUT&RUN nf-core helpers are missing: ", CUTRUN_NFCORE_HELPERS)
 source(file.path(APP_ROOT, "R", "scrna_umap.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "scrna_advanced.R"), local = TRUE)
-source(file.path(APP_ROOT, "R", "rna_nextflow.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "methods_references.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "workflow_methods.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "run_step_completion.R"), local = TRUE)
@@ -5612,6 +5611,12 @@ format_elapsed_seconds <- function(seconds) {
 
 active_slurm_states <- function() {
   c("PENDING", "CONFIGURING", "COMPLETING", "RUNNING", "SUSPENDED", "Submitted")
+}
+
+# Prevent individual RNA-seq submissions from overlapping any previously queued full workflow.
+rna_nextflow_active <- function(jobs) {
+  NROW(jobs) > 0L && all(c("step", "slurm_state") %in% names(jobs)) &&
+    any(canonical_job_step(jobs$step) == "RNA-seq Nextflow" & jobs$slurm_state %in% active_slurm_states(), na.rm = TRUE)
 }
 
 recent_submission <- function(time, max_age_seconds = 300, now = Sys.time()) {
@@ -23455,15 +23460,6 @@ server <- function(input, output, session) {
     )
     if (isTRUE(p$counts_only)) return(run_page(class = "run-grid", differential_cards))
     run_page(class = "run-grid",
-      if (!isTRUE(p$external_results)) div(class = "tool-panel rna-nextflow-panel",
-        div(class = "rna-nextflow-heading",
-          tags$h3("Run RNA-seq with Nextflow"),
-          tags$p(class = "muted", "Run all included FASTQ samples through Cutadapt, FastQC, FastQ Screen, STAR, featureCounts and count matrix generation in one scheduled workflow.")),
-        checkboxInput("rna_nextflow_include_deseq", "Include DESeq2 using the selected design and comparisons", value = if (is.null(input$rna_nextflow_include_deseq)) TRUE else isTRUE(input$rna_nextflow_include_deseq)),
-        conditionalPanel("input.rna_nextflow_include_deseq", selectizeInput("rna_nextflow_genesets", "Optional GSEA libraries", choices = GSEAPY_GENESET_OPTIONS, selected = isolate(input$rna_nextflow_genesets), multiple = TRUE)),
-        tags$p(class = "muted small-note", "Uses the current adapter, minimum read length, feature attribute and genome settings. Trimmed reads are used for QC and alignment. Re-running refreshes results for the included samples."),
-        actionButton("run_rna_nextflow", "Run full RNA-seq pipeline", icon = icon("play"), class = "btn-primary"),
-        uiOutput("rna_nextflow_receipt_ui")),
       tool_panel("Cutadapt", status, "Trim adapters and short reads from raw FASTQs.",
         tagList(
           uiOutput("rna_cutadapt_samples_ui"),
@@ -24770,59 +24766,6 @@ server <- function(input, output, session) {
   observeEvent(input$run_scrna_score, submit_scrna_stage("score"), ignoreInit = TRUE)
   observeEvent(input$run_scrna_differential, submit_scrna_stage("differential"), ignoreInit = TRUE)
   observeEvent(input$run_scrna_pathway, submit_scrna_stage("pathway"), ignoreInit = TRUE)
-  rna_nextflow_message_state <- reactiveVal(NULL)
-  observeEvent(input$run_rna_nextflow, {
-    p <- current_project()
-    defaults <- default_adapter_pair(p)
-    adapter1 <- selected_adapter_value(input$rna_cutadapt_adapter1 %||% defaults[["r1"]], input$rna_cutadapt_adapter1_custom)
-    adapter2 <- selected_adapter_value(input$rna_cutadapt_adapter2 %||% defaults[["r2"]], input$rna_cutadapt_adapter2_custom)
-    comparisons <- if (isTRUE(input$rna_nextflow_include_deseq)) input$deseq_comparisons %||% input$deseq_comparison %||% character() else character()
-    result <- tryCatch(with_action_progress("Submitting RNA-seq Nextflow workflow", {
-      if (isTRUE(input$rna_nextflow_include_deseq) && !length(comparisons)) stop("Select comparisons in the DESeq2 panel or uncheck DESeq2 to generate counts only.")
-      submit_rna_nextflow(p, adapter1, adapter2, input$cutadapt_min_length %||% "20",
-        input$feature_attr %||% if (identical(genome_species(p), "maize")) "gene_id" else "gene_name",
-        compare_col = input$deseq_compare_col %||% "", reference = input$deseq_reference %||% "",
-        comparisons = comparisons, model_cols = input$deseq_model_cols %||% character(),
-        model_value = input$deseq_model_subset %||% "", genesets = if (length(comparisons)) input$rna_nextflow_genesets %||% character() else character())
-    }), error = function(e) list(message = conditionMessage(e), job_id = "", path = ""))
-    rna_nextflow_message_state(c(list(project = p$id), result))
-    finish_submit_refresh()
-  }, ignoreInit = TRUE)
-
-  output$rna_nextflow_receipt_ui <- renderUI({
-    p <- current_project()
-    receipt <- rna_nextflow_message_state()
-    all_jobs <- job_history_state()
-    jobs <- if (NROW(all_jobs) && "step" %in% names(all_jobs)) filter_jobs_by_tool(all_jobs, RNA_NEXTFLOW_STEP) else data.frame()
-    if (!is.null(receipt) && identical(receipt$project, p$id) && !nzchar(receipt$job_id))
-      return(div(class = "run-message-alert error", tags$strong("Action needed"), receipt$message))
-    if (NROW(jobs)) {
-      job <- tail(jobs, 1L)
-      status <- job$slurm_state[[1]] %||% "Submitted"
-      run_path <- dirname(job$target[[1]] %||% "")
-      trace_path <- file.path(run_path, "trace.tsv")
-      trace <- if (file.exists(trace_path)) safe_read_table(trace_path) else data.frame()
-      completed <- if (NROW(trace) && "status" %in% names(trace)) sum(trace$status %in% c("COMPLETED", "CACHED")) else 0L
-      state <- if (status %in% active_slurm_states()) {
-        "Active"
-      } else if (identical(status, "COMPLETED")) {
-        "Complete"
-      } else if (startsWith(status, "CANCELLED")) {
-        "Cancelled"
-      } else if (status %in% c("FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL")) {
-        "Likely failed"
-      } else "Not started"
-      return(div(class = "run-message-alert rna-nextflow-receipt", role = "status",
-        tags$strong("Nextflow controller"),
-        tags$span(class = paste("status-pill", status_css_key(state)), status),
-        tags$span(paste("Job ID", job$job_id[[1]], if (completed) paste0(" · ", completed, " completed tasks") else "")),
-        view_logs_button(RNA_NEXTFLOW_STEP, job$job_id[[1]], "View logs")))
-    }
-    if (!is.null(receipt) && identical(receipt$project, p$id) && nzchar(receipt$job_id))
-      div(class = "run-message-alert rna-nextflow-receipt", role = "status", tags$strong("Nextflow workflow submitted"),
-        status_pill("Active"), tags$span(paste("Job ID", receipt$job_id)), view_logs_button(RNA_NEXTFLOW_STEP, receipt$job_id, "View logs"))
-  })
-
   observeEvent(input$run_fastqc, {
     trimmed <- isTRUE(input$fastqc_use_trimmed)
     p <- current_project()
