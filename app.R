@@ -4432,9 +4432,10 @@ deseq_settings_controls <- function(project, compare_col = "", reference = "", c
           selectize = FALSE, width = "100%")),
       if (length(counts)) tags$p(class = "muted small-note",
         paste(paste0(names(counts), " (", as.integer(counts), ")"), collapse = " · ")),
-      selectizeInput("deseq_model_cols", "Model variables (optional)", choices = covariate_choices,
-        selected = selected_covariates, multiple = TRUE, width = "100%",
-        options = list(plugins = list("remove_button"), placeholder = "Select batch, sex, donor, or other metadata")),
+      checkboxGroupInput("deseq_model_cols", "Model variables (optional)", choices = covariate_choices,
+        selected = selected_covariates, inline = TRUE, width = "100%"),
+      if (!length(covariate_choices) && nzchar(selected_col)) tags$p(class = "muted small-note",
+        "No other metadata columns have multiple values. To include batch or donor, save those values in the Design Matrix Builder."),
       if (length(model_values)) tags$details(class = "deseq-sample-subset", open = if (nzchar(model_value)) NA else NULL,
         tags$summary("Sample subset (optional)"),
         selectInput("deseq_model_subset", "Analyze samples from", choices = c("All models" = "", stats::setNames(model_values, model_values)),
@@ -25138,7 +25139,9 @@ server <- function(input, output, session) {
   observeEvent(input$run_deseq2, {
     project <- current_project()
     model_value <- input$deseq_model_subset %||% ""
-    if (!length(deseq_subset_values(project))) model_value <- ""
+    if (!model_value %in% deseq_subset_values(project)) model_value <- ""
+    model_cols <- intersect(input$deseq_model_cols %||% character(0),
+      deseq_model_columns(project, input$deseq_compare_col, model_value))
     comparisons <- unique(as.character(input$deseq_comparisons %||% character(0)))
     comparisons <- comparisons[nzchar(comparisons) & comparisons != input$deseq_reference]
     if (!length(comparisons)) {
@@ -25157,7 +25160,7 @@ server <- function(input, output, session) {
             comparison,
             "NoRedundant",
             FALSE,
-            input$deseq_model_cols %||% character(0),
+            model_cols,
             model_value
           ), error = function(error) paste("ERROR:", conditionMessage(error)))
         }, character(1)), list(message = ""), unit = "comparison"),
@@ -25167,7 +25170,7 @@ server <- function(input, output, session) {
           "vs",
           input$deseq_reference,
           paste0("(", length(comparisons), " independent comparison job(s))"),
-          paste0("model ~ ", paste(c(input$deseq_model_cols %||% character(0), input$deseq_compare_col), collapse = " + "))
+          paste0("model ~ ", paste(c(model_cols, input$deseq_compare_col), collapse = " + "))
         )
       )
     }

@@ -656,6 +656,24 @@ body > .container-fluid > .row:has(.tab-pane.active > #native_results_ui) .works
 .cutrun-nfcore-help > summary, .cutrun-nfcore-tasks > summary { cursor: pointer; color: #1f6f5c; font-size: 13px; font-weight: 600; }
 .deseq-settings-form { max-width: 780px; }
 .deseq-contrast-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+#deseq_model_cols .shiny-options-group { display: flex; flex-wrap: wrap; gap: 8px; }
+#deseq_model_cols .checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--cs-rule, #cbd8de);
+  border-radius: 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#deseq_model_cols input[type="checkbox"] { position: static; flex: none; margin: 0; accent-color: var(--cs-accent); }
+#deseq_model_cols .checkbox-inline:is(:hover, :focus-within, :has(:checked)) {
+  border-color: var(--cs-accent);
+  background: #edf7f4;
+}
 .deseq-sample-subset { margin: 4px 0 12px; }
 .deseq-sample-subset > summary { padding: 5px 0; color: #52647a; font-size: 13px; }
 .deseq-sample-subset .form-group { margin-top: 8px; }

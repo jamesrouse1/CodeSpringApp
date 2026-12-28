@@ -27,13 +27,24 @@ stopifnot(identical(deseq_compare_values(project, "treatment", "LineA"), c("Cont
 controls <- xml2::read_html(as.character(deseq_settings_controls(project, "treatment", "Control", "Treated", "batch", "LineA")))
 stopifnot(length(xml2::xml_find_all(controls, "//a[@data-value='model' or @data-value='comparison']")) == 0L,
           identical(xml2::xml_attr(xml2::xml_find_all(controls, "//select"), "id"),
-            c("deseq_compare_col", "deseq_reference", "deseq_comparisons", "deseq_model_cols", "deseq_model_subset")),
+            c("deseq_compare_col", "deseq_reference", "deseq_comparisons", "deseq_model_subset")),
           is.na(xml2::xml_attr(xml2::xml_find_first(controls, "//select[@id='deseq_comparisons']"), "multiple")),
           length(xml2::xml_find_all(controls, "//script[@data-for='deseq_compare_col' or @data-for='deseq_comparisons']")) == 0L,
-          length(xml2::xml_find_all(controls, "//select[@id='deseq_model_cols'][@multiple]")) == 1L,
-          length(xml2::xml_find_all(controls, "//script[@data-for='deseq_model_cols']")) == 1L,
+          identical(xml2::xml_attr(xml2::xml_find_all(controls, "//input[@name='deseq_model_cols'][@type='checkbox']"), "value"), c("batch", "group")),
           identical(xml2::xml_attr(xml2::xml_find_all(controls, "//select[@id='deseq_comparisons']/option"), "value"), "Treated"),
-          identical(xml2::xml_attr(xml2::xml_find_all(controls, "//select[@id='deseq_model_cols']/option[@selected]"), "value"), "batch"))
+          identical(xml2::xml_attr(xml2::xml_find_all(controls, "//input[@name='deseq_model_cols'][@checked]"), "value"), "batch"))
+
+multiple <- xml2::read_html(as.character(deseq_settings_controls(project, "treatment", "Control", "Treated",
+  c("batch", "group", "treatment", "model"), "LineA")))
+stopifnot(identical(xml2::xml_attr(xml2::xml_find_all(multiple, "//input[@name='deseq_model_cols'][@checked]"), "value"),
+  c("batch", "group")))
+
+example <- project
+example$design_matrix_path <- file.path(root, "treatment_only.tsv")
+write.table(fixture[, c("sample", "treatment", "filename")], example$design_matrix_path, sep = "\t", row.names = FALSE, quote = FALSE)
+simple <- xml2::read_html(as.character(deseq_settings_controls(example, model_cols = "batch")))
+stopifnot(length(xml2::xml_find_all(simple, "//*[@id='deseq_model_cols']//input")) == 0L,
+          grepl("Design Matrix Builder", xml2::xml_text(simple), fixed = TRUE))
 
 snapshot1 <- deseq_design_for_column(project, "treatment", "batch", "LineA", "run1")
 snapshot2 <- deseq_design_for_column(project, "treatment", "batch", "LineA", "run2")
