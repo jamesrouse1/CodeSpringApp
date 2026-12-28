@@ -11793,6 +11793,7 @@ submit_sbatch <- function(project, step, script, args, log_name, input_mode = ""
   sbatch_options <- sbatch_options[nzchar(sbatch_options)]
   if (length(sbatch_options)) cmd <- c(cmd, sbatch_options)
   if (length(dep)) cmd <- c(cmd, paste0("--dependency=", dependency_condition, ":", paste(dep, collapse = ":")))
+  scheduler_command <- cmd
   cmd <- c(cmd, script, args)
   writeLines(c(
     paste("time:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
@@ -11818,10 +11819,28 @@ submit_sbatch <- function(project, step, script, args, log_name, input_mode = ""
   on.exit(setwd(old_wd), add = TRUE)
   dir.create(wd, recursive = TRUE, showWarnings = FALSE)
   setwd(wd)
-  out <- tryCatch(system2(cmd[1], if (quote_argv) shQuote(cmd[-1]) else cmd[-1], stdout = TRUE, stderr = TRUE), error = function(e) conditionMessage(e))
-  out_text <- paste(out, collapse = "\n")
+  run_command <- function(command) {
+    out <- tryCatch(system2(command[1], if (quote_argv) shQuote(command[-1]) else command[-1], stdout = TRUE, stderr = TRUE),
+      error = function(e) conditionMessage(e))
+    paste(out, collapse = "\n")
+  }
+  out_text <- run_command(cmd)
   job_id <- parse_sbatch_job_id(out_text)
-  writeLines(c("", "sbatch response:", out_text, paste("job_id:", job_id %||% "")), submit_log, sep = "\n", useBytes = TRUE)
+  # Several legacy wrappers request 48 hours. Retry only an explicit QoS wall-time
+  # rejection, and preserve time limits supplied by the caller.
+  if (!nzchar(job_id) && grepl("QOSMaxWallDurationPerJobLimit", out_text, fixed = TRUE) &&
+      !any(grepl("^(--time($|=)|-t)", sbatch_options)) && file.exists(script) &&
+      any(grepl("^#SBATCH[[:space:]]+--time=2-00:00:00[[:space:]]*$", readLines(script, n = 25L, warn = FALSE)))) {
+    for (limit in c("24:00:00", "12:00:00")) {
+      write(c("", "Rejected sbatch attempt:", out_text), file = submit_log, append = TRUE)
+      cmd <- c(scheduler_command, paste0("--time=", limit), script, args)
+      write(paste("Retry command:", paste(shQuote(cmd), collapse = " ")), file = submit_log, append = TRUE)
+      out_text <- run_command(cmd)
+      job_id <- parse_sbatch_job_id(out_text)
+      if (nzchar(job_id) || !grepl("QOSMaxWallDurationPerJobLimit", out_text, fixed = TRUE)) break
+    }
+  }
+  write(c("", "sbatch response:", out_text, paste("job_id:", job_id %||% "")), file = submit_log, append = TRUE)
   manifest <- append_run_manifest(project, step, sample, cmd, target, input_mode, reference, job_id)
   save_job(project, step, cmd, paste(c(out_text, if (nzchar(job_id)) paste("job_id:", job_id), if (nzchar(sample)) paste("sample:", sample), if (nzchar(target)) paste("target:", target), if (nzchar(input_mode)) paste("input_mode:", input_mode), paste("stdout:", stdout), paste("stderr:", stderr), paste("submit_log:", submit_log), paste("manifest:", manifest)), collapse = "\n"))
   if (!nzchar(job_id)) {
