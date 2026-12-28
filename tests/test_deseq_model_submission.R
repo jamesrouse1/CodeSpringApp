@@ -25,10 +25,15 @@ stopifnot(identical(deseq_compare_values(project, "treatment", "LineA"), c("Cont
           NROW(deseq_subset_design(project)) == 11L)
 
 controls <- xml2::read_html(as.character(deseq_settings_controls(project, "treatment", "Control", "Treated", "batch", "LineA")))
-stopifnot(length(xml2::xml_find_all(controls, "//a[@data-value='model']")) == 1L,
-          length(xml2::xml_find_all(controls, "//a[@data-value='comparison']")) == 1L,
+stopifnot(length(xml2::xml_find_all(controls, "//a[@data-value='model' or @data-value='comparison']")) == 0L,
+          identical(xml2::xml_attr(xml2::xml_find_all(controls, "//select"), "id"),
+            c("deseq_compare_col", "deseq_reference", "deseq_comparisons", "deseq_model_cols", "deseq_model_subset")),
+          is.na(xml2::xml_attr(xml2::xml_find_first(controls, "//select[@id='deseq_comparisons']"), "multiple")),
+          length(xml2::xml_find_all(controls, "//script[@data-for='deseq_compare_col' or @data-for='deseq_comparisons']")) == 0L,
+          length(xml2::xml_find_all(controls, "//select[@id='deseq_model_cols'][@multiple]")) == 1L,
+          length(xml2::xml_find_all(controls, "//script[@data-for='deseq_model_cols']")) == 1L,
           identical(xml2::xml_attr(xml2::xml_find_all(controls, "//select[@id='deseq_comparisons']/option"), "value"), "Treated"),
-          grepl("~ batch + treatment", xml2::xml_text(controls), fixed = TRUE))
+          identical(xml2::xml_attr(xml2::xml_find_all(controls, "//select[@id='deseq_model_cols']/option[@selected]"), "value"), "batch"))
 
 snapshot1 <- deseq_design_for_column(project, "treatment", "batch", "LineA", "run1")
 snapshot2 <- deseq_design_for_column(project, "treatment", "batch", "LineA", "run2")

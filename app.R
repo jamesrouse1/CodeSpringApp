@@ -4403,7 +4403,7 @@ deseq_validate_contrast <- function(design, compare_col, reference, comparison) 
 }
 
 deseq_settings_controls <- function(project, compare_col = "", reference = "", comparisons = character(0),
-                                    model_cols = character(0), model_value = "", active_tab = "model") {
+                                    model_cols = character(0), model_value = "") {
   cols <- design_compare_columns(project)
   if (!length(cols)) return(div(class = "empty-box", "No comparison columns found in design_matrix.txt."))
   model_values <- deseq_subset_values(project)
@@ -4415,42 +4415,31 @@ deseq_settings_controls <- function(project, compare_col = "", reference = "", c
   vals <- if (nzchar(selected_col)) deseq_compare_values(project, selected_col, model_value) else character(0)
   ref <- selected_choice(reference, vals)
   comparison_choices <- if (length(ref)) setdiff(vals, ref) else character(0)
-  selected_comparisons <- intersect(as.character(comparisons %||% character(0)), comparison_choices)
-  if (!length(selected_comparisons) && length(comparison_choices)) selected_comparisons <- comparison_choices[[1]]
+  selected_comparison <- selected_choice(comparisons, comparison_choices)
   covariate_choices <- deseq_model_columns(project, selected_col, model_value)
   selected_covariates <- intersect(as.character(model_cols %||% character(0)), covariate_choices)
-  formula_text <- paste(c(selected_covariates, selected_col), collapse = " + ")
   counts <- if (nzchar(selected_col)) {
     design <- deseq_subset_design(project, model_value)
     table(factor(design[[selected_col]], levels = vals))
   } else integer(0)
   tagList(
-    div(class = "deseq-settings-tabs", tabsetPanel(id = "deseq_settings_tab",
-      selected = selected_choice(active_tab, c("model", "comparison"), "model"),
-      tabPanel("Model", value = "model",
-        if (length(model_values)) selectInput("deseq_model_subset", "Analyze model",
-          choices = c("All models" = "", stats::setNames(model_values, model_values)), selected = model_value, selectize = FALSE),
-        selectInput("deseq_compare_col", "Treatment / comparison variable", choices = available_cols, selected = selected_col, selectize = FALSE),
-        selectizeInput("deseq_model_cols", "Additional model variables", choices = covariate_choices,
-          selected = selected_covariates, multiple = TRUE,
-          options = list(plugins = list("remove_button"), closeAfterSelect = TRUE,
-            placeholder = "Select batch, sex, donor, or other metadata")),
-        if (!length(available_cols)) tags$p(class = "muted small-note", "Save metadata with at least two groups for the selected samples.")),
-      tabPanel("Comparison", value = "comparison",
-        selectInput("deseq_reference", "Reference/baseline", choices = vals, selected = ref, selectize = FALSE),
-        selectizeInput("deseq_comparisons", "Comparisons (select one or more)",
-          choices = comparison_choices, selected = selected_comparisons, multiple = TRUE,
-          options = list(plugins = list("remove_button"), closeAfterSelect = TRUE,
-            placeholder = "Select groups to compare against the reference")),
-        if (length(counts)) tags$p(class = "muted small-note",
-          paste(paste0(names(counts), " (", as.integer(counts), ")"), collapse = " · ")),
-        tags$p(class = "muted small-note", "Each selected comparison is submitted as a separate DESeq2 job.")
-      )
-    )),
-    if (nzchar(selected_col)) tags$p(class = "read-source-note", tags$strong("DESeq2 model "), code(paste0("~ ", formula_text))),
-    tags$p(class = "muted small-note", if (nzchar(model_value))
-      paste0("Analyzing ", model_value, " samples. Model variables are adjusted using categorical factors and invariant terms are omitted within individual contrasts.") else
-      "Additional model variables are adjusted using categorical factors. Invariant terms are omitted within individual contrasts.")
+    div(class = "deseq-settings-form",
+      selectInput("deseq_compare_col", "Treatment", choices = available_cols, selected = selected_col, selectize = FALSE, width = "100%"),
+      if (!length(available_cols)) tags$p(class = "muted small-note", "Save metadata with at least two groups for the selected samples."),
+      div(class = "deseq-contrast-grid",
+        selectInput("deseq_reference", "Reference", choices = vals, selected = ref, selectize = FALSE, width = "100%"),
+        selectInput("deseq_comparisons", "Comparison", choices = comparison_choices, selected = selected_comparison,
+          selectize = FALSE, width = "100%")),
+      if (length(counts)) tags$p(class = "muted small-note",
+        paste(paste0(names(counts), " (", as.integer(counts), ")"), collapse = " · ")),
+      selectizeInput("deseq_model_cols", "Model variables (optional)", choices = covariate_choices,
+        selected = selected_covariates, multiple = TRUE, width = "100%",
+        options = list(plugins = list("remove_button"), placeholder = "Select batch, sex, donor, or other metadata")),
+      if (length(model_values)) tags$details(class = "deseq-sample-subset", open = if (nzchar(model_value)) NA else NULL,
+        tags$summary("Sample subset (optional)"),
+        selectInput("deseq_model_subset", "Analyze samples from", choices = c("All models" = "", stats::setNames(model_values, model_values)),
+          selected = model_value, selectize = FALSE, width = "100%")),
+      uiOutput("deseq_model_preview"))
   )
 }
 
@@ -24471,10 +24460,19 @@ server <- function(input, output, session) {
     deseq_settings_controls(current_project(),
       compare_col = input$deseq_compare_col,
       reference = input$deseq_reference,
-      comparisons = input$deseq_comparisons %||% input$deseq_comparison,
-      model_cols = input$deseq_model_cols,
-      model_value = input$deseq_model_subset,
-      active_tab = isolate(input$deseq_settings_tab))
+      comparisons = isolate(input$deseq_comparisons %||% input$deseq_comparison),
+      model_cols = isolate(input$deseq_model_cols),
+      model_value = input$deseq_model_subset)
+  })
+
+  output$deseq_model_preview <- renderUI({
+    project <- current_project()
+    treatment <- input$deseq_compare_col %||% ""
+    if (!nzchar(treatment) || !treatment %in% design_compare_columns(project)) return(NULL)
+    model_value <- input$deseq_model_subset %||% ""
+    if (!model_value %in% deseq_subset_values(project)) model_value <- ""
+    terms <- intersect(input$deseq_model_cols %||% character(0), deseq_model_columns(project, treatment, model_value))
+    tags$p(class = "read-source-note", tags$strong("DESeq2 model "), code(paste0("~ ", paste(c(terms, treatment), collapse = " + "))))
   })
 
   output$deseq_project_summary_ui <- renderUI({
@@ -25138,10 +25136,13 @@ server <- function(input, output, session) {
     run_submission("featureCounts", submit_featurecounts_jobs(current_project(), input$feature_attr, samples), paste("STAR BAM; feature", input$feature_attr), samples = samples)
   })
   observeEvent(input$run_deseq2, {
+    project <- current_project()
+    model_value <- input$deseq_model_subset %||% ""
+    if (!length(deseq_subset_values(project))) model_value <- ""
     comparisons <- unique(as.character(input$deseq_comparisons %||% character(0)))
     comparisons <- comparisons[nzchar(comparisons) & comparisons != input$deseq_reference]
     if (!length(comparisons)) {
-      msg <- "ERROR: Not submitted. Select at least one comparison different from the reference."
+      msg <- "ERROR: Not submitted. Select a comparison different from the reference."
       run_message(msg)
       set_tool_message("DESeq2", msg)
       finish_submit_refresh()
@@ -25150,14 +25151,14 @@ server <- function(input, output, session) {
         "DESeq2",
         sample_submission_message("DESeq2", paste(comparisons, "vs", input$deseq_reference), vapply(comparisons, function(comparison) {
           tryCatch(submit_deseq2_job(
-            current_project(),
+            project,
             input$deseq_compare_col,
             input$deseq_reference,
             comparison,
             "NoRedundant",
             FALSE,
             input$deseq_model_cols %||% character(0),
-            input$deseq_model_subset %||% ""
+            model_value
           ), error = function(error) paste("ERROR:", conditionMessage(error)))
         }, character(1)), list(message = ""), unit = "comparison"),
         paste(
