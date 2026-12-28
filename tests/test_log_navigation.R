@@ -12,7 +12,7 @@ helpers <- c("%||%", "first_scalar_string", "selected_choice", "pretty_tool_name
   "cutrun_nfcore_task_sample", "split_fastq_path_list", "cutrun_nfcore_sample_aliases", "cutrun_nfcore_normalized_key", "cutrun_nfcore_sample_progress_ui",
   "cutrun_nfcore_stage_state", "cutrun_nfcore_resolve_failed_attempts", "cutrun_nfcore_progress_snapshot",
   "cutrun_nfcore_active_child_tasks", "cutrun_nfcore_progress_stage_order", "cutrun_nfcore_progress_overview_ui",
-  "cutrun_nfcore_workflow_label", "cutrun_nfcore_stepper_ui", "cutrun_nfcore_app_status", "cutrun_nfcore_stage_detail")
+  "cutrun_nfcore_workflow_label", "cutrun_nfcore_state_status", "cutrun_nfcore_stepper_ui", "cutrun_nfcore_app_status", "cutrun_nfcore_stage_detail")
 definitions <- parse("app.R")
 for (expr in definitions) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) && is.symbol(expr[[2]]) &&

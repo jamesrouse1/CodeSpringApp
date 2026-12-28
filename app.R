@@ -573,6 +573,7 @@ if (!file.exists(SAREK_MANIFEST_SHINY)) stop("Sarek Shiny module is missing: ", 
 if (!file.exists(CUTRUN_NFCORE_HELPERS)) stop("CUT&RUN nf-core helpers are missing: ", CUTRUN_NFCORE_HELPERS)
 source(file.path(APP_ROOT, "R", "scrna_umap.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "scrna_advanced.R"), local = TRUE)
+source(file.path(APP_ROOT, "R", "rna_nextflow.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "methods_references.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "workflow_methods.R"), local = TRUE)
 source(file.path(APP_ROOT, "R", "run_step_completion.R"), local = TRUE)
@@ -2669,7 +2670,7 @@ scan_fastqs <- function(folder, paired = TRUE, metadata_cols = "treatment", infe
     for (f in files) rows[[length(rows) + 1]] <- data.frame(include = TRUE, sample = if (isTRUE(infer_samples)) infer_sample(f) else "", filename = f, status = "single")
   }
   df <- if (length(rows)) do.call(rbind, rows) else data.frame(include = logical(), sample = character(), filename = character(), status = character())
-  for (col in metadata_cols) if (!col %in% names(df)) df[[col]] <- ""
+  for (col in metadata_cols) if (!col %in% names(df)) df[[col]] <- rep("", NROW(df))
   df[, c("include", "sample", metadata_cols, "filename", "status"), drop = FALSE]
 }
 
@@ -4262,6 +4263,16 @@ design_editor_from_project <- function(project, metadata_cols = NULL) {
       return(ensure_design_metadata_columns(df, metadata_cols))
     }
   }
+  if (!isTRUE(project$counts_only) && !isTRUE(project$external_results) && !is_scrna_project(project) &&
+      any(dir.exists(project_fastq_dirs(project)))) {
+    scanned <- scan_fastq_dirs(project_fastq_dirs(project), project$paired_end, metadata_cols, infer_samples = TRUE)
+    if (NROW(scanned)) {
+      if (is_cutrun_project(project)) scanned <- infer_cutrun_metadata(scanned)
+      if (is_atac_project(project)) scanned <- infer_atac_metadata(scanned)
+      if (is_chip_project(project)) scanned <- infer_chip_metadata(scanned)
+      return(scanned)
+    }
+  }
   blank_design_matrix_rows(metadata_cols)
 }
 
@@ -4287,18 +4298,39 @@ design_compare_values <- function(project, col) {
   sort(vals)
 }
 
-deseq_model_columns <- function(project, compare_col = "") {
-  cols <- design_compare_columns(project)
-  cols <- setdiff(cols, trimws(as.character(compare_col %||% "")))
+deseq_subset_design <- function(project, model_value = "") {
   df <- project_design_df(project)
+  if (!NROW(df)) return(df)
+  if ("include" %in% names(df)) df <- df[vapply(df$include, as_design_bool, logical(1)), , drop = FALSE]
+  model_value <- trimws(as.character(model_value %||% ""))
+  if (nzchar(model_value)) {
+    if (!"model" %in% names(df)) stop("This design matrix does not contain a model column.")
+    model <- trimws(as.character(df$model))
+    df <- df[!is.na(model) & model == model_value, , drop = FALSE]
+    if (!NROW(df)) stop("No samples were found for model: ", model_value)
+  }
+  df
+}
+
+deseq_compare_values <- function(project, column, model_value = "") {
+  df <- deseq_subset_design(project, model_value)
+  if (!NROW(df) || !column %in% names(df)) return(character(0))
+  values <- trimws(as.character(df[[column]]))
+  sort(unique(values[!is.na(values) & nzchar(values)]))
+}
+
+deseq_model_columns <- function(project, compare_col = "", model_value = "") {
+  cols <- design_compare_columns(project)
+  cols <- setdiff(cols, c(trimws(as.character(compare_col %||% "")), if (nzchar(model_value)) "model" else character(0)))
+  df <- deseq_subset_design(project, model_value)
   cols[vapply(cols, function(column) {
     values <- trimws(as.character(df[[column]]))
-    length(unique(values[!is.na(values) & nzchar(values)])) > 1
+    length(unique(values[!is.na(values) & nzchar(values)])) > 1L
   }, logical(1))]
 }
 
 deseq_subset_values <- function(project) {
-  df <- project_design_df(project)
+  df <- deseq_subset_design(project)
   if (!NROW(df) || !"model" %in% names(df)) return(character(0))
   values <- trimws(as.character(df$model))
   sort(unique(values[!is.na(values) & nzchar(values)]))
@@ -4310,18 +4342,21 @@ deseq_subset_slug <- function(model_value = "") {
   paste0("model_", clean_name(model_value, "subset"))
 }
 
-deseq_design_for_column <- function(project, compare_col, model_cols = character(0), model_value = "") {
-  df <- project_design_df(project)
+deseq_result_scope <- function(compare_col, model_cols = character(0), model_value = "") {
+  subset <- deseq_subset_slug(model_value)
+  model_cols <- unique(trimws(as.character(model_cols %||% character(0))))
+  model_cols <- setdiff(model_cols[nzchar(model_cols)], c(compare_col, if (nzchar(model_value)) "model" else character(0)))
+  if (!length(model_cols)) return(subset)
+  label <- substr(paste0(clean_name(compare_col, "comparison"), "__", paste(clean_name(sort(model_cols)), collapse = "_")), 1L, 150L)
+  adjusted <- paste0("adjusted_", label, "__", substr(digest::digest(list(compare_col, sort(model_cols), model_value), algo = "xxhash64"), 1L, 8L))
+  if (nzchar(subset)) file.path(subset, adjusted) else adjusted
+}
+
+deseq_design_for_column <- function(project, compare_col, model_cols = character(0), model_value = "", run_id = "") {
+  df <- deseq_subset_design(project, model_value)
   if (!NROW(df)) stop("No design matrix found.")
   if (!compare_col %in% names(df)) stop("Selected comparison column is not in design matrix: ", compare_col)
   model_value <- trimws(as.character(model_value %||% ""))
-  if (nzchar(model_value)) {
-    if (!"model" %in% names(df)) stop("This design matrix does not contain a model column.")
-    available_models <- deseq_subset_values(project)
-    if (!model_value %in% available_models) stop("Selected model is not in the design matrix: ", model_value)
-    df <- df[trimws(as.character(df$model)) == model_value, , drop = FALSE]
-    if (!NROW(df)) stop("No samples were found for model: ", model_value)
-  }
   model_cols <- unique(trimws(as.character(model_cols %||% character(0))))
   model_cols <- model_cols[nzchar(model_cols)]
   invalid <- setdiff(model_cols, names(df))
@@ -4337,10 +4372,87 @@ deseq_design_for_column <- function(project, compare_col, model_cols = character
   model_slug <- if (length(model_cols)) paste(clean_name(model_cols), collapse = "_") else "unadjusted"
   scope_slug <- deseq_subset_slug(model_value)
   out_dir <- file.path(project$data_dir, "manifest", paste0("deseq2_", clean_name(compare_col, "comparison"), "__", model_slug, if (nzchar(scope_slug)) paste0("__", scope_slug) else ""))
+  if (nzchar(run_id)) out_dir <- file.path(out_dir, clean_name(run_id))
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   out <- file.path(out_dir, "design_matrix.txt")
   utils::write.table(keep, out, sep = "\t", row.names = FALSE, quote = FALSE)
   out
+}
+
+deseq_validate_contrast <- function(design, compare_col, reference, comparison) {
+  if (!NROW(design) || !all(c("sample", compare_col) %in% names(design))) stop("Save the DESeq2 design and select a comparison variable.")
+  if (!nzchar(reference) || !nzchar(comparison) || identical(reference, comparison)) stop("Choose two distinct groups.")
+  if (any(grepl("[/\\\\\r\n\t]", c(reference, comparison)))) stop("Comparison groups cannot contain path separators or line breaks.")
+  condition <- trimws(as.character(design[[compare_col]]))
+  rows <- !is.na(condition) & condition %in% c(comparison, reference)
+  groups <- factor(condition[rows], levels = c(reference, comparison))
+  sample_counts <- table(groups)
+  if (any(sample_counts < 2L)) {
+    stop("Include at least two independent samples per group. Selected groups: ", reference, " (", sample_counts[[1]], "), ", comparison, " (", sample_counts[[2]], ").")
+  }
+  metadata <- design[rows, setdiff(names(design), c("sample", "filename")), drop = FALSE]
+  metadata[] <- lapply(metadata, function(values) factor(trimws(as.character(values))))
+  if (anyNA(metadata) || any(vapply(metadata, function(column) "" %in% levels(column), logical(1))))
+    stop("Model variables contain missing values for the selected comparison.")
+  names(metadata) <- make.names(names(metadata), unique = TRUE)
+  varying <- vapply(metadata, nlevels, integer(1)) > 1L
+  matrix <- stats::model.matrix(stats::reformulate(names(metadata)[varying]), metadata)
+  if (qr(matrix)$rank != ncol(matrix) || nrow(matrix) <= ncol(matrix))
+    stop("The selected model is confounded or has no residual degrees of freedom. Review the selected variables.")
+  original_terms <- setdiff(names(design), c("sample", "filename"))
+  original_terms[varying]
+}
+
+deseq_settings_controls <- function(project, compare_col = "", reference = "", comparisons = character(0),
+                                    model_cols = character(0), model_value = "", active_tab = "model") {
+  cols <- design_compare_columns(project)
+  if (!length(cols)) return(div(class = "empty-box", "No comparison columns found in design_matrix.txt."))
+  model_values <- deseq_subset_values(project)
+  model_value <- trimws(as.character(model_value %||% ""))
+  if (!model_value %in% model_values) model_value <- ""
+  available_cols <- cols[vapply(cols, function(column) length(deseq_compare_values(project, column, model_value)) >= 2L, logical(1))]
+  selected_col <- selected_choice(compare_col, available_cols, if ("treatment" %in% available_cols) "treatment" else NULL)
+  if (!length(selected_col)) selected_col <- ""
+  vals <- if (nzchar(selected_col)) deseq_compare_values(project, selected_col, model_value) else character(0)
+  ref <- selected_choice(reference, vals)
+  comparison_choices <- if (length(ref)) setdiff(vals, ref) else character(0)
+  selected_comparisons <- intersect(as.character(comparisons %||% character(0)), comparison_choices)
+  if (!length(selected_comparisons) && length(comparison_choices)) selected_comparisons <- comparison_choices[[1]]
+  covariate_choices <- deseq_model_columns(project, selected_col, model_value)
+  selected_covariates <- intersect(as.character(model_cols %||% character(0)), covariate_choices)
+  formula_text <- paste(c(selected_covariates, selected_col), collapse = " + ")
+  counts <- if (nzchar(selected_col)) {
+    design <- deseq_subset_design(project, model_value)
+    table(factor(design[[selected_col]], levels = vals))
+  } else integer(0)
+  tagList(
+    div(class = "deseq-settings-tabs", tabsetPanel(id = "deseq_settings_tab",
+      selected = selected_choice(active_tab, c("model", "comparison"), "model"),
+      tabPanel("Model", value = "model",
+        if (length(model_values)) selectInput("deseq_model_subset", "Analyze model",
+          choices = c("All models" = "", stats::setNames(model_values, model_values)), selected = model_value, selectize = FALSE),
+        selectInput("deseq_compare_col", "Treatment / comparison variable", choices = available_cols, selected = selected_col, selectize = FALSE),
+        selectizeInput("deseq_model_cols", "Additional model variables", choices = covariate_choices,
+          selected = selected_covariates, multiple = TRUE,
+          options = list(plugins = list("remove_button"), closeAfterSelect = TRUE,
+            placeholder = "Select batch, sex, donor, or other metadata")),
+        if (!length(available_cols)) tags$p(class = "muted small-note", "Save metadata with at least two groups for the selected samples.")),
+      tabPanel("Comparison", value = "comparison",
+        selectInput("deseq_reference", "Reference/baseline", choices = vals, selected = ref, selectize = FALSE),
+        selectizeInput("deseq_comparisons", "Comparisons (select one or more)",
+          choices = comparison_choices, selected = selected_comparisons, multiple = TRUE,
+          options = list(plugins = list("remove_button"), closeAfterSelect = TRUE,
+            placeholder = "Select groups to compare against the reference")),
+        if (length(counts)) tags$p(class = "muted small-note",
+          paste(paste0(names(counts), " (", as.integer(counts), ")"), collapse = " · ")),
+        tags$p(class = "muted small-note", "Each selected comparison is submitted as a separate DESeq2 job.")
+      )
+    )),
+    if (nzchar(selected_col)) tags$p(class = "read-source-note", tags$strong("DESeq2 model "), code(paste0("~ ", formula_text))),
+    tags$p(class = "muted small-note", if (nzchar(model_value))
+      paste0("Analyzing ", model_value, " samples. Model variables are adjusted using categorical factors and invariant terms are omitted within individual contrasts.") else
+      "Additional model variables are adjusted using categorical factors. Invariant terms are omitted within individual contrasts.")
+  )
 }
 
 read_uploaded_table <- function(path) {
@@ -5431,6 +5543,8 @@ canonical_job_step <- function(x) {
     differentialpeaks = "Differential Peaks",
     macs2peaks = "MACS2 Peaks",
     featurecounts = "featureCounts",
+    rnaseqnextflow = "RNA-seq Nextflow",
+    rnanextflow = "RNA-seq Nextflow",
     deseq2 = "DESeq2",
     gsea = "GSEA",
     gseapy = "GSEA",
@@ -5754,6 +5868,8 @@ pretty_tool_name <- function(tool) {
     gseapy = "GSEA",
     rsem = "RSEM",
     copyfastq = "Copy FASTQ",
+    rna_nextflow = "RNA-seq Nextflow",
+    rna_seq_nextflow = "RNA-seq Nextflow",
     rnaseq_shiny = "RNA-seq viewer"
   )
   if (key %in% names(known)) return(unname(known[[key]]))
@@ -5853,6 +5969,11 @@ log_entries <- function(project, jobs = job_history(project)) {
       add_row(row[["step"]], "output", scope, row[["stdout"]], job_id = job_id)
       add_row(row[["step"]], "error", scope, row[["stderr"]], job_id = job_id)
       add_row(row[["step"]], "submit", scope, row[["submit_log"]], job_id = job_id)
+      if (identical(canonical_log_tool(row[["step"]]), "RNA-seq Nextflow")) {
+        run_path <- dirname(row[["target"]] %||% "")
+        add_row("RNA-seq Nextflow", "workflow", scope, file.path(run_path, "nextflow.log"), "Nextflow log", job_id = job_id)
+        add_row("RNA-seq Nextflow", "workflow", scope, file.path(run_path, "trace.tsv"), "Nextflow task trace", job_id = job_id)
+      }
     }
   }
 
@@ -7555,10 +7676,12 @@ cutrun_nfcore_workflow_label <- function(
       )
     ),
     "NOT_STARTED" = "Not started",
+    "SUBMITTED" = "Starting",
     "PENDING" = "Starting",
     "RUNNING" = "Running",
     "CONFIGURING" = "Starting",
     "COMPLETING" = "Finishing",
+    "SUSPENDED" = "Paused",
     "COMPLETED" = "Complete",
     "FAILED" = "Failed",
     "CANCELLED" = "Cancelled",
@@ -7569,6 +7692,38 @@ cutrun_nfcore_workflow_label <- function(
       state %||% "Unknown"
     )
   )
+}
+
+cutrun_nfcore_state_status <- function(state) {
+  state <- toupper(state %||% "NOT_STARTED")
+  if (state %in% c("SUBMITTED", "PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED")) return("Active")
+  if (identical(state, "COMPLETED")) return("Complete")
+  if (identical(state, "CANCELLED")) return("Cancelled")
+  if (state %in% c("FAILED", "INCOMPLETE", "TIMEOUT", "OUT_OF_MEMORY", "STATUS_ERROR")) return("Likely failed")
+  "Not started"
+}
+
+cutrun_nfcore_actions <- function(status) {
+  log_button <- function(label = "View Nextflow logs", state = "") {
+    view_logs_button("nf-core/cutandrun", label = label, status = state)
+  }
+  if (is.null(status)) {
+    return(tags$button(type = "button", class = "btn btn-default", disabled = NA, "Checking Nextflow status…"))
+  }
+  state <- toupper(status$state %||% "NOT_STARTED")
+  if (identical(state, "NOT_STARTED")) {
+    return(actionButton("run_cutrun_nfcore", "Run CUT&RUN with Nextflow", icon = icon("play"), class = "btn-primary"))
+  }
+  if (identical(state, "STATUS_ERROR")) {
+    return(tagList(actionButton("refresh_cutrun_nfcore_status", "Refresh Nextflow status", icon = icon("sync-alt")), log_button()))
+  }
+  if (isTRUE(status$has_submission) && !isTRUE(status$controller_alive) &&
+      isTRUE(as.numeric(status$active_children %||% 0L) == 0) &&
+      state %in% c("FAILED", "INCOMPLETE", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY")) {
+    return(tagList(actionButton("resume_cutrun_nfcore", "Resume CUT&RUN with Nextflow",
+      icon = icon("play"), class = "btn-primary"), log_button()))
+  }
+  tagAppendAttributes(log_button(state = cutrun_nfcore_workflow_label(state)), class = "btn-primary")
 }
 
 
@@ -7604,15 +7759,24 @@ cutrun_nfcore_stepper_ui <- function(snapshot, project = NULL, open_panel = NULL
       class = paste("pipeline-step", if (clickable) "pipeline-step-clickable", cls),
       tabindex = if (clickable) "0", role = if (clickable) "button",
       onclick = if (clickable) sprintf("window.cslOpenPipelineStep && window.cslOpenPipelineStep(%s);", jsonlite::toJSON(open_panel, auto_unbox = TRUE)),
+      onkeydown = if (clickable) sprintf("if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();window.cslOpenPipelineStep && window.cslOpenPipelineStep(%s);}", jsonlite::toJSON(open_panel, auto_unbox = TRUE)),
       div(class = "step-index", index),
       div(class = "step-main", tags$strong(title), state, if (nzchar(detail)) tags$em(detail))
     )
   }
+  workflow <- cutrun_nfcore_state_status(snapshot$workflow_state)
+  phase <- cutrun_nfcore_workflow_label(snapshot$workflow_state)
+  workflow_detail <- if (phase %in% c("Starting", "Finishing", "Paused", "Timed out", "Status error")) phase else ""
   div(class = "pipeline-stepper",
     card(1L, "Sample design", if (design_ready) "Complete" else "Not started"),
+    card(2L, "Nextflow workflow", workflow, workflow_detail,
+      if (isTRUE(snapshot$has_submission) || isTRUE(snapshot$trace_tasks > 0L)) "nf-core/cutandrun" else ""),
     lapply(seq_len(NROW(stages)), function(i) {
       row <- stages[i, , drop = FALSE]
-      card(i + 1L, row$stage, cutrun_nfcore_app_status(row$status), cutrun_nfcore_stage_detail(row),
+      status <- cutrun_nfcore_app_status(row$status)
+      if (identical(workflow, "Active") && identical(row$stage, snapshot$current_stage) && identical(status, "Partial"))
+        status <- "Active"
+      card(i + 2L, row$stage, status, cutrun_nfcore_stage_detail(row),
         if (isTRUE(row$observed > 0L)) paste("nf-core/cutandrun", row$stage, sep = " \u00b7 ") else "")
     }))
 }
@@ -7625,13 +7789,9 @@ cutrun_nfcore_progress_overview_ui <- function(snapshot, project = NULL) {
     if (snapshot$trace_tasks > 0L) paste(snapshot$completed_tasks, "tasks done"),
     if (snapshot$failed_tasks > 0L) paste(snapshot$failed_tasks, "failed")
   )
-  workflow_ui <- if (snapshot$trace_tasks > 0L || isTRUE(snapshot$has_submission)) {
-    view_logs_button("nf-core/cutandrun", label = workflow)
-  } else workflow
   tagList(
     cutrun_nfcore_stepper_ui(snapshot, project),
-    tags$p(class = "muted small-note cutrun-nfcore-facts", "Nextflow: ", workflow_ui,
-      if (length(facts)) paste0(" \u00b7 ", paste(facts, collapse = " \u00b7 "))),
+    if (length(facts)) tags$p(class = "muted small-note cutrun-nfcore-facts", paste(facts, collapse = " \u00b7 ")),
     if (nzchar(snapshot$error)) tags$p(class = "text-danger", snapshot$error)
   )
 }
@@ -11025,6 +11185,16 @@ completed_deseq_comparison_catalog <- function(project) {
       ""
     }
     scope <- trimws(scope)
+    if (grepl("(^|/)adjusted_", scope)) {
+      # The scoped design records the actual comparison term, even when other
+      # model variables use the same group labels.
+      design_path <- file.path(result_dir, "design_matrix.txt")
+      if (file.exists(design_path)) {
+        saved_cols <- tryCatch(names(utils::read.delim(design_path, nrows = 0L, check.names = FALSE)), error = function(e) character(0))
+        recorded <- utils::tail(setdiff(saved_cols, c("sample", "filename")), 1L)
+        if (length(recorded) && recorded %in% candidates) compare_col <- recorded
+      }
+    }
     key <- paste(scope, compare_col, reference, comparison, sep = "\r")
     label <- if (nzchar(compare_col)) {
       format_comparison_label(compare_col, comparison, reference)
@@ -12095,6 +12265,7 @@ sample_submission_message <- function(step, samples, messages, plan, followup = 
 sample_submission_ui <- function(receipt) {
   jobs <- receipt$jobs
   unit <- receipt$unit %||% "sample"
+  comparison_receipt <- identical(receipt$step, "DESeq2")
   submitted <- nzchar(jobs$job_id)
   followup <- jobs$followup %||% rep(FALSE, NROW(jobs))
   n <- sum(submitted & !followup)
@@ -12110,13 +12281,15 @@ sample_submission_ui <- function(receipt) {
         view_logs_button(receipt$step, if (sum(submitted) == 1L) jobs$job_id[submitted] else "", label = "View logs")),
     if (n && any(submitted & followup)) div(class = "submission-note",
       paste(paste(jobs$sample[submitted & followup], collapse = ", "), "job queued after sample jobs.")),
-    if (NROW(jobs)) tags$details(open = if (failed) TRUE else NULL,
+    if (NROW(jobs)) tags$details(open = if (failed || comparison_receipt) TRUE else NULL,
       tags$summary(if (failed) "Job IDs and errors" else "Job IDs"),
       tags$table(class = "submission-jobs",
         tags$thead(tags$tr(tags$th(scope = "col", if (any(followup)) "Job" else tools::toTitleCase(unit)), tags$th(scope = "col", "Job ID"),
+                           if (comparison_receipt) tags$th(scope = "col", "Logs"),
                            if (failed) tags$th(scope = "col", "Submission status"))),
         tags$tbody(lapply(seq_len(NROW(jobs)), function(i) {
           tags$tr(tags$th(scope = "row", jobs$sample[i]), tags$td(if (submitted[i]) jobs$job_id[i] else "—"),
+                  if (comparison_receipt) tags$td(if (submitted[i]) view_logs_button(receipt$step, jobs$job_id[i], label = "View logs")),
                   if (failed) tags$td(if (submitted[i]) "Submitted" else jobs$message[i]))
         })))),
     if (nzchar(receipt$note %||% "")) div(class = "submission-note", receipt$note))
@@ -15460,9 +15633,20 @@ submit_deseq2_job <- function(project, compare_col, reference, comparison, redun
     )
     return(record_preflight_failure(project, "DESeq2", msg, "deseq2"))
   }
+  run_id <- basename(tempfile("run_"))
+  design_matrix <- tryCatch(deseq_design_for_column(project, compare_col, model_cols, model_value, run_id), error = identity)
+  if (inherits(design_matrix, "error")) return(record_preflight_failure(project, "DESeq2", conditionMessage(design_matrix), "deseq2"))
+  design <- safe_read_table(design_matrix, col_classes = "character")
+  effective_terms <- tryCatch(deseq_validate_contrast(design, compare_col, reference, comparison), error = identity)
+  if (inherits(effective_terms, "error")) return(record_preflight_failure(project, "DESeq2", conditionMessage(effective_terms), "deseq2"))
   result_root <- file.path(project$data_dir, if (isTRUE(gene_name_counts)) "deseq2_gene_name" else "deseq2")
-  scope_slug <- deseq_subset_slug(model_value)
+  scope_slug <- deseq_result_scope(compare_col, model_cols, model_value)
   outdir <- if (nzchar(scope_slug)) file.path(result_root, scope_slug) else result_root
+  target <- file.path(outdir, sprintf("DEG_%s_vs_%s(ref).txt", comparison, reference))
+  active <- active_jobs_for_step(project, "DESeq2")
+  if (NROW(active) && "target" %in% names(active) && any(active$target == target, na.rm = TRUE)) {
+    return(record_preflight_failure(project, "DESeq2", "An active DESeq2 job is already writing this comparison and model.", "deseq2"))
+  }
   dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
   script <- file.path(SCRIPTS_DIR, "DESeq2", "qsub_deseq2.sh")
   rscript <- file.path(SCRIPTS_DIR, "DESeq2", "DESeq2.R")
@@ -15476,15 +15660,18 @@ submit_deseq2_job <- function(project, compare_col, reference, comparison, redun
     build_cmd <- paste("Rscript", shQuote(build_script), shQuote(count_matrix), shQuote(res$gtf), shQuote(gene_matrix))
     build_msg <- submit_sbatch_wrap(project, "DESeq2", build_cmd, "deseq2_gene_name_count_matrix", "gene-name aggregated count matrix", target = gene_matrix, reference = res$gtf)
     build_id <- extract_job_id(build_msg)
+    if (!length(build_id) || !nzchar(build_id)) return(build_msg)
     dependency_ids <- build_id[nzchar(build_id)]
     count_matrix <- gene_matrix
     input_mode <- paste(input_mode, "gene-name aggregated counts", sep = " - ")
   }
-  design_matrix <- deseq_design_for_column(project, compare_col, model_cols, model_value)
   file.copy(design_matrix, file.path(outdir, "design_matrix.txt"), overwrite = TRUE)
-  model_label <- paste(c(model_cols, compare_col), collapse = " + ")
+  model_label <- paste(effective_terms, collapse = " + ")
   input_mode <- paste(input_mode, paste0("model: ~ ", model_label), sep = " - ")
-  submit_sbatch(project, "DESeq2", script, c(rscript, count_matrix, design_matrix, outdir, reference, comparison, redundant, project$name, compare_col), "deseq2", input_mode, target = file.path(outdir, sprintf("DEG_%s_vs_%s(ref).txt", comparison, reference)), dependency_ids = dependency_ids)
+  log_scope <- paste0(substr(clean_name(input_mode, "comparison"), 1L, 140L), "_", run_id)
+  submit_sbatch(project, "DESeq2", script,
+    c(rscript, count_matrix, design_matrix, outdir, reference, comparison, redundant, project$name, compare_col),
+    "deseq2", input_mode, sample = log_scope, target = target, dependency_ids = dependency_ids, quote_argv = TRUE)
 }
 
 write_gseapy_script <- function(project, run_slug = "pathway") {
@@ -16115,6 +16302,26 @@ project_level_step_summary_ui <- function(project, jobs, step) {
       row_ui("Failed or cancelled", cancelled, "cancelled"),
       row_ui("Complete", complete, "complete")
   )
+}
+
+deseq_recent_jobs_ui <- function(jobs) {
+  if (!NROW(jobs) || !all(c("step", "job_id") %in% names(jobs))) return(NULL)
+  recent <- jobs[canonical_job_step(jobs$step) == "DESeq2" & !is.na(jobs$job_id) & nzchar(jobs$job_id), , drop = FALSE]
+  if (!NROW(recent)) return(NULL)
+  recent <- utils::tail(recent[!duplicated(recent$job_id, fromLast = TRUE), , drop = FALSE], 8L)
+  recent <- recent[rev(seq_len(NROW(recent))), , drop = FALSE]
+  tags$details(class = "project-step-summary",
+    tags$summary("Recent DESeq2 jobs"),
+    tags$table(class = "submission-jobs",
+      tags$thead(tags$tr(tags$th(scope = "col", "Comparison"), tags$th(scope = "col", "Job ID"),
+        tags$th(scope = "col", "Status"), tags$th(scope = "col", "Logs"))),
+      tags$tbody(lapply(seq_len(NROW(recent)), function(i) {
+        label <- if ("input_mode" %in% names(recent)) recent$input_mode[[i]] else ""
+        status <- if ("slurm_state" %in% names(recent)) recent$slurm_state[[i]] else ""
+        tags$tr(tags$th(scope = "row", label %||% "DESeq2"), tags$td(recent$job_id[[i]]),
+          tags$td(status), tags$td(view_logs_button("DESeq2", recent$job_id[[i]], label = "View logs",
+            status = if (toupper(status) %in% c("FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY")) "Failed" else status)))
+      }))))
 }
 
 cutrun_summary_job_ui <- function(project, jobs, step, marker_name) {
@@ -18860,6 +19067,7 @@ server <- function(input, output, session) {
       identical(p$analysis_key, "rna") &&
       !file.exists(matrix_path) &&
       featurecounts_outputs_ready(p) &&
+      !rna_nextflow_active(jobs) &&
       !featurecounts_matrix_job_active(jobs, matrix_path)
     ) {
       built <- tryCatch({
@@ -18989,6 +19197,12 @@ server <- function(input, output, session) {
       return(invisible(NULL))
     }
     step <- submission_step(label)
+    if (identical(current_project()$analysis_key, "rna") &&
+        step %in% c("Cutadapt", "FastQC", "STAR", "featureCounts", "DESeq2", "GSEA") &&
+        rna_nextflow_active(job_history(current_project()))) {
+      run_message("The full RNA-seq Nextflow run is active. Wait for it to finish before submitting individual steps.")
+      return(invisible(NULL))
+    }
     run_message(paste("Submitting", label, "..."))
     set_tool_message(step, "")
     progress_refresh(Sys.time())
@@ -20186,22 +20400,17 @@ server <- function(input, output, session) {
     ) else NULL
     tagList(
       h2(if (scrna_example_selected) "Create a PBMC 3k project" else "Create a project"),
-      if (identical(new_analysis_key, "rna")) div(class = "example-launch",
+      if (!is.null(example) && !scrna_example_selected) div(class = "example-launch",
         div(class = "example-launch-copy",
-          tags$strong("Start with sample data"),
-          tags$p("Six paired-end mouse samples with a ready-to-use sample design.")
+          tags$strong("Try the example dataset"),
+          tags$p(switch(new_analysis_key,
+            rna = "Six paired-end mouse samples with a ready-to-use sample design.",
+            scrna = "Explore QC, clustering, and UMAP with the public PBMC 3k filtered 10x matrix.",
+            cutrun = "Choose a public human GRCh38 dataset for peak calling or differential peaks. Each includes matched IgG controls.",
+            "Start with the example FASTQs and sample design."
+          ))
         ),
-        actionButton("use_example_dataset", "Load RNA-seq example", icon = icon("database"), class = "btn-default"),
-        uiOutput("example_dataset_status", class = "example-dataset-status", role = "status")
-      ) else if (!is.null(example) && !scrna_example_selected) tags$details(
-        tags$summary(paste("Try the", analysis_label(new_analysis_key), "example")),
-        class = "read-source-note",
-        tags$p(switch(new_analysis_key,
-          scrna = "Explore QC, clustering, and UMAP with the public PBMC 3k filtered 10x matrix.",
-          cutrun = "Choose a public human GRCh38 dataset for peak calling or differential peaks. Each includes matched IgG controls.",
-          "Start with the example FASTQs and sample design."
-        )),
-        if (identical(new_analysis_key, "cutrun")) radioButtons(
+        if (identical(new_analysis_key, "cutrun")) div(class = "example-launch-options", radioButtons(
           "example_cutrun_variant", "Example dataset",
           choiceValues = c("peaks", "differential"),
           choiceNames = list(
@@ -20209,8 +20418,10 @@ server <- function(input, output, session) {
             tagList(tags$strong("Differential peaks"), tags$small("NUT carcinoma H3K27me3, DMSO vs tazemetostat · GSE228533"))
           ),
           selected = "peaks"
-        ),
-        actionButton("use_example_dataset", "Use example dataset", class = "btn-default"),
+        )),
+        actionButton("use_example_dataset", switch(new_analysis_key,
+          rna = "Load RNA-seq example", scrna = "Load PBMC 3k example", cutrun = "Load CUT&RUN example",
+          "Load example dataset"), icon = icon("database"), class = "btn-primary example-launch-action"),
         uiOutput("example_dataset_status", class = "example-dataset-status", role = "status")
       ) else NULL,
       if (scrna_example_selected) tagList(
@@ -20990,7 +21201,7 @@ server <- function(input, output, session) {
     } else {
       tags$p(
         class = "muted",
-        "If no design_matrix.txt was provided during setup, scan the raw FASTQ folder, then edit include/sample/metadata cells directly. Filenames stay on the right so run steps know which reads belong to each sample."
+        "FASTQs are detected automatically when you open a project without a saved design. Review the detected samples, fill in metadata, and save the design before running the pipeline."
       )
     }
   })
@@ -21029,7 +21240,6 @@ server <- function(input, output, session) {
       return(tagList(
         div(
           class = "button-row",
-          actionButton("scan_fastqs", "Find FASTQs & detect samples", class = "btn-primary"),
           actionButton("cutrun_infer_metadata", "Fill fields from sample names", class = "btn-default"),
           actionButton("cutrun_auto_match_controls", "Match controls", class = "btn-default")
         ),
@@ -21069,7 +21279,6 @@ server <- function(input, output, session) {
     }
     div(
       class = "button-row",
-      actionButton("scan_fastqs", "Find FASTQs & detect samples", class = "btn-primary"),
       actionButton("add_metadata_col", "Update metadata columns", class = "btn-default"),
       actionButton("add_design_rows", "Add 1 blank row", class = "btn-default")
     )
@@ -22450,16 +22659,6 @@ server <- function(input, output, session) {
   )
 
 
-  observeEvent(input$scan_fastqs, {
-    p <- current_project()
-    is_cutrun <- is_cutrun_project(p); is_atac <- is_atac_project(p); is_chip <- is_chip_project(p)
-    scanned <- scan_fastq_dirs(project_fastq_dirs(p), p$paired_end, metadata_cols_from_input(), infer_samples = TRUE)
-    if (is_cutrun) scanned <- infer_cutrun_metadata(scanned)
-    if (is_atac) scanned <- infer_atac_metadata(scanned)
-    if (is_chip) scanned <- infer_chip_metadata(scanned)
-    design_state(scanned)
-  })
-
   observeEvent(input$add_metadata_col, {
     if (is_scrna_project(current_project())) {
       df <- apply_design_form_values(scrna_manifest_state(), reactiveValuesToList(input), "scrna_manifest_form")
@@ -23096,6 +23295,10 @@ server <- function(input, output, session) {
         # One Nextflow run covers every stage, so the page is the bulk layout
         # with a single tool panel: settings, run button, live status, logs.
         return(run_page(class = "run-grid cutrun-nfcore-run",
+          div(class = "cutrun-nfcore-launchbar",
+            div(class = "tool-run-actions", uiOutput("cutrun_nfcore_action_buttons_ui", inline = TRUE)),
+            uiOutput("cutrun_nfcore_message")
+          ),
           tags$details(
             id = "tool_panel_nf_core_cutandrun",
             class = "tool-panel",
@@ -23127,8 +23330,6 @@ server <- function(input, output, session) {
                 tags$p(class = "muted small-note", "Spike-in normalisation aligns every sample to E. coli K-12 and scales it by 10,000 / E. coli-aligned reads. Use it only when the libraries contain E. coli carry-over or added spike-in DNA; a sample with no E. coli reads is left unscaled. Scale factors are in the MultiQC report."),
                 tags$p(class = "muted small-note", "Differential binding runs afterwards as a CodeSpring step on the nf-core BAMs and peaks.")
               ),
-              div(class = "tool-run-actions", uiOutput("cutrun_nfcore_action_buttons_ui", inline = TRUE), view_logs_button("nf-core/cutandrun")),
-              textOutput("cutrun_nfcore_message"),
               uiOutput("cutrun_nfcore_status_ui")
             )
           ),
@@ -23254,6 +23455,15 @@ server <- function(input, output, session) {
     )
     if (isTRUE(p$counts_only)) return(run_page(class = "run-grid", differential_cards))
     run_page(class = "run-grid",
+      if (!isTRUE(p$external_results)) div(class = "tool-panel rna-nextflow-panel",
+        div(class = "rna-nextflow-heading",
+          tags$h3("Run RNA-seq with Nextflow"),
+          tags$p(class = "muted", "Run all included FASTQ samples through Cutadapt, FastQC, FastQ Screen, STAR, featureCounts and count matrix generation in one scheduled workflow.")),
+        checkboxInput("rna_nextflow_include_deseq", "Include DESeq2 using the selected design and comparisons", value = if (is.null(input$rna_nextflow_include_deseq)) TRUE else isTRUE(input$rna_nextflow_include_deseq)),
+        conditionalPanel("input.rna_nextflow_include_deseq", selectizeInput("rna_nextflow_genesets", "Optional GSEA libraries", choices = GSEAPY_GENESET_OPTIONS, selected = isolate(input$rna_nextflow_genesets), multiple = TRUE)),
+        tags$p(class = "muted small-note", "Uses the current adapter, minimum read length, feature attribute and genome settings. Trimmed reads are used for QC and alignment. Re-running refreshes results for the included samples."),
+        actionButton("run_rna_nextflow", "Run full RNA-seq pipeline", icon = icon("play"), class = "btn-primary"),
+        uiOutput("rna_nextflow_receipt_ui")),
       tool_panel("Cutadapt", status, "Trim adapters and short reads from raw FASTQs.",
         tagList(
           uiOutput("rna_cutadapt_samples_ui"),
@@ -24243,57 +24453,19 @@ server <- function(input, output, session) {
   }
 
   output$deseq_controls_ui <- renderUI({
-    p <- current_project()
-    cols <- design_compare_columns(p)
-    if (!length(cols)) return(div(class = "empty-box", "No comparison columns found between sample and filename in design_matrix.txt."))
-    model_values <- deseq_subset_values(p)
-    requested_model <- trimws(as.character(input$deseq_model_subset %||% ""))
-    selected_model <- if (length(requested_model) && requested_model[[1]] %in% model_values) requested_model[[1]] else ""
-    selected_col <- input$deseq_compare_col %||% if ("treatment" %in% cols) "treatment" else cols[[1]]
-    if (!selected_col %in% cols) selected_col <- cols[[1]]
-    vals <- design_compare_values(p, selected_col)
-    ref <- input$deseq_reference %||% if (length(vals)) vals[[1]] else ""
-    ref <- selected_choice(ref, vals, if (length(vals)) vals[[1]] else "")
-    comparison_choices <- vals[vals != ref]
-    requested_comparisons <- unique(as.character(input$deseq_comparisons %||% input$deseq_comparison %||% character(0)))
-    selected_comparisons <- intersect(requested_comparisons, comparison_choices)
-    if (!length(selected_comparisons) && length(comparison_choices)) selected_comparisons <- comparison_choices[[1]]
-    covariate_choices <- deseq_model_columns(p, selected_col)
-    if (nzchar(selected_model)) covariate_choices <- setdiff(covariate_choices, "model")
-    selected_covariates <- intersect(input$deseq_model_cols %||% character(0), covariate_choices)
-    formula_text <- paste(c(selected_covariates, selected_col), collapse = " + ")
-    tagList(
-      if (length(model_values)) selectInput(
-        "deseq_model_subset",
-        "Analyze model",
-        choices = c("All models" = "", stats::setNames(model_values, model_values)),
-        selected = selected_model,
-        selectize = FALSE
-      ) else NULL,
-      selectInput("deseq_compare_col", "Comparison column", choices = cols, selected = selected_col, selectize = FALSE),
-      selectInput("deseq_reference", "Reference/baseline", choices = vals, selected = ref, selectize = FALSE),
-      selectizeInput(
-        "deseq_comparisons",
-        "Comparisons (select one or more)",
-        choices = comparison_choices,
-        selected = selected_comparisons,
-        multiple = TRUE,
-        options = list(plugins = list("remove_button"), closeAfterSelect = TRUE)
-      ),
-      if (length(covariate_choices)) checkboxGroupInput(
-        "deseq_model_cols",
-        "Additional variables to model",
-        choices = covariate_choices,
-        selected = selected_covariates
-      ) else NULL,
-      tags$p(class = "read-source-note", tags$strong("DESeq2 design: "), code(paste0("~ ", formula_text))),
-      tags$p(class = "muted small-note", if (nzchar(selected_model)) paste0("Only ", selected_model, " samples will be included. The model field is used for filtering and is not added to the DESeq2 formula.") else "The comparison variable is always modeled last. Select batch, sex, donor, or other metadata columns here when they should be adjusted for. One independent DESeq2 job is submitted for every selected comparison.")
-    )
+    deseq_settings_controls(current_project(),
+      compare_col = input$deseq_compare_col,
+      reference = input$deseq_reference,
+      comparisons = input$deseq_comparisons %||% input$deseq_comparison,
+      model_cols = input$deseq_model_cols,
+      model_value = input$deseq_model_subset,
+      active_tab = isolate(input$deseq_settings_tab))
   })
 
   output$deseq_project_summary_ui <- renderUI({
     progress_refresh()
-    project_level_step_summary_ui(current_project(), job_history_state(), "DESeq2")
+    jobs <- job_history_state()
+    tagList(project_level_step_summary_ui(current_project(), jobs, "DESeq2"), deseq_recent_jobs_ui(jobs))
   })
 
   completed_rna_comparisons_state <- reactiveVal(NULL)
@@ -24598,6 +24770,59 @@ server <- function(input, output, session) {
   observeEvent(input$run_scrna_score, submit_scrna_stage("score"), ignoreInit = TRUE)
   observeEvent(input$run_scrna_differential, submit_scrna_stage("differential"), ignoreInit = TRUE)
   observeEvent(input$run_scrna_pathway, submit_scrna_stage("pathway"), ignoreInit = TRUE)
+  rna_nextflow_message_state <- reactiveVal(NULL)
+  observeEvent(input$run_rna_nextflow, {
+    p <- current_project()
+    defaults <- default_adapter_pair(p)
+    adapter1 <- selected_adapter_value(input$rna_cutadapt_adapter1 %||% defaults[["r1"]], input$rna_cutadapt_adapter1_custom)
+    adapter2 <- selected_adapter_value(input$rna_cutadapt_adapter2 %||% defaults[["r2"]], input$rna_cutadapt_adapter2_custom)
+    comparisons <- if (isTRUE(input$rna_nextflow_include_deseq)) input$deseq_comparisons %||% input$deseq_comparison %||% character() else character()
+    result <- tryCatch(with_action_progress("Submitting RNA-seq Nextflow workflow", {
+      if (isTRUE(input$rna_nextflow_include_deseq) && !length(comparisons)) stop("Select comparisons in the DESeq2 panel or uncheck DESeq2 to generate counts only.")
+      submit_rna_nextflow(p, adapter1, adapter2, input$cutadapt_min_length %||% "20",
+        input$feature_attr %||% if (identical(genome_species(p), "maize")) "gene_id" else "gene_name",
+        compare_col = input$deseq_compare_col %||% "", reference = input$deseq_reference %||% "",
+        comparisons = comparisons, model_cols = input$deseq_model_cols %||% character(),
+        model_value = input$deseq_model_subset %||% "", genesets = if (length(comparisons)) input$rna_nextflow_genesets %||% character() else character())
+    }), error = function(e) list(message = conditionMessage(e), job_id = "", path = ""))
+    rna_nextflow_message_state(c(list(project = p$id), result))
+    finish_submit_refresh()
+  }, ignoreInit = TRUE)
+
+  output$rna_nextflow_receipt_ui <- renderUI({
+    p <- current_project()
+    receipt <- rna_nextflow_message_state()
+    all_jobs <- job_history_state()
+    jobs <- if (NROW(all_jobs) && "step" %in% names(all_jobs)) filter_jobs_by_tool(all_jobs, RNA_NEXTFLOW_STEP) else data.frame()
+    if (!is.null(receipt) && identical(receipt$project, p$id) && !nzchar(receipt$job_id))
+      return(div(class = "run-message-alert error", tags$strong("Action needed"), receipt$message))
+    if (NROW(jobs)) {
+      job <- tail(jobs, 1L)
+      status <- job$slurm_state[[1]] %||% "Submitted"
+      run_path <- dirname(job$target[[1]] %||% "")
+      trace_path <- file.path(run_path, "trace.tsv")
+      trace <- if (file.exists(trace_path)) safe_read_table(trace_path) else data.frame()
+      completed <- if (NROW(trace) && "status" %in% names(trace)) sum(trace$status %in% c("COMPLETED", "CACHED")) else 0L
+      state <- if (status %in% active_slurm_states()) {
+        "Active"
+      } else if (identical(status, "COMPLETED")) {
+        "Complete"
+      } else if (startsWith(status, "CANCELLED")) {
+        "Cancelled"
+      } else if (status %in% c("FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL")) {
+        "Likely failed"
+      } else "Not started"
+      return(div(class = "run-message-alert rna-nextflow-receipt", role = "status",
+        tags$strong("Nextflow controller"),
+        tags$span(class = paste("status-pill", status_css_key(state)), status),
+        tags$span(paste("Job ID", job$job_id[[1]], if (completed) paste0(" · ", completed, " completed tasks") else "")),
+        view_logs_button(RNA_NEXTFLOW_STEP, job$job_id[[1]], "View logs")))
+    }
+    if (!is.null(receipt) && identical(receipt$project, p$id) && nzchar(receipt$job_id))
+      div(class = "run-message-alert rna-nextflow-receipt", role = "status", tags$strong("Nextflow workflow submitted"),
+        status_pill("Active"), tags$span(paste("Job ID", receipt$job_id)), view_logs_button(RNA_NEXTFLOW_STEP, receipt$job_id, "View logs"))
+  })
+
   observeEvent(input$run_fastqc, {
     trimmed <- isTRUE(input$fastqc_use_trimmed)
     p <- current_project()
@@ -24631,11 +24856,16 @@ server <- function(input, output, session) {
       updateCheckboxInput(session, "chip_bowtie2_use_trimmed", value = TRUE)
     }
   })
-  cutrun_nfcore_message_state <- reactiveVal("")
+  cutrun_nfcore_message_state <- reactiveVal(NULL)
   cutrun_nfcore_status_refresh <- reactiveVal(Sys.time())
 
-  output$cutrun_nfcore_message <- renderText({
-    cutrun_nfcore_message_state()
+  output$cutrun_nfcore_message <- renderUI({
+    receipt <- cutrun_nfcore_message_state()
+    if (is.null(receipt) || !identical(current_project()$id, receipt$project)) return(NULL)
+    div(class = paste("run-message-alert", if (receipt$error) "error" else if (receipt$submitted) "success" else ""),
+      role = "status", tags$strong(receipt$message),
+      if (nzchar(receipt$pid)) tags$span(paste("Controller PID", receipt$pid)),
+      if (receipt$submitted) view_logs_button("nf-core/cutandrun", label = "View logs"))
   })
 
   cutrun_nfcore_live_status <- reactiveVal(NULL)
@@ -24662,15 +24892,6 @@ server <- function(input, output, session) {
     # An unchanged poll must leave the status panel and its Run/Resume button mounted.
     cutrun_nfcore_live_status(status)
   }, priority = 10)
-
-  cutrun_nfcore_state_status <- function(state) {
-    state <- toupper(state %||% "NOT_STARTED")
-    if (state %in% c("SUBMITTED", "PENDING", "CONFIGURING", "RUNNING", "COMPLETING")) return("Active")
-    if (identical(state, "COMPLETED")) return("Complete")
-    if (identical(state, "CANCELLED")) return("Cancelled")
-    if (state %in% c("FAILED", "INCOMPLETE", "TIMEOUT", "OUT_OF_MEMORY")) return("Likely failed")
-    "Not started"
-  }
 
   output$cutrun_nfcore_panel_pill <- renderUI({
     p <- current_project()
@@ -24716,188 +24937,42 @@ server <- function(input, output, session) {
 
   output$cutrun_nfcore_action_buttons_ui <- renderUI({
     p <- current_project()
-
-    if (
-      is.null(p) ||
-      !is_nfcore_cutrun_project(p)
-    ) {
-      return(NULL)
-    }
-
-    status <- cutrun_nfcore_live_status()
-
-    if (is.null(status)) {
-      return(NULL)
-    }
-
-    state <- toupper(
-      status$state %||% "NOT_STARTED"
-    )
-
-    if (identical(state, "NOT_STARTED")) {
-      return(
-        actionButton(
-          "run_cutrun_nfcore",
-          "Run nf-core/cutandrun",
-          class = "btn-primary"
-        )
-      )
-    }
-
-    active_children <- suppressWarnings(
-      as.integer(status$active_children %||% 0L)
-    )
-
-    if (
-      is.na(active_children) ||
-      active_children < 0L
-    ) {
-      active_children <- 0L
-    }
-
-    if (
-      isTRUE(status$has_submission) &&
-      !isTRUE(status$controller_alive) &&
-      active_children == 0L &&
-      state %in% c(
-        "FAILED",
-        "INCOMPLETE",
-        "CANCELLED",
-        "TIMEOUT",
-        "OUT_OF_MEMORY"
-      )
-    ) {
-      return(
-        actionButton(
-          "resume_cutrun_nfcore",
-          "Resume nf-core/cutandrun",
-          class = "btn-primary"
-        )
-      )
-    }
-
-    if (identical(state, "STATUS_ERROR")) {
-      return(
-        tags$p(
-          class = "text-danger",
-          "Run controls are unavailable until pipeline status can be read."
-        )
-      )
-    }
-
-    NULL
+    if (is.null(p) || !is_nfcore_cutrun_project(p)) return(NULL)
+    cutrun_nfcore_actions(cutrun_nfcore_live_status())
   })
 
-
-  observeEvent(
-    input$run_cutrun_nfcore,
-    {
-      p <- current_project()
-
-      if (
-        is.null(p) ||
-        !is_nfcore_cutrun_project(p)
-      ) {
-        return()
-      }
-
-      cutrun_nfcore_message_state(
-        "Preparing nf-core/cutandrun submission..."
+  submit_cutrun_nfcore_controller <- function(resume = FALSE) {
+    p <- current_project()
+    if (is.null(p) || !is_nfcore_cutrun_project(p)) return()
+    receipt <- function(message, submitted = FALSE, error = FALSE, pid = "") {
+      list(project = p$id, message = message, submitted = submitted, error = error, pid = as.character(pid %||% ""))
+    }
+    cutrun_nfcore_message_state(receipt(if (resume) "Resuming CUT&RUN…" else "Preparing CUT&RUN…"))
+    result <- tryCatch({
+      if (resume) cutrun_nfcore_resume_run(project = p, run_id = "nfcore_cutandrun")
+      else cutrun_nfcore_submit_run(
+        project = p, run_id = "nfcore_cutandrun",
+        normalisation_mode = selected_choice(input$cutrun_nfcore_normalisation,
+          unname(CUTRUN_NFCORE_NORMALISATION_CHOICES), "CPM"),
+        include_macs2 = isTRUE(input$cutrun_nfcore_include_macs2),
+        seacr_stringent = input$cutrun_nfcore_seacr_stringency %||% "stringent"
       )
+    }, error = identity)
+    if (inherits(result, "error")) {
+      cutrun_nfcore_message_state(receipt(conditionMessage(result), error = TRUE))
+    } else {
+      cutrun_nfcore_message_state(receipt(if (resume) "Nextflow resumed" else "Nextflow started",
+        submitted = TRUE, pid = result$controller_pid))
+      cutrun_nfcore_live_status(list(state = "SUBMITTED", has_submission = TRUE,
+        controller_pid = result$controller_pid, active_children = 0L, run_dir = result$run_dir))
+      progress_refresh(Sys.time())
+    }
+    cutrun_nfcore_status_refresh(Sys.time())
+  }
 
-      message <- tryCatch(
-        {
-          result <- cutrun_nfcore_submit_run(
-            project = p,
-            run_id = "nfcore_cutandrun",
-            normalisation_mode = selected_choice(
-              input$cutrun_nfcore_normalisation,
-              unname(CUTRUN_NFCORE_NORMALISATION_CHOICES),
-              "CPM"
-            ),
-            include_macs2 = isTRUE(
-              input$cutrun_nfcore_include_macs2
-            ),
-            seacr_stringent =
-              input$cutrun_nfcore_seacr_stringency %||%
-              "stringent"
-          )
-
-          paste0(
-            "nf-core/cutandrun started successfully. ",
-            "Controller PID: ",
-            result$controller_pid
-          )
-        },
-        error = function(e) {
-          paste0(
-            "ERROR: ",
-            conditionMessage(e)
-          )
-        }
-      )
-
-      cutrun_nfcore_message_state(
-        message
-      )
-
-      cutrun_nfcore_status_refresh(
-        Sys.time()
-      )
-
-    },
-    ignoreInit = TRUE
-  )
-
-
-  observeEvent(
-    input$resume_cutrun_nfcore,
-    {
-      p <- current_project()
-
-      if (
-        is.null(p) ||
-        !is_nfcore_cutrun_project(p)
-      ) {
-        return()
-      }
-
-      cutrun_nfcore_message_state(
-        "Resuming nf-core/cutandrun..."
-      )
-
-      message <- tryCatch(
-        {
-          result <- cutrun_nfcore_resume_run(
-            project = p,
-            run_id = "nfcore_cutandrun"
-          )
-
-          paste0(
-            "nf-core/cutandrun resumed successfully. ",
-            "Controller PID: ",
-            result$controller_pid
-          )
-        },
-        error = function(e) {
-          paste0(
-            "ERROR: ",
-            conditionMessage(e)
-          )
-        }
-      )
-
-      cutrun_nfcore_message_state(
-        message
-      )
-
-      cutrun_nfcore_status_refresh(
-        Sys.time()
-      )
-
-    },
-    ignoreInit = TRUE
-  )
+  observeEvent(input$run_cutrun_nfcore, submit_cutrun_nfcore_controller(), ignoreInit = TRUE)
+  observeEvent(input$resume_cutrun_nfcore, submit_cutrun_nfcore_controller(resume = TRUE), ignoreInit = TRUE)
+  observeEvent(input$refresh_cutrun_nfcore_status, cutrun_nfcore_status_refresh(Sys.time()), ignoreInit = TRUE)
 
 
   observeEvent(input$run_cutrun_bowtie2, {
@@ -25106,13 +25181,13 @@ server <- function(input, output, session) {
     if (!length(comparisons)) {
       msg <- "ERROR: Not submitted. Select at least one comparison different from the reference."
       run_message(msg)
-      set_tool_message("DESeq2", "")
+      set_tool_message("DESeq2", msg)
       finish_submit_refresh()
     } else {
       run_submission(
         "DESeq2",
         sample_submission_message("DESeq2", paste(comparisons, "vs", input$deseq_reference), vapply(comparisons, function(comparison) {
-          submit_deseq2_job(
+          tryCatch(submit_deseq2_job(
             current_project(),
             input$deseq_compare_col,
             input$deseq_reference,
@@ -25121,7 +25196,7 @@ server <- function(input, output, session) {
             FALSE,
             input$deseq_model_cols %||% character(0),
             input$deseq_model_subset %||% ""
-          )
+          ), error = function(error) paste("ERROR:", conditionMessage(error)))
         }, character(1)), list(message = ""), unit = "comparison"),
         paste(
           input$deseq_compare_col,

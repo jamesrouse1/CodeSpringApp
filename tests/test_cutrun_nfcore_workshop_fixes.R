@@ -398,6 +398,23 @@ assert(
 # Progress: tolerated or retried failures and per-replicate task attribution
 # -------------------------------------------------------------------------
 
+startup <- list(has_submission = TRUE, workflow_state = "RUNNING", current_stage = "",
+  stages = data.frame(stage = "Preprocessing", status = "Waiting", observed = 0L,
+    active = 0L, completed = 0L, failed = 0L, ignored = 0L))
+progress_html <- htmltools::renderTags(app_env$cutrun_nfcore_stepper_ui(startup))$html
+assert(
+  grepl('class="pipeline-step[^"]*active"(?s:.*?)Nextflow workflow', progress_html, perl = TRUE),
+  "the Nextflow controller must show active progress before the first traced task"
+)
+run_html <- htmltools::renderTags(app_env$cutrun_nfcore_actions(list(state = "NOT_STARTED")))$html
+assert(grepl('id="run_cutrun_nfcore"', run_html, fixed = TRUE), "an unstarted CUT&RUN workflow needs a run button")
+live_html <- htmltools::renderTags(app_env$cutrun_nfcore_actions(list(state = "RUNNING")))$html
+assert(grepl('data-csl-log-step="nf-core/cutandrun"', live_html, fixed = TRUE),
+  "the running controller must provide a clickable log button")
+resume_html <- htmltools::renderTags(app_env$cutrun_nfcore_actions(list(state = "FAILED",
+  has_submission = TRUE, controller_alive = FALSE, active_children = 0L)))$html
+assert(grepl('id="resume_cutrun_nfcore"', resume_html, fixed = TRUE), "a failed idle controller must expose Resume")
+
 trace <- data.frame(
   label = c(
     "NFCORE_CUTANDRUN:CUTANDRUN:PRESEQ_LCEXTRAP (target__K562_H3K27me3_Untreated_R2)",

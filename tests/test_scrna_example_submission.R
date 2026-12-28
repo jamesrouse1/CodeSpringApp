@@ -172,4 +172,45 @@ shiny::testServer(app$MAIN_SERVER, {
   stopifnot(grepl("download_scrna_embedding_pdf", output$scrna_export_actions$html, fixed = TRUE),
     grepl("download_scrna_expression_violin", output$scrna_violin_download_ui$html, fixed = TRUE))
 })
-cat("PBMC 3K example project, tutorial defaults, and queued submission snapshots passed.\n")
+
+# Exercise the Scanpy alternative using the same public matrix layout. The
+# shared container and scheduler are mocked, so no cluster access is needed.
+submission_args <- list()
+container_path <- file.path(root, "scanpy.sif")
+file.create(container_path)
+app$scanpy_container_check <- function() list(
+  ready = TRUE, path = container_path, state = "Ready", detail = "Test container"
+)
+shiny::testServer(app$MAIN_SERVER, {
+  session$setInputs(analysis = "scRNA-seq", new_project_analysis = "scRNA-seq", project_id = "__new__", web_main_tabs = "Setup")
+  stopifnot(grepl("Load PBMC 3k example", output$new_project_ui$html, fixed = TRUE),
+    grepl("example-launch-action", output$new_project_ui$html, fixed = TRUE))
+  session$setInputs(use_example_dataset = 1L)
+  stopifnot(isTRUE(scrna_example_mode()), NROW(new_scrna_inputs()) == 1L)
+  session$setInputs(new_project_name = "example_pbmc3k_scanpy", new_scrna_engine = "scanpy",
+    new_results_root = app$DEFAULT_RESULTS_ROOT, create_project_config = 1L)
+  stopifnot(grepl("Created project", output$create_project_status, fixed = TRUE))
+  session$setInputs(project_id = "scrna/example_pbmc3k_scanpy", web_main_tabs = "Run Pipeline")
+  p <- current_project()
+  stopifnot(identical(p$scrna_engine, "scanpy"), app$scrna_is_pbmc3k_example(p),
+    identical(app$scrna_manifest(p)$input_path, normalizePath(example_matrix)))
+  session$setInputs(run_scrna_inspect = 1L)
+  stopifnot(length(submission_args) == 1L)
+  for (stage in c("inspect", "qc", "pca_preview", "cluster", "annotate", "score")) {
+    args <- tail(submission_args, 1L)[[1L]]
+    stopifnot(identical(args[[2L]], "scanpy"), identical(args[[6L]], stage),
+      identical(args[[7L]], container_path))
+    params <- utils::read.delim(args[[5L]], colClasses = "character")
+    values <- setNames(params$value, params$key)
+    stopifnot(identical(values[["normalization"]], "lognormalize"),
+      identical(values[["qc_preset"]], "pbmc3k"))
+    if (identical(stage, "annotate")) stopifnot(file.exists(values[["marker_file"]]))
+    if (identical(stage, "score")) stopifnot(file.exists(values[["signature_file"]]))
+    dir.create(args[[4L]], recursive = TRUE, showWarnings = FALSE)
+    file.create(file.path(args[[4L]], paste0("_STAGE_", toupper(stage), "_COMPLETE")))
+    next_stage <- c(inspect = "qc", qc = "pca_preview", pca_preview = "cluster", cluster = "annotate", annotate = "score")[stage]
+    if (!is.na(next_stage)) do.call(session$setInputs, setNames(list(1L), paste0("run_scrna_", next_stage)))
+  }
+  stopifnot(length(submission_args) == 6L)
+})
+cat("PBMC 3K Seurat and Scanpy example projects, tutorial defaults, and queued submission snapshots passed.\n")
